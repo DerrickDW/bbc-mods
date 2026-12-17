@@ -692,6 +692,39 @@ pub fn assigned_face_slug(slot: CharacterSlot) -> String {
         .unwrap_or_default()
 }
 
+/// Returns the saved `SLOT_SKINTONE` (`0x2B7F_9BC8`) `(item, variant)` from `slot`'s assigned
+/// `FacePreset` (if any), so `vi_body` can keep the user's chosen skin tone pinned across
+/// clothing changes, outfit swaps, ped rebuilds, and game restarts.
+pub fn assigned_face_skin_tone(slot: CharacterSlot) -> Option<(u32, u32)> {
+    let parse_hex = |s: &str| -> Option<u32> {
+        let t = s.trim();
+        let hex = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t);
+        u32::from_str_radix(hex, 16).ok()
+    };
+    let m = STATE.get()?;
+    let st = m.lock().unwrap_or_else(|e| e.into_inner());
+    let slug = st.assignments.face_preset_for(slot);
+    if slug.is_empty() {
+        return None;
+    }
+    let fp = st.face_presets.get(slug)?;
+    if !fp.is_compatible_with_gender(slot.is_male()) {
+        return None;
+    }
+    for (k, v) in &fp.grooming {
+        if parse_hex(k) == Some(crate::body_details::SLOT_SKINTONE) {
+            let mut parts = v.split(':');
+            let item = parts.next().and_then(parse_hex)?;
+            if item == 0 {
+                return None;
+            }
+            let var = parts.next().and_then(parse_hex).filter(|&x| x != 0).unwrap_or(0x44E2_1C90);
+            return Some((item, var));
+        }
+    }
+    None
+}
+
 pub fn load_face_preset_by_slug(slug: &str) -> Option<FacePreset> {
     if slug.is_empty() {
         return None;

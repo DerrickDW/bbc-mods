@@ -1,3 +1,25 @@
+## BBC Mods v0.7.53 + BBC Mod Manager v0.3.53 — Patch Notes
+
+### VI CBBE — Body Studio & VI OBody v1.4.3 (`mods/vi_body.dll`)
+- **Fixed Eye Color Swapping (Procedural Eye Override + Variation Cache Bypass):**
+  - Hooked `SubmitPedEyes` (`0x0512_8FF0`) to clear the per-ped `t136` procedural eye preset index (`v49 = -1`) for tracked story protagonists whenever a non-Default `EyeColor` is selected, preventing Jason's stock procedural blue preset (`0xa1c395d3`) from overriding `diffusetex` while preserving full native corneal refraction, pupil dilation, sclera tinting, and instant revert to `Default`.
+  - Salted `HashVariationItems` (`0x01C7_5040`) deterministically on appearance/hair changes so `ResolvePieceAssets` and `BindCompTextures` always stream and bind the selected iris texture cleanly.
+- **Separated Jason Chest Hair & Arm Hair:**
+  - Added independent **`Chest Hair`** and **`Arm Hair`** toggles on Jason driven natively on GPU via `GetHairCutMask` (`0x0556_7FB0`) using disjoint verified `SLOT_BODYUPPERS` subgroup masks so you can keep chest hair without arm hair or arm hair without chest hair without touching armpit strands.
+- **Fixed Skin Tone Persistence & Save-Reload Safety:**
+  - Persisted selected `SLOT_SKINTONE` across clothing changes, outfit swaps, and save reloads with a post-spawn settle delay to prevent overlapping async ped compose crashes on save load.
+- **Unlocked Unisex Makeup for Jason, `Clear All Makeup` & Jason Clean Shaven:**
+  - Unlocked full mix-and-match makeup options (eyeshadow, eyeliner, foundation, blush, lipstick, lip gloss, lip liner) on Jason alongside Lucia, Mandy, and Vicki.
+  - Added a 1-click **`Clear All Makeup`** option for both male and female characters and fixed **`Clean Shaven`** on Jason so beards/stubble remove completely.
+- **Fixed Cellulite/Stretchmarks Separation & Male / Dark-Skin Tanlines:**
+  - Separated Cellulite and Stretchmarks onto pure single-layer Mode-6 presets so adjusting stretchmarks no longer forces cellulite to 100%.
+  - Added verified male-only tanline & sunburn silhouettes for Jason and calibrated Mode-4 melanin contrast for dark skin tones.
+
+### BBC Mod Manager v0.3.53
+- Updated built-in catalog (`v0.7.53`) and universal DLL bundle for **VI CBBE v1.4.3**.
+
+---
+
 ## BBC Mods v0.7.52 + BBC Mod Manager v0.3.52 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.17 (`bbc_mods.dll`)

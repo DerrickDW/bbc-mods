@@ -182,9 +182,16 @@ pub const ENTRY_RESOLVE_STRAND_HAIR: &[u8] = &[
 pub const RVA_VALIDATE_HAIR_COLOR: usize = 0x0087_4610;
 pub const RVA_VALIDATE_HAIR_MATMAP: usize = 0x0053_E4C0;
 
-/// Verified 1.0.2.1 ped variation composer (`0x142791FA0`, 19-byte RIP-free prologue) and sole
+/// Verified 1.0.2.1 ped variation composer (`0x142791FA0`, 19-byte RIP-free prologue), sole
 /// piece asset resolver (`0x142790680`, 14-byte RIP-free prologue, sole caller of `ResolveTex`
-/// `0x14257FF60`) for player-isolated `EyeColor` (`SLOT_EYES`) and `HeadEthnicity` (`SLOT_HEADS`).
+/// `0x14257FF60`), and sole variation-cache item-list hasher (`0x141C75040`, 15-byte RIP-free
+/// prologue, sole caller `0x14594DBFC` inside `FinalizeReq` `0x14594DBE0`) for player-isolated
+/// `EyeColor` (`SLOT_EYES`), `HeadEthnicity` (`SLOT_HEADS`), `BodySkinShade`, and hair color/style
+/// changes that do not alter worn item hashes.
+pub const RVA_HASH_VARIATION_ITEMS: usize = 0x01C7_5040;
+pub const ENTRY_HASH_VARIATION_ITEMS: &[u8] = &[
+    0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x30, 0x08, 0x00, 0x00, 0x89, 0xD6,
+];
 pub const RVA_COMPOSE_VARIATION: usize = 0x0279_1FA0;
 pub const ENTRY_COMPOSE_VARIATION: &[u8] = &[
     0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x98,
@@ -195,6 +202,49 @@ pub const ENTRY_RESOLVE_PIECE_ASSETS: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x50,
 ];
 pub const RVA_ITEM_DEF_LOOKUP: usize = 0x0006_5FB0;
+
+/// Verified 1.0.2.1 per-component shader-group cloner (`0x144F96060`, 19-byte RIP-free prologue)
+/// and its allocator / clone-ctor / texture-residency helpers. `ped_standard_eye` does not carry
+/// `0x99177AD3` and clones natively (`owned = 1`), so this hook keeps a defensive clone fallback
+/// and ensures `PrepareDrawComponents` (`0x1403AE7E0`) -> `BindCompTextures` (`0x140293C10`)
+/// always re-runs when a tracked player ped's eye texture changes.
+pub const RVA_MAYBE_CLONE_SG: usize = 0x04F9_6060;
+pub const ENTRY_MAYBE_CLONE_SG: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x58,
+    0x48, 0x89, 0xD6,
+];
+pub const RVA_ENGINE_ALLOC: usize = 0x04F9_7130;
+pub const RVA_CLONE_SHADER_GROUP: usize = 0x04F9_6310;
+pub const RVA_IS_TEX_RESIDENT: usize = 0x04DA_14A0;
+
+/// Verified 1.0.2.1 per-component strand-hair 256-bit region cut-mask builder (`0x145567FB0`,
+/// sole caller `0x1403B13E7` right before `SubmitPedStrandHair` `0x142BD4010`; 17-byte RIP-free
+/// prologue). Setting region bits to `1` causes `smh_gen_*CS_InterpolateStrands` on GPU to cull
+/// only those subgroups (enabling independent Chest Hair vs Arm Hair on `SLOT_BODYUPPERS`).
+pub const RVA_GET_HAIR_CUT_MASK: usize = 0x0556_7FB0;
+pub const ENTRY_GET_HAIR_CUT_MASK: &[u8] = &[
+    0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x41, 0x10, 0x45, 0x89, 0xC9, 0x49, 0xC1, 0xE1,
+    0x04,
+];
+
+/// Verified 1.0.2.1 per-frame ped eye GPU descriptor submitter (`0x145128FF0`, sole caller
+/// `0x145128FD0` inside `PedDrawHandler_SubmitEyes` `0x145128FA0`; 19-byte RIP-free prologue)
+/// and its `t136` CPU staging buffer (`0x14A9D7BB8`, stride `0x20`, `+0x18` = `i32 v49` procedural
+/// eye preset index). In `ped_standard_eye` (`PS_DeferredPedTexturedNC_52c46280` / `_b1a27fc2` and
+/// `ped_standard_eyeCS_RaytracingResolve`), `v49 != -1 && (t138[v49].flags & 2) != 0` overwrites
+/// iris RGB with procedural colors and skips `diffusetex` completely; setting `t136[slot].v49 = -1`
+/// preserves full corneal refraction, pupil dilation, and sclera tinting while sampling `diffusetex`.
+pub const RVA_SUBMIT_PED_EYES: usize = 0x0512_8FF0;
+pub const ENTRY_SUBMIT_PED_EYES: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xA8,
+    0x00, 0x00, 0x00,
+];
+pub const RVA_EYE_T136_CAPACITY: usize = 0x0A9D_7BB0;
+pub const RVA_EYE_T136_COUNT: usize = 0x0A9D_7BB4;
+pub const RVA_EYE_T136_STAGING: usize = 0x0A9D_7BB8;
+pub const EYE_T136_STRIDE: usize = 0x20;
+pub const EYE_T136_V49_OFF: usize = 0x18;
+pub const EYE_T136_INVALID_SLOT: u32 = 0x7FF;
 
 // --- Direct game calls ---
 pub const RVA_GET_ENT_TBL: usize = 0x04D9_FA40;
@@ -327,6 +377,10 @@ pub const JASON_BODYUPPERS: &[u32] = &[0x3799_C88D, 0xB9BA_B173, 0x2DFA_D671];
 pub const JASON_BODYLOWERS: &[u32] = &[0xA653_999B, 0x2578_9079, 0x6D06_9BF3, 0xE13A_2B84];
 
 pub const ENT_MODEL_INFO_OFF: usize = 0x20;
+/// `CEntity::m_pDrawHandler` (`CPedDrawHandler*`, verified at `0x144F40072` & `0x140A30683`).
+pub const ENT_DRAW_HANDLER_OFF: usize = 0x28;
+/// `CPedDrawHandler::GetStrandHairData()` (`vtable[+0x118]` `0x145177610`: `mov rax, [rcx+0x150]; ret`).
+pub const DRAW_HANDLER_VAR_COMP_OFF: usize = 0x150;
 pub const ENT_KIND_OFF: usize = 0x30;
 pub const ENT_FLAGS_OFF: usize = 0x34;
 pub const ENT_RIGHT_OFF: usize = 0x40;

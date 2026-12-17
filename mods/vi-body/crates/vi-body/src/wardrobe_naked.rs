@@ -775,6 +775,7 @@ pub fn sync_body_details_on_ped(
     refresh_skin: bool,
     refresh_hair: bool,
     refresh_appearance: bool,
+    want_skintone: Option<(u32, u32)>,
 ) -> Result<BodyDetailsSync, u8> {
     use body_core::{ArmpitHairStyle, PubicHairStyle};
     use crate::body_details::{target_armpit_hair_item, target_pubic_hair_item};
@@ -957,6 +958,57 @@ pub fn sync_body_details_on_ped(
         }
     }
 
+    // Persist independent Chest Hair & Arm Hair + Leg Hair + Full Body Hair state across outfit
+    // swaps and save reloads:
+    // - Both Chest & Arm Hair removed -> strip `SLOT_CHEST_HAIR` + `SLOT_CHEST_HAIR_COLOR`.
+    // - Chest Hair removed, Arm Hair ON -> keep/equip Jason's stock `0xB202_4167` (`chesthairfull_mr1_003`)
+    //   so native 3D arm hair renders while `hook_get_hair_cut_mask` hides 100% of chest strands.
+    // - Chest Hair ON, Arm Hair removed -> keep worn `SLOT_CHEST_HAIR` while `hook_get_hair_cut_mask`
+    //   hides 100% of arm strands.
+    if slot.is_male() {
+        let strip_upper_hair = details.chest_hair_removed && details.arm_hair_removed;
+        let need_arm_carrier = details.chest_hair_removed && !details.arm_hair_removed;
+        for p in &cur {
+            let strip = (strip_upper_hair
+                && matches!(
+                    p.slot,
+                    crate::body_details::SLOT_CHEST_HAIR
+                        | crate::body_details::SLOT_CHEST_HAIR_COLOR
+                ))
+                || (need_arm_carrier
+                    && p.slot == crate::body_details::SLOT_CHEST_HAIR
+                    && p.item != crate::body_details::ITEM_MR1_CHEST_HAIR_STOCK)
+                || (details.leg_hair_removed
+                    && matches!(
+                        p.slot,
+                        crate::body_details::SLOT_LEG_HAIR
+                            | crate::body_details::SLOT_LEG_HAIR_COLOR
+                    ))
+                || (details.full_body_hair_removed
+                    && p.slot == crate::body_details::SLOT_FULL_BODY_HAIR);
+            if strip && !steps.iter().any(|s| s.item == p.item && !s.add) {
+                steps.push(Step {
+                    item: p.item,
+                    variant: p.variant,
+                    add: false,
+                });
+            }
+        }
+        if need_arm_carrier {
+            let carrier = crate::body_details::ITEM_MR1_CHEST_HAIR_STOCK;
+            let already = cur
+                .iter()
+                .any(|p| p.slot == crate::body_details::SLOT_CHEST_HAIR && p.item == carrier);
+            if !already && item_def_exists(carrier) {
+                steps.push(Step {
+                    item: carrier,
+                    variant: BASE_VARIANT,
+                    add: true,
+                });
+            }
+        }
+    }
+
     // Also re-submit worn 3D strand eyebrows (`SLOT_BROWS = 0x7C50_AD43`) when hair details
     // changed so `ResolveStrandHair` immediately re-evaluates `details.eyebrow_color`!
     if refresh_hair {
@@ -986,7 +1038,10 @@ pub fn sync_body_details_on_ped(
             }
         };
         for p in &cur {
-            if is_body_piece(p.item) && !steps.iter().any(|s| s.item == p.item && s.add) {
+            let is_skin = is_body_piece(p.item)
+                || p.slot == crate::body_details::SLOT_BODYUPPERS
+                || p.slot == crate::body_details::SLOT_BODYLOWERS;
+            if is_skin && !steps.iter().any(|s| s.item == p.item && s.add) {
                 steps.push(Step {
                     item: p.item,
                     variant: if p.variant != 0 { p.variant } else { BASE_VARIANT },
@@ -1017,6 +1072,36 @@ pub fn sync_body_details_on_ped(
                     variant: if p.variant != 0 { p.variant } else { BASE_VARIANT },
                     add: true,
                 });
+            }
+        }
+    }
+
+    // Persist / restore the character's chosen `SLOT_SKINTONE` (`0x2B7F_9BC8`) whenever clothing
+    // changes, outfit swaps, showers, or save reloads wipe or revert it.
+    if let Some((want_item, want_var)) = want_skintone {
+        if want_item != 0 && item_def_exists(want_item) {
+            let already = cur
+                .iter()
+                .any(|p| p.slot == crate::body_details::SLOT_SKINTONE && p.item == want_item);
+            if !already {
+                for p in cur
+                    .iter()
+                    .filter(|p| p.slot == crate::body_details::SLOT_SKINTONE && p.item != want_item)
+                {
+                    steps.push(Step {
+                        item: p.item,
+                        variant: p.variant,
+                        add: false,
+                    });
+                }
+                let var = if want_var != 0 { want_var } else { BASE_VARIANT };
+                if !steps.iter().any(|s| s.item == want_item && s.add) {
+                    steps.push(Step {
+                        item: want_item,
+                        variant: var,
+                        add: true,
+                    });
+                }
             }
         }
     }

@@ -146,9 +146,9 @@ impl NormalTier {
 pub enum StretchmarksStyle {
     #[default]
     Off,
-    /// Outer thighs & hips (`0x4AEC_C0C7`).
+    /// Outer thighs & hips (`0x3275_0FD8`, single-layer pure stretchmarks).
     HipsThighs,
-    /// Hips, outer thighs & upper glutes (`0x4AEC_C0C7` + `0x891E_BD2A`).
+    /// Hips, outer thighs & upper glutes (`0x3275_0FD8` + `0x891E_BD2A`).
     HipsButt,
     /// Full body: hips/thighs/butt + upper belly/torso (`+ 0xAD9C_3CA0`).
     FullBody,
@@ -191,15 +191,19 @@ impl StretchmarksStyle {
 pub enum TanlinesStyle {
     #[default]
     Off,
-    /// Triangle bikini top (`0x0C03_6957`) + bikini bottom (`0x033A_DABF`).
+    /// Female: triangle bikini (`0x0C03_6957` + `0x033A_DABF`).
+    /// Male: shirtless swim trunks (`0x48FE_D6AE` + `0x48C6_8B9C`).
     Bikini,
-    /// Halter bikini top (`0xE78D_A06C`) + bikini bottom (`0x033A_DABF`).
+    /// Female: halter bikini (`0xE78D_A06C` + `0x033A_DABF`).
+    /// Male: shirtless boardshorts (`0x48FE_D6AE` + `0xB450_62AE`).
     HalterBikini,
-    /// Tank top (`0x9FF7_9141`) + shorts (`0xB450_62AE`).
+    /// Tank top (`0x5E5B_87D3`) + shorts (`0xB450_62AE`).
     TankShorts,
-    /// Crop top (`0x232E_8B0E`) + bikini bottom (`0x033A_DABF`).
+    /// Female: crop top + bikini bottom (`0x232E_8B0E` + `0x033A_DABF`).
+    /// Male: short-sleeve t-shirt farmer's tan + long shorts (`0x844C_4D58` + `0x033A_DABF`).
     CropBikini,
-    /// Sunburn triangle bikini (`0x067A_92B8` + `0x0858_D3DA`, hemoglobin flush).
+    /// Female: sunburn triangle bikini (`0x067A_92B8` + `0x0858_D3DA`).
+    /// Male: shirtless beach sunburn (`0x2B48_96AC` + `0x383E_CC38`).
     SunburnBikini,
 }
 
@@ -221,6 +225,21 @@ impl TanlinesStyle {
             Self::TankShorts => "Tank & Shorts",
             Self::CropBikini => "Crop & Bikini",
             Self::SunburnBikini => "Sunburn Bikini",
+        }
+    }
+
+    pub const fn label_for_gender(self, is_male: bool) -> &'static str {
+        if is_male {
+            match self {
+                Self::Off => "Off",
+                Self::Bikini => "Swim Trunks",
+                Self::HalterBikini => "Boardshorts",
+                Self::TankShorts => "Tank & Shorts",
+                Self::CropBikini => "T-Shirt (Farmer's)",
+                Self::SunburnBikini => "Beach Sunburn",
+            }
+        } else {
+            self.label()
         }
     }
 
@@ -1568,6 +1587,14 @@ pub struct BodyDetails {
     pub body_skin_shade: BodySkinShade,
     /// Native the Xbox title `ped_standard_eye` iris albedo override (`ResolvePieceAssets`).
     pub eye_color: EyeColor,
+    /// Persist removal of male 3D chest hair (independent of arm hair via `GetHairCutMask`).
+    pub chest_hair_removed: bool,
+    /// Persist removal of male 3D arm hair (independent of chest hair via `GetHairCutMask`).
+    pub arm_hair_removed: bool,
+    /// Persist removal of male 3D leg hair (`SLOT_LEG_HAIR` + `SLOT_LEG_HAIR_COLOR`).
+    pub leg_hair_removed: bool,
+    /// Persist removal of male 3D full-body hair (`SLOT_FULL_BODY_HAIR`).
+    pub full_body_hair_removed: bool,
 }
 
 impl BodyDetails {
@@ -1597,6 +1624,10 @@ impl BodyDetails {
             && matches!(self.head_ethnicity, HeadEthnicity::Default)
             && matches!(self.body_skin_shade, BodySkinShade::MatchEthnicity)
             && matches!(self.eye_color, EyeColor::Default)
+            && !self.chest_hair_removed
+            && !self.arm_hair_removed
+            && !self.leg_hair_removed
+            && !self.full_body_hair_removed
     }
 
     pub fn pack_u64(&self) -> u64 {
@@ -1645,13 +1676,18 @@ impl BodyDetails {
         }
     }
 
-    /// Packs `eye_color` (bits 0..=7), `head_ethnicity` (bits 8..=15), and `body_skin_shade`
-    /// (bits 16..=23) into a lock-free `u32` (`0` when all three are Default/Stock).
+    /// Packs `eye_color` (bits 0..=7), `head_ethnicity` (bits 8..=15), `body_skin_shade`
+    /// (bits 16..=23), and male body-hair removal flags (bits 24..=27) into a lock-free `u32`
+    /// (`0` when all are Default/Stock).
     #[inline]
     pub fn pack_appearance_u32(&self) -> u32 {
         (self.eye_color.to_u8() as u32)
             | ((self.head_ethnicity.to_u8() as u32) << 8)
             | ((self.body_skin_shade.to_u8() as u32) << 16)
+            | ((self.chest_hair_removed as u32) << 24)
+            | ((self.leg_hair_removed as u32) << 25)
+            | ((self.full_body_hair_removed as u32) << 26)
+            | ((self.arm_hair_removed as u32) << 27)
     }
 
     pub fn unpack_u64(bits: u64) -> Self {
@@ -1682,6 +1718,10 @@ impl BodyDetails {
         let eye_color = EyeColor::from_u8((app_bits & 0xFF) as u8);
         let head_ethnicity = HeadEthnicity::from_u8(((app_bits >> 8) & 0xFF) as u8);
         let body_skin_shade = BodySkinShade::from_u8(((app_bits >> 16) & 0xFF) as u8);
+        let chest_hair_removed = ((app_bits >> 24) & 1) != 0;
+        let leg_hair_removed = ((app_bits >> 25) & 1) != 0;
+        let full_body_hair_removed = ((app_bits >> 26) & 1) != 0;
+        let arm_hair_removed = ((app_bits >> 27) & 1) != 0;
         Self {
             cellulite: cell,
             stretchmarks_style: sm_style,
@@ -1702,6 +1742,10 @@ impl BodyDetails {
             head_ethnicity,
             body_skin_shade,
             eye_color,
+            chest_hair_removed,
+            arm_hair_removed,
+            leg_hair_removed,
+            full_body_hair_removed,
         }
     }
 
@@ -1718,14 +1762,17 @@ impl BodyDetails {
     #[inline]
     pub fn body_hair_sig(&self) -> u32 {
         let bits = self.pack_u64();
-        (((bits >> 27) & 0xFFFF) as u32) | ((((bits >> 57) & 0x1F) as u32) << 16)
+        let removed_bits = (self.pack_appearance_u32() >> 24) & 0xF;
+        (((bits >> 27) & 0xFFFF) as u32)
+            | ((((bits >> 57) & 0x1F) as u32) << 16)
+            | (removed_bits << 21)
     }
 
-    /// Signature of head/eye piece asset overrides (`HeadEthnicity` + `EyeColor`) requiring a
-    /// head/eye piece re-submit so `ComposeVariation` -> `ResolvePieceAssets` re-runs live.
+    /// Signature of head/eye piece asset overrides (`HeadEthnicity` + `BodySkinShade` + `EyeColor`)
+    /// requiring a head/eye/skin piece re-submit so `ComposeVariation` -> `ResolvePieceAssets` re-runs live.
     #[inline]
     pub fn appearance_sig(&self) -> u32 {
-        self.pack_appearance_u32()
+        self.pack_appearance_u32() & 0x00FF_FFFF
     }
 }
 
@@ -2671,6 +2718,10 @@ impl BodyPreset {
         self.details.armpit_hair_color = src.details.armpit_hair_color;
         self.details.body_oil = src.details.body_oil;
         self.details.body_sweat = src.details.body_sweat;
+        self.details.chest_hair_removed = src.details.chest_hair_removed;
+        self.details.arm_hair_removed = src.details.arm_hair_removed;
+        self.details.leg_hair_removed = src.details.leg_hair_removed;
+        self.details.full_body_hair_removed = src.details.full_body_hair_removed;
     }
 
     /// Resets ONLY body fields to neutral Vanilla Stock while preserving all face settings
@@ -4524,5 +4575,49 @@ mod tests {
         assert_eq!(active.details.eye_color, EyeColor::OceanBlue);
         assert_eq!(active.details.head_ethnicity, HeadEthnicity::African);
         assert_eq!(active.details.body_skin_shade, BodySkinShade::DeepEbony);
+    }
+
+    #[test]
+    fn male_body_hair_removed_flags_and_tanline_gender_labels() {
+        // Backwards-compatible serde: old preset JSON without the 4 body-hair flags defaults to false.
+        let legacy: BodyDetails = serde_json::from_str(r#"{"cellulite": 0.25}"#).expect("legacy json");
+        assert!(!legacy.chest_hair_removed);
+        assert!(!legacy.arm_hair_removed);
+        assert!(!legacy.leg_hair_removed);
+        assert!(!legacy.full_body_hair_removed);
+
+        // Packing / unpacking preserves independent chest & arm hair flags cleanly and updates
+        // body_hair_sig without touching appearance_sig.
+        let mut d = BodyDetails::default();
+        assert!(d.is_default());
+        assert_eq!(d.body_hair_sig(), 0);
+        assert_eq!(d.appearance_sig(), 0);
+        d.arm_hair_removed = true;
+        assert!(!d.is_default());
+        let arm_only_sig = d.body_hair_sig();
+        assert_ne!(arm_only_sig, 0);
+        assert_eq!(d.appearance_sig(), 0);
+        d.chest_hair_removed = true;
+        assert_ne!(d.body_hair_sig(), arm_only_sig);
+        d.leg_hair_removed = true;
+        d.eye_color = EyeColor::IceBlue;
+        d.full_body_hair_removed = true;
+        let round = BodyDetails::unpack_all(d.pack_u64(), d.pack_facepaint_u32(), d.pack_appearance_u32());
+        assert!(round.chest_hair_removed);
+        assert!(round.arm_hair_removed);
+        assert!(round.leg_hair_removed);
+        assert!(round.full_body_hair_removed);
+        assert_eq!(round.eye_color, EyeColor::IceBlue);
+
+        // Gender-aware tanline labels never show Bikini/Halter/Crop on Jason.
+        assert_eq!(TanlinesStyle::Bikini.label_for_gender(false), "Bikini");
+        assert_eq!(TanlinesStyle::Bikini.label_for_gender(true), "Swim Trunks");
+        assert_eq!(TanlinesStyle::HalterBikini.label_for_gender(true), "Boardshorts");
+        assert_eq!(TanlinesStyle::TankShorts.label_for_gender(true), "Tank & Shorts");
+        assert_eq!(TanlinesStyle::CropBikini.label_for_gender(true), "T-Shirt (Farmer's)");
+        assert_eq!(TanlinesStyle::SunburnBikini.label_for_gender(true), "Beach Sunburn");
+        for st in TanlinesStyle::ALL {
+            assert!(!st.label_for_gender(true).to_ascii_lowercase().contains("bikini"));
+        }
     }
 }
