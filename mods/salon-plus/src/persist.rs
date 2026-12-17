@@ -111,7 +111,7 @@ pub fn is_retain_enabled() -> bool {
 }
 
 fn ini_path() -> PathBuf {
-    PathBuf::from("salon-plus.ini")
+    crate::rva::launcher_root().join("salon-plus.ini")
 }
 
 pub fn load_ini() {

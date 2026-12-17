@@ -63,7 +63,9 @@ fn tick_script_thread_locked() {
     }
     LAST_TICK_MS.store(now, Ordering::Relaxed);
 
-    if now.saturating_sub(LAST_CATALOG_SYNC_MS.load(Ordering::Relaxed)) >= 3000 {
+    if salon_catalog::take_sync_dirty()
+        || now.saturating_sub(LAST_CATALOG_SYNC_MS.load(Ordering::Relaxed)) >= 3000
+    {
         LAST_CATALOG_SYNC_MS.store(now, Ordering::Release);
         salon_catalog::sync_catalog_tree();
     }
@@ -95,7 +97,7 @@ pub extern "C" fn bbc_mod_init(game_base: usize, tls_index: u32) -> i32 {
     TLS_INDEX.store(tls_index, Ordering::Release);
     init_log();
     log(&format!(
-        "salon_plus v0.1.0 initializing (base={game_base:#x}, tls={tls_index})"
+        "salon_plus v0.1.1 initializing (base={game_base:#x}, tls={tls_index})"
     ));
 
     persist::load_ini();

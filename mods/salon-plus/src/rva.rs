@@ -6,6 +6,7 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::fs::{OpenOptions, create_dir_all};
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Instant;
@@ -31,14 +32,31 @@ pub fn now_ms() -> u64 {
     START_TIME.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
+pub fn launcher_root_from_exe(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+        dir.parent().map(PathBuf::from).or_else(|| Some(dir.to_path_buf()))
+    } else {
+        Some(dir.to_path_buf())
+    }
+}
+
+pub fn launcher_root() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| launcher_root_from_exe(&exe))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 pub fn init_log() {
     let _ = START_TIME.get_or_init(Instant::now);
-    let _ = create_dir_all("logs");
+    let log_dir = launcher_root().join("logs");
+    let _ = create_dir_all(&log_dir);
     if let Ok(f) = OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(true)
-        .open("logs\\salon-plus.log")
+        .open(log_dir.join("salon-plus.log"))
     {
         if let Ok(mut guard) = LOG_FILE.lock() {
             *guard = Some(f);
