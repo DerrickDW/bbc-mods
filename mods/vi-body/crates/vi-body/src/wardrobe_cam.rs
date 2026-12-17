@@ -178,6 +178,8 @@ const SALON_NEAR_CLIP: f32 = 0.05;
 
 // Lowercase joaat skeleton bone hashes (verified via `RVA_GET_ENTITY_BONE_POS` `0x00AA_A700`).
 const SKEL_HEAD: u32 = 0x34C5_3E77;
+const SKEL_L_UPPERARM: u32 = crate::bones::SKEL_L_UPPERARM_TAG;
+const SKEL_R_UPPERARM: u32 = crate::bones::SKEL_R_UPPERARM_TAG;
 const SKEL_L_HAND: u32 = 0xA49B_BD43;
 const SKEL_R_HAND: u32 = 0xB35A_BA83;
 const SKEL_L_FOOT: u32 = 0x3EC3_BB37;
@@ -191,6 +193,7 @@ struct AlignedVec4([f32; 4]);
 pub enum ZoomZone {
     Full,
     Face,
+    Armpits,
     Hands,
     Feet,
 }
@@ -614,6 +617,34 @@ fn compute_zone_framing(
                 look.z + 0.02,
             );
             Some((cam_pos, look, head, 20.0))
+        }
+        ZoomZone::Armpits => {
+            // Chest / underarm portrait framing paired with `bones::set_armpit_preview` (both arms
+            // raised up & outward), cleanly framing both armpits to the right of the Body Studio menu.
+            let l_sh = checked_bone_pos(ped, SKEL_L_UPPERARM, ped_pos);
+            let r_sh = checked_bone_pos(ped, SKEL_R_UPPERARM, ped_pos);
+            let anchor = match (l_sh, r_sh) {
+                (Some(l), Some(r)) => Vec3::new(
+                    (l.x + r.x) * 0.5,
+                    (l.y + r.y) * 0.5,
+                    (l.z + r.z) * 0.5 - 0.04,
+                ),
+                (Some(p), None) | (None, Some(p)) => Vec3::new(p.x, p.y, p.z - 0.04),
+                (None, None) => Vec3::new(ped_pos.x, ped_pos.y, ped_pos.z + 0.38),
+            };
+            let dist = if slot.is_male() { 1.32 } else { 1.15 };
+            let menu_shift = -0.105;
+            let look = Vec3::new(
+                anchor.x + cam_right.x * menu_shift,
+                anchor.y + cam_right.y * menu_shift,
+                anchor.z,
+            );
+            let cam_pos = Vec3::new(
+                look.x + to_cam.x * dist,
+                look.y + to_cam.y * dist,
+                look.z + 0.02,
+            );
+            Some((cam_pos, look, anchor, 22.0))
         }
         ZoomZone::Hands => {
             let lh = checked_bone_pos(ped, SKEL_L_HAND, ped_pos);

@@ -31,6 +31,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
+use crate::bones;
 use crate::detour;
 use crate::face_lips;
 use crate::hair_makeup::{self, GroomCategory};
@@ -4446,9 +4447,11 @@ fn leave_body_tab(reason: &str) {
     let should_commit = commit_body || commit_face;
     if reason.contains("exit") || reason.contains("closed") || reason.contains("non-wardrobe") {
         face_lips::clear_grills_preview_immediate();
+        bones::clear_armpit_preview_immediate();
         wardrobe_cam::reset_immediate();
     } else {
         face_lips::set_grills_preview(false, &[], now);
+        bones::set_armpit_preview(false, &[], now);
         let slot = SESSION
             .lock()
             .map(|s| s.active_slot)
@@ -4554,6 +4557,7 @@ pub fn tick(now_ms: u64) {
     if !in_wardrobe {
         cancel_naming_mode(now_ms);
         face_lips::clear_grills_preview_immediate();
+        bones::clear_armpit_preview_immediate();
         wardrobe_cam::reset_immediate();
         return;
     }
@@ -4584,6 +4588,7 @@ pub fn tick(now_ms: u64) {
                 IN_WARDROBE.store(false, Ordering::Release);
                 wardrobe_naked::on_wardrobe_exit(now_ms);
                 face_lips::clear_grills_preview_immediate();
+                bones::clear_armpit_preview_immediate();
                 wardrobe_cam::reset_immediate();
                 return;
             }
@@ -4619,6 +4624,7 @@ pub fn tick(now_ms: u64) {
         .unwrap_or_else(|_| active_player_slot());
     if !on_tab {
         face_lips::set_grills_preview(false, &[], now_ms);
+        bones::set_armpit_preview(false, &[], now_ms);
         wardrobe_cam::update(ZoomZone::Full, active_slot_for_cam, now_ms);
         return;
     }
@@ -4634,12 +4640,30 @@ pub fn tick(now_ms: u64) {
     } else {
         face_lips::set_grills_preview(false, &[], now_ms);
     }
+    // Smoothly raise both arms up & outward whenever browsing `Armpit Hair` / `Armpit Hair Color`
+    // so both Jason and Lucia/Mandy/Vicky clearly expose their armpits in the Armpits closeup!
+    if matches!(
+        focused_row,
+        Some(WardrobeRowKind::ArmpitHairStyle | WardrobeRowKind::ArmpitHairColor)
+    ) {
+        let skels: Vec<usize> = wardrobe_naked::target_peds_for_player()
+            .into_iter()
+            .filter_map(|(ped, _)| rva::entity_skeleton(ped))
+            .collect();
+        bones::set_armpit_preview(true, &skels, now_ms);
+    } else {
+        bones::set_armpit_preview(false, &[], now_ms);
+    }
     // Drive Rockstar's real native `camScriptDirector` zoom camera matching the focused row:
+    // - Armpit Hair / Color        -> Armpits upper-torso closeup (`22°` FOV + arms raised)
     // - Fingernails / Hand Tattoos -> Hands closeup (`20°` FOV)
     // - Toenails                   -> Feet closeup (`24°` FOV)
     // - Hair / Makeup / Lips / 3D Lip Shape / Brows / Brow Color / Lashes / Facial Hair / Piercings / Grills / Head Tattoos -> Face portrait closeup (`20°` FOV)
     // - Body Tattoos / Body Hair / Body sliders / Presets -> smooth native interp back to the Xbox title's live Wardrobe camera.
     let desired_zoom = match focused_row {
+        Some(WardrobeRowKind::ArmpitHairStyle | WardrobeRowKind::ArmpitHairColor) => {
+            ZoomZone::Armpits
+        }
         Some(WardrobeRowKind::Groom(GroomCategory::Fingernails | GroomCategory::TattooHands)) => {
             ZoomZone::Hands
         }

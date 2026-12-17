@@ -14,7 +14,7 @@
 //! - Optional Female/Universal Hyper Bones: `BM_L/R_Breast`, `BM_L/R_Butt`, `MH_L/R_Butt`, `BM_Stomach`, `BM_L/R_Thigh`.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use body_core::{BodyPreset, BoneSculpt, GarmentRefitConfig};
 
@@ -158,6 +158,124 @@ const GM_CALF_TAGS: [u32; 16] = [
 ];
 
 const MAX_TRACKED_SKELS: usize = 64;
+const MAX_ARMPIT_PREVIEW_SKELS: usize = 4;
+const ARMPIT_BLEND_MS: f32 = 220.0;
+/// Full arms-raised abduction angle from straight down (`138 deg` = ~48° above horizontal, opening
+/// both armpits wide toward the front Wardrobe camera without shoulder pinch).
+const ARMPIT_LIFT_MAX_RAD: f32 = 138.0 * std::f32::consts::PI / 180.0;
+
+/// Exact GTA / RAGE lowercase Jenkins one-at-a-time 32-bit hash.
+pub(crate) const fn joaat32(s: &str) -> u32 {
+    let bytes = s.as_bytes();
+    let mut h: u32 = 0;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let mut b = bytes[i];
+        if b >= b'A' && b <= b'Z' {
+            b += 32;
+        }
+        h = h.wrapping_add(b as u32);
+        h = h.wrapping_add(h << 10);
+        h ^= h >> 6;
+        i += 1;
+    }
+    h = h.wrapping_add(h << 3);
+    h ^= h >> 11;
+    h = h.wrapping_add(h << 15);
+    h
+}
+
+pub(crate) const SKEL_HEAD_TAG: u32 = joaat32("SKEL_Head");
+pub(crate) const SKEL_PELVIS_TAG: u32 = joaat32("SKEL_Pelvis");
+pub(crate) const SKEL_L_CLAVICLE_TAG: u32 = joaat32("SKEL_L_Clavicle");
+pub(crate) const SKEL_R_CLAVICLE_TAG: u32 = joaat32("SKEL_R_Clavicle");
+pub(crate) const SKEL_L_UPPERARM_TAG: u32 = joaat32("SKEL_L_UpperArm");
+pub(crate) const SKEL_R_UPPERARM_TAG: u32 = joaat32("SKEL_R_UpperArm");
+pub(crate) const SKEL_L_FOREARM_TAG: u32 = joaat32("SKEL_L_Forearm");
+pub(crate) const SKEL_R_FOREARM_TAG: u32 = joaat32("SKEL_R_Forearm");
+pub(crate) const SKEL_L_HAND_TAG: u32 = joaat32("SKEL_L_Hand");
+pub(crate) const SKEL_R_HAND_TAG: u32 = joaat32("SKEL_R_Hand");
+
+const _: () = assert!(SKEL_HEAD_TAG == 0x34C5_3E77);
+const _: () = assert!(SKEL_PELVIS_TAG == 0x8133_DE19);
+const _: () = assert!(SKEL_L_HAND_TAG == 0xA49B_BD43);
+const _: () = assert!(SKEL_R_HAND_TAG == 0xB35A_BA83);
+
+// Lock-free Wardrobe Armpit Hair arms-raised preview (works on BOTH Vanilla Stock & Custom presets,
+// on both Jason and Lucia/Mandy/Vicky, and on both the player ped and Wardrobe preview clone).
+static ARMPIT_WEIGHT_BITS: AtomicU32 = AtomicU32::new(0);
+static ARMPIT_LAST_TICK_MS: AtomicU64 = AtomicU64::new(0);
+static ARMPIT_SKELS: [AtomicUsize; MAX_ARMPIT_PREVIEW_SKELS] =
+    [const { AtomicUsize::new(0) }; MAX_ARMPIT_PREVIEW_SKELS];
+
+/// Smoothly raises or lowers both arms on the active Wardrobe preview / player ped(s) so
+/// armpit hair is completely visible while browsing `Armpit Hair` / `Armpit Hair Color`.
+pub fn set_armpit_preview(active: bool, target_skels: &[usize], now_ms: u64) {
+    let prev_ms = ARMPIT_LAST_TICK_MS.swap(now_ms, Ordering::Relaxed);
+    let dt_ms = if prev_ms == 0 || now_ms.saturating_sub(prev_ms) > 250 {
+        16.0
+    } else {
+        now_ms.saturating_sub(prev_ms) as f32
+    };
+    let cur = f32::from_bits(ARMPIT_WEIGHT_BITS.load(Ordering::Relaxed));
+    let step = (dt_ms / ARMPIT_BLEND_MS).clamp(0.0, 1.0);
+    let next = if active {
+        (cur + step).min(1.0)
+    } else {
+        (cur - step).max(0.0)
+    };
+    let next_clean = if next < 0.001 { 0.0 } else { next };
+
+    if next_clean > 0.0 {
+        let mut written = 0usize;
+        for &sk in target_skels {
+            if written >= MAX_ARMPIT_PREVIEW_SKELS {
+                break;
+            }
+            if is_valid_ptr(sk) {
+                ARMPIT_SKELS[written].store(sk, Ordering::Release);
+                written += 1;
+            }
+        }
+        if !target_skels.is_empty() {
+            for i in written..MAX_ARMPIT_PREVIEW_SKELS {
+                ARMPIT_SKELS[i].store(0, Ordering::Release);
+            }
+        }
+    } else {
+        for slot in &ARMPIT_SKELS {
+            slot.store(0, Ordering::Release);
+        }
+    }
+    ARMPIT_WEIGHT_BITS.store(next_clean.to_bits(), Ordering::Release);
+}
+
+/// Immediately releases the Armpit Hair arms-raised preview (used on full Wardrobe exit).
+pub fn clear_armpit_preview_immediate() {
+    ARMPIT_WEIGHT_BITS.store(0, Ordering::Release);
+    ARMPIT_LAST_TICK_MS.store(0, Ordering::Relaxed);
+    for slot in &ARMPIT_SKELS {
+        slot.store(0, Ordering::Release);
+    }
+}
+
+#[inline]
+fn armpit_weight_for_skel(skel: usize) -> f32 {
+    let bits = ARMPIT_WEIGHT_BITS.load(Ordering::Acquire);
+    if bits == 0 {
+        return 0.0;
+    }
+    let w = f32::from_bits(bits);
+    if w <= 0.001 {
+        return 0.0;
+    }
+    for slot in &ARMPIT_SKELS {
+        if slot.load(Ordering::Acquire) == skel {
+            return w;
+        }
+    }
+    0.0
+}
 
 #[derive(Clone, Copy)]
 struct TrackedSkel {
@@ -405,6 +523,33 @@ impl Quat {
             z: self.w * b.z + self.x * b.y - self.y * b.x + self.z * b.w,
             w: self.w * b.w - self.x * b.x - self.y * b.y - self.z * b.z,
         }
+    }
+
+    #[inline]
+    fn conj(self) -> Self {
+        Self { x: -self.x, y: -self.y, z: -self.z, w: self.w }
+    }
+
+    #[inline]
+    fn normalize(self) -> Self {
+        let len = (self.x * self.x + self.y * self.y + self.z * self.z + self.w * self.w).sqrt();
+        if len > 1e-6 {
+            Self { x: self.x / len, y: self.y / len, z: self.z / len, w: self.w / len }
+        } else {
+            Self { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+        }
+    }
+
+    #[inline]
+    fn from_axis_angle(axis: Vec3, angle: f32) -> Self {
+        let len = axis.len();
+        if len < 1e-6 || angle.abs() < 1e-6 {
+            return Self { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+        }
+        let n = axis.scale(1.0 / len);
+        let half = angle * 0.5;
+        let s = half.sin();
+        Self { x: n.x * s, y: n.y * s, z: n.z * s, w: half.cos() }
     }
 
     #[inline]
@@ -848,11 +993,356 @@ fn find_tracked(skel: usize) -> Option<TrackedSkel> {
     g.iter().find(|t| t.skel == skel).copied()
 }
 
+/// Computes the shortest-arc `(axis_obj, angle_rad)` needed to rotate `cur_dir` toward `want_dir`,
+/// returning `None` if `cur_dir` is already aligned or degenerate.
+fn shortest_arc_rotation(cur_dir: Vec3, want_dir: Vec3) -> Option<(Vec3, f32)> {
+    let cl = cur_dir.len();
+    let wl = want_dir.len();
+    if cl < 1e-4 || wl < 1e-4 {
+        return None;
+    }
+    let a = cur_dir.scale(1.0 / cl);
+    let b = want_dir.scale(1.0 / wl);
+    let dot = a.dot(b).clamp(-1.0, 1.0);
+    if dot > 0.9995 {
+        return None;
+    }
+    let cr = a.cross(b);
+    let cr_len = cr.len();
+    if cr_len < 1e-5 {
+        return None;
+    }
+    let angle = cr_len.atan2(dot);
+    if angle.abs() < 0.005 {
+        return None;
+    }
+    Some((cr.scale(1.0 / cr_len), angle))
+}
+
+/// Computes the target object-space upper-arm direction for `smooth_w` (`0..=1`), sweeping cleanly
+/// outward along `outward` (`-right_obj` for Left, `+right_obj` for Right) from straight down
+/// (`-up_obj`) up to `138°` above straight down so the armpit opens wide toward the camera.
+#[inline]
+fn target_raised_upper_arm_dir(up_obj: Vec3, outward: Vec3, smooth_w: f32) -> Vec3 {
+    let theta = ARMPIT_LIFT_MAX_RAD * smooth_w.clamp(0.0, 1.0);
+    up_obj.scale(-theta.cos()).add(outward.scale(theta.sin())).normalize()
+}
+
+/// Computes the target gentle-inward forearm direction when arms are raised (`~71°` natural elbow
+/// bend toward the crown/sides of the head so hands frame gracefully and never clip the skull).
+#[inline]
+fn target_raised_forearm_dir(up_obj: Vec3, outward: Vec3) -> Vec3 {
+    up_obj.scale(0.85).sub(outward.scale(0.52)).normalize()
+}
+
+/// Applies an object-space rotation `dq_obj` onto `bone_idx`'s local quaternion (`pose_buf`)
+/// without touching local translation or scale.
+unsafe fn apply_obj_rotation_to_bone(
+    pose_buf: usize,
+    obj_base: usize,
+    remap_base: usize,
+    total_bones: i32,
+    active_slots: i32,
+    part0_count: i32,
+    part0_parents: usize,
+    extra_parents: usize,
+    bone_idx: i32,
+    dq_obj: Quat,
+) -> bool {
+    if bone_idx < 0 || bone_idx >= total_bones {
+        return false;
+    }
+    let sl = unsafe { rd::<i16>(remap_base + (bone_idx as usize) * 2) }.unwrap_or(-1);
+    if sl < 0 || (sl as i32) >= active_slots {
+        return false;
+    }
+    let pidx = unsafe { get_bone_parent(bone_idx, part0_count, part0_parents, extra_parents) };
+    let psl = if pidx >= 0 && pidx < total_bones {
+        unsafe { rd::<i16>(remap_base + (pidx as usize) * 2) }.unwrap_or(-1)
+    } else {
+        -1
+    };
+    if psl < 0 || (psl as i32) >= active_slots {
+        return false;
+    }
+    let pp = obj_base + (psl as usize) * 0x30;
+    let pq = Quat::from_arr(unsafe { rd::<[f32; 4]>(pp) }.unwrap_or([0.0, 0.0, 0.0, 1.0]));
+    let dq_parent = pq.conj().mul(dq_obj).mul(pq).normalize();
+
+    let lp = pose_buf + (sl as usize) * 0x30;
+    let lq_old = Quat::from_arr(unsafe { rd::<[f32; 4]>(lp) }.unwrap_or([0.0, 0.0, 0.0, 1.0]));
+    let lq_new = dq_parent.mul(lq_old).normalize();
+    unsafe {
+        std::ptr::write_unaligned(lp as *mut [f32; 4], [lq_new.x, lq_new.y, lq_new.z, lq_new.w]);
+    }
+    true
+}
+
+/// Propagates object transforms (`obj_base`) for all bones rooted at any bone in `roots`
+/// (including skinned shoulder/armpit/deltoid/bicep/forearm/hand/finger/garment-helper descendants).
+unsafe fn propagate_arm_subtrees(
+    pose_buf: usize,
+    obj_base: usize,
+    remap_base: usize,
+    total_bones: i32,
+    active_slots: i32,
+    part0_count: i32,
+    part0_parents: usize,
+    extra_parents: usize,
+    roots: &[i32],
+) {
+    const MAX_MASK: usize = 1024;
+    let count = (total_bones as usize).min(MAX_MASK);
+    let mut touched = [false; MAX_MASK];
+    for &r in roots {
+        if r >= 0 && (r as usize) < count {
+            touched[r as usize] = true;
+        }
+    }
+    for bidx in 0..count {
+        let pidx = unsafe { get_bone_parent(bidx as i32, part0_count, part0_parents, extra_parents) };
+        if !touched[bidx] {
+            if pidx >= 0 && (pidx as usize) < count && touched[pidx as usize] {
+                touched[bidx] = true;
+            } else {
+                continue;
+            }
+        }
+        let sl = unsafe { rd::<i16>(remap_base + bidx * 2) }.unwrap_or(-1);
+        if sl < 0 || (sl as i32) >= active_slots {
+            continue;
+        }
+        if pidx < 0 || pidx >= total_bones {
+            continue;
+        }
+        let psl = unsafe { rd::<i16>(remap_base + (pidx as usize) * 2) }.unwrap_or(-1);
+        if psl < 0 || (psl as i32) >= active_slots {
+            continue;
+        }
+        let pp = obj_base + (psl as usize) * 0x30;
+        let pq = Quat::from_arr(unsafe { rd::<[f32; 4]>(pp) }.unwrap_or([0.0, 0.0, 0.0, 1.0]));
+        let pt_r = unsafe { rd::<[f32; 3]>(pp + 0x10) }.unwrap_or([0.0; 3]);
+        let ps_r = unsafe { rd::<[f32; 3]>(pp + 0x20) }.unwrap_or([1.0; 3]);
+
+        let lp = pose_buf + (sl as usize) * 0x30;
+        let lq = Quat::from_arr(unsafe { rd::<[f32; 4]>(lp) }.unwrap_or([0.0, 0.0, 0.0, 1.0]));
+        let lt_r = unsafe { rd::<[f32; 3]>(lp + 0x10) }.unwrap_or([0.0; 3]);
+        let ls_r = unsafe { rd::<[f32; 3]>(lp + 0x20) }.unwrap_or([1.0; 3]);
+
+        let oq = pq.mul(lq).normalize();
+        let scaled_lt = Vec3::new(ps_r[0] * lt_r[0], ps_r[1] * lt_r[1], ps_r[2] * lt_r[2]);
+        let ot = Vec3::new(pt_r[0], pt_r[1], pt_r[2]).add(pq.rotate_vec(scaled_lt));
+        let os = [ps_r[0] * ls_r[0], ps_r[1] * ls_r[1], ps_r[2] * ls_r[2], 0.0];
+
+        let dst = obj_base + (sl as usize) * 0x30;
+        unsafe {
+            std::ptr::write_unaligned(dst as *mut [f32; 4], [oq.x, oq.y, oq.z, oq.w]);
+            std::ptr::write_unaligned((dst + 0x10) as *mut [f32; 4], [ot.x, ot.y, ot.z, 0.0]);
+            std::ptr::write_unaligned((dst + 0x20) as *mut [f32; 4], os);
+        }
+    }
+}
+
+/// Smoothly raises both arms up and outward in object space (with a natural gentle elbow bend)
+/// while browsing `Armpit Hair` / `Armpit Hair Color` in Wardrobe Body Studio. Strictly idempotent
+/// across repeated `crSkeleton::Update` calls on the same frame and independent of bone-sculpt presets.
+unsafe fn apply_armpit_preview_to_skel(skel: usize, raw_w: f32) {
+    let w = raw_w.clamp(0.0, 1.0);
+    if w <= 0.001 {
+        return;
+    }
+    let smooth_w = w * w * (3.0 - 2.0 * w);
+
+    let (Some(pose_buf), Some(part0_count), Some(total_bones), Some(active_slots)) = (
+        unsafe { rd::<usize>(skel) },
+        unsafe { rd::<i32>(skel + 0x1D0) },
+        unsafe { rd::<i32>(skel + 0x1D4) },
+        unsafe { rd::<i32>(skel + 0x1D8) },
+    ) else {
+        return;
+    };
+    if !is_valid_ptr(pose_buf) || total_bones <= 0 || active_slots <= 0 {
+        return;
+    }
+    let n = active_slots as usize;
+    let obj_base = pose_buf + n * 0x30 + 0x30;
+    let remap_base = pose_buf + n * 0x60 + 0x30;
+    let sd0 = unsafe { rd::<usize>(skel + 0x18) }.unwrap_or(0);
+    let part0_parents = if is_valid_ptr(sd0) {
+        unsafe { rd::<usize>(sd0 + 0x40) }.unwrap_or(0)
+    } else {
+        0
+    };
+    let extra_parents = unsafe { rd::<usize>(skel + 0x198) }.unwrap_or(0);
+
+    let obj_pos = |bidx: i32| -> Option<Vec3> {
+        if bidx < 0 || bidx >= total_bones {
+            return None;
+        }
+        let sl = unsafe { rd::<i16>(remap_base + (bidx as usize) * 2) }.unwrap_or(-1);
+        if sl < 0 || (sl as i32) >= active_slots {
+            return None;
+        }
+        let t = unsafe { rd::<[f32; 3]>(obj_base + (sl as usize) * 0x30 + 0x10) }?;
+        Some(Vec3::new(t[0], t[1], t[2]))
+    };
+
+    let head_idx = bone_index_from_tag(skel, SKEL_HEAD_TAG).unwrap_or(-1);
+    let pelvis_idx = bone_index_from_tag(skel, SKEL_PELVIS_TAG).unwrap_or(-1);
+    let l_clav = bone_index_from_tag(skel, SKEL_L_CLAVICLE_TAG).unwrap_or(-1);
+    let r_clav = bone_index_from_tag(skel, SKEL_R_CLAVICLE_TAG).unwrap_or(-1);
+    let l_upper = bone_index_from_tag(skel, SKEL_L_UPPERARM_TAG).unwrap_or(-1);
+    let r_upper = bone_index_from_tag(skel, SKEL_R_UPPERARM_TAG).unwrap_or(-1);
+    let l_fore = bone_index_from_tag(skel, SKEL_L_FOREARM_TAG).unwrap_or(-1);
+    let r_fore = bone_index_from_tag(skel, SKEL_R_FOREARM_TAG).unwrap_or(-1);
+    let l_hand = bone_index_from_tag(skel, SKEL_L_HAND_TAG).unwrap_or(-1);
+    let r_hand = bone_index_from_tag(skel, SKEL_R_HAND_TAG).unwrap_or(-1);
+
+    let (Some(head_p), Some(pelvis_p), Some(l_sh_p), Some(r_sh_p)) = (
+        obj_pos(head_idx),
+        obj_pos(pelvis_idx),
+        obj_pos(l_upper),
+        obj_pos(r_upper),
+    ) else {
+        return;
+    };
+    let up_raw = head_p.sub(pelvis_p);
+    let right_raw = r_sh_p.sub(l_sh_p);
+    if up_raw.len() < 0.20 || right_raw.len() < 0.10 {
+        return;
+    }
+    let up_obj = up_raw.normalize();
+    // Orthonormalize `right_obj` against `up_obj` so left/right sweep is perfectly symmetric.
+    let right_orth = right_raw.sub(up_obj.scale(right_raw.dot(up_obj)));
+    if right_orth.len() < 0.10 {
+        return;
+    }
+    let right_obj = right_orth.normalize();
+
+    let arms = [
+        (-1.0f32, l_clav, l_upper, l_fore, l_hand),
+        (1.0f32, r_clav, r_upper, r_fore, r_hand),
+    ];
+
+    let mut lifted_any = false;
+    for &(side, clav_idx, upper_idx, fore_idx, _) in &arms {
+        let (Some(sh_p), Some(el_p)) = (obj_pos(upper_idx), obj_pos(fore_idx)) else {
+            continue;
+        };
+        let cur_upper = el_p.sub(sh_p);
+        if cur_upper.len() < 0.05 {
+            continue;
+        }
+        let cur_u = cur_upper.normalize();
+        let outward = right_obj.scale(side);
+        let want_u = target_raised_upper_arm_dir(up_obj, outward, smooth_w);
+        // Strictly idempotent guard: if `crSkeleton::Update` runs again after `PoseAndUpdateFused`
+        // and the arm is already raised to (or above) `want_u`, do not double-rotate!
+        if cur_u.dot(up_obj) >= want_u.dot(up_obj) - 0.015 {
+            continue;
+        }
+        if let Some((axis_obj, angle)) = shortest_arc_rotation(cur_u, want_u) {
+            let clav_frac = if clav_idx >= 0 { 0.22 } else { 0.0 };
+            if clav_idx >= 0 {
+                let dq_clav = Quat::from_axis_angle(axis_obj, angle * clav_frac);
+                if unsafe {
+                    apply_obj_rotation_to_bone(
+                        pose_buf, obj_base, remap_base, total_bones, active_slots,
+                        part0_count, part0_parents, extra_parents, clav_idx, dq_clav,
+                    )
+                } {
+                    unsafe {
+                        propagate_arm_subtrees(
+                            pose_buf, obj_base, remap_base, total_bones, active_slots,
+                            part0_count, part0_parents, extra_parents, &[clav_idx],
+                        );
+                    }
+                    lifted_any = true;
+                }
+            }
+            // Re-measure upper arm after clavicle lift so the remaining rotation lands cleanly on `want_u`.
+            let rem_rot = if let (Some(sh2), Some(el2)) = (obj_pos(upper_idx), obj_pos(fore_idx)) {
+                shortest_arc_rotation(el2.sub(sh2), want_u)
+            } else {
+                Some((axis_obj, angle * (1.0 - clav_frac)))
+            };
+            if let Some((ax2, ang2)) = rem_rot {
+                let dq_up = Quat::from_axis_angle(ax2, ang2);
+                if unsafe {
+                    apply_obj_rotation_to_bone(
+                        pose_buf, obj_base, remap_base, total_bones, active_slots,
+                        part0_count, part0_parents, extra_parents, upper_idx, dq_up,
+                    )
+                } {
+                    lifted_any = true;
+                }
+            }
+        }
+    }
+
+    if lifted_any {
+        unsafe {
+            propagate_arm_subtrees(
+                pose_buf, obj_base, remap_base, total_bones, active_slots,
+                part0_count, part0_parents, extra_parents, &[l_clav, r_clav, l_upper, r_upper],
+            );
+        }
+    }
+
+    // Gentle natural elbow bend once arms are lifted partway up (`smooth_w > 0.20`) so hands frame
+    // gracefully beside/above the head instead of sticking straight out of the camera view.
+    let elbow_w = ((smooth_w - 0.15) / 0.85).clamp(0.0, 1.0);
+    if elbow_w > 0.01 {
+        let mut bent_any = false;
+        for &(side, _, _, fore_idx, hand_idx) in &arms {
+            let (Some(el_p), Some(ha_p)) = (obj_pos(fore_idx), obj_pos(hand_idx)) else {
+                continue;
+            };
+            let cur_fore = ha_p.sub(el_p);
+            if cur_fore.len() < 0.05 {
+                continue;
+            }
+            let cur_f = cur_fore.normalize();
+            let outward = right_obj.scale(side);
+            let want_f = target_raised_forearm_dir(up_obj, outward);
+            // Idempotent guard: once forearm points inward toward the head past the desired blend, stop.
+            let cur_inward = cur_f.dot(outward.scale(-1.0));
+            let want_inward = want_f.dot(outward.scale(-1.0)) * elbow_w;
+            if cur_inward >= want_inward - 0.02 {
+                continue;
+            }
+            if let Some((axis_obj, angle)) = shortest_arc_rotation(cur_f, want_f) {
+                let dq_f = Quat::from_axis_angle(axis_obj, angle * elbow_w);
+                if unsafe {
+                    apply_obj_rotation_to_bone(
+                        pose_buf, obj_base, remap_base, total_bones, active_slots,
+                        part0_count, part0_parents, extra_parents, fore_idx, dq_f,
+                    )
+                } {
+                    bent_any = true;
+                }
+            }
+        }
+        if bent_any {
+            unsafe {
+                propagate_arm_subtrees(
+                    pose_buf, obj_base, remap_base, total_bones, active_slots,
+                    part0_count, part0_parents, extra_parents, &[l_fore, r_fore],
+                );
+            }
+        }
+    }
+}
+
 unsafe extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usize) {
     let orig = ORIG_POSE_UPDATE.load(Ordering::Acquire);
     if orig != 0 {
         let f: unsafe extern "system" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(skel, frame_data, map) };
+    }
+    let arm_w = armpit_weight_for_skel(skel);
+    if arm_w > 0.001 {
+        unsafe { apply_armpit_preview_to_skel(skel, arm_w) };
     }
     if let Some(entry) = find_tracked(skel) {
         unsafe { apply_bones_to_skel(skel, &entry) };
@@ -864,6 +1354,10 @@ unsafe extern "system" fn hook_skel_update(skel: usize) {
     if orig != 0 {
         let f: unsafe extern "system" fn(usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(skel) };
+    }
+    let arm_w = armpit_weight_for_skel(skel);
+    if arm_w > 0.001 {
+        unsafe { apply_armpit_preview_to_skel(skel, arm_w) };
     }
     if let Some(entry) = find_tracked(skel) {
         unsafe { apply_bones_to_skel(skel, &entry) };
@@ -895,5 +1389,41 @@ pub fn install(base_addr: usize) {
     } {
         Ok(mode) => tracing::info!("vi_body: crSkeleton::Update hook placed ({mode})"),
         Err(e) => tracing::warn!("vi_body: crSkeleton::Update hook failed: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn armpit_preview_arm_lift_geometry_is_symmetric_and_upward() {
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let right = Vec3::new(1.0, 0.0, 0.0);
+
+        // Left arm (outward = -X): at full blend (1.0), lifted high up (+Z) and outward (-X).
+        let l_out = right.scale(-1.0);
+        let l_want = target_raised_upper_arm_dir(up, l_out, 1.0);
+        assert!(l_want.z > 0.70, "left arm should lift above horizontal: z={}", l_want.z);
+        assert!(l_want.x < -0.60, "left arm should abduct outward left: x={}", l_want.x);
+
+        // Shortest arc from resting straight down rotates cleanly onto `l_want`.
+        let down = Vec3::new(0.0, 0.0, -1.0);
+        let (ax, ang) = shortest_arc_rotation(down, l_want).expect("non-zero lift");
+        let rotated = Quat::from_axis_angle(ax, ang).rotate_vec(down);
+        assert!((rotated.x - l_want.x).abs() < 1e-4);
+        assert!((rotated.y - l_want.y).abs() < 1e-4);
+        assert!((rotated.z - l_want.z).abs() < 1e-4);
+
+        // Right arm (outward = +X): exact mirror of left arm.
+        let r_want = target_raised_upper_arm_dir(up, right, 1.0);
+        assert!((r_want.z - l_want.z).abs() < 1e-5);
+        assert!((r_want.x + l_want.x).abs() < 1e-5);
+
+        // Forearm bends gently inward toward crown of head without crossing midline.
+        let l_fore = target_raised_forearm_dir(up, l_out);
+        assert!(l_fore.z > 0.80 && l_fore.x > 0.45);
+        let r_fore = target_raised_forearm_dir(up, right);
+        assert!(r_fore.z > 0.80 && r_fore.x < -0.45);
     }
 }

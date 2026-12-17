@@ -135,11 +135,16 @@ pub const ITEM_MR1_ARMPIT_THICK: u32 = 0x1AD1_D11A;  // armpithairfull_mr1_002_s
 const LEN_SHAVE_BODYHAIR_001: u32 = 0xF65A_C7C8; // shortest / stubble
 const LEN_SHAVE_BODYHAIR_002: u32 = 0xA79C_2A4C; // medium / light
 
-const LOD_BODYHAIR: u32 = 0xA228_CC57; // BodyHair (TargetThickness 0.25)
-const LOD_BEARD: u32 = 0x44D2_709F;    // Beard (TargetThickness 0.50, DistanceCutoff 100)
-const LOD_DEFAULT: u32 = 0xE4DF_46D5;  // Default (TargetThickness 1.50, DistanceCutoff 100)
-const MATMAP_SHORT_LOWGLOSS: u32 = 0x5DA7_7A20; // verified matmap on Lucia's working pubic hair 0x1058a252
-const FALLBACK_HAIR_COLOR: u32 = 0xCBD4_7BDB;   // Dark Brown fallback if head hair hasn't resolved yet
+const LOD_BODYHAIR: u32 = 0xA228_CC57;   // BodyHair (TargetThickness 0.25, DistanceCutoff 10)
+const LOD_BEARD: u32 = 0x44D2_709F;      // Beard (TargetThickness 0.50, DistanceCutoff 100)
+const LOD_BEARD_LONG: u32 = 0xA317_71EE; // Beard_Long (TargetThickness 1.00, DistanceCutoff 100)
+const LOD_DEFAULT: u32 = 0xE4DF_46D5;    // Default (TargetThickness 1.50, DistanceCutoff 100)
+// Verified `hair_tables.json` `parameter_sets` (`Softness = 0`, solid opaque strands vs retail
+// armpit default `BodyHair_MidGloss_000` `0xE813_B8B9` which has `Softness = 127` & `0.15 mm` fuzz):
+const MATMAP_SHORT_LOWGLOSS: u32 = 0x5DA7_7A20;     // Short_LowGloss_000 (0.24 mm, Softness=0, Rough=0.85)
+const MATMAP_FUR_THICK_LOWGLOSS: u32 = 0xBE6D_B3C1; // Fur_Thick_LowGloss_000 (0.36 mm, Softness=0, Rough=1.0)
+const MATMAP_FULL_THICK: u32 = 0xD371_527C;         // FUR_CRM_DOG_POODLESTANDARD_M_000 (0.67 mm, Softness=0, Rough=1.0)
+const FALLBACK_HAIR_COLOR: u32 = 0xCBD4_7BDB;       // Dark Brown fallback if head hair hasn't resolved yet
 
 // Verified retail `CSkinTone` (`27a7a4ef`, wardrobe tag `0x0D6D_E047`) hashes from `data.rpf` / live logs.
 // IMPORTANT: Never overwrite `[out_obj + 0x2D4]` (`CSkinTone`) on a ped — Mode 5 overlays (including
@@ -585,13 +590,63 @@ fn target_armpit_length_hash(slot: CharacterSlot, style: ArmpitHairStyle) -> u32
 }
 
 /// Resolves `lod_presets` thickness category for armpit hair styles so `0x13CF_4B00` (which the game's
-/// `0x1453FFD41` category switch leaves unset!) renders with clear, style-appropriate strand thickness.
+/// `0x1453FFD41` category switch leaves unset!) renders with clear, style-appropriate strand thickness:
+/// `Stubble` (`0.25`), `Light` (`0.50`), `Regular` (`1.00`), `Thick` (`1.50`).
 fn target_armpit_lod_hash(style: ArmpitHairStyle) -> u32 {
     match style {
         ArmpitHairStyle::Default | ArmpitHairStyle::Shaved => 0,
-        ArmpitHairStyle::Stubble | ArmpitHairStyle::Light => LOD_BODYHAIR,
-        ArmpitHairStyle::Regular => LOD_BEARD,
+        ArmpitHairStyle::Stubble => LOD_BODYHAIR,
+        ArmpitHairStyle::Light => LOD_BEARD,
+        ArmpitHairStyle::Regular => LOD_BEARD_LONG,
         ArmpitHairStyle::Thick => LOD_DEFAULT,
+    }
+}
+
+/// Resolves verified `hair_tables.json` `parameter_sets` (`Softness = 0`, increasing physical
+/// strand radius) for armpit hair so retail `Thin_BodyHair` (`Softness = 127`, `0.15 mm` fuzz)
+/// never washes out Lucia's 88-strand or Jason's 125-strand armpit hair:
+/// - `Stubble` / `Light`: `Short_LowGloss_000` (`0.24 mm`, solid)
+/// - `Regular`: `Fur_Thick_LowGloss_000` (`0.36 mm`, solid matte — 2.5× thicker)
+/// - `Thick`: `FUR_CRM_DOG_POODLESTANDARD_M_000` (`0.67 mm`, solid matte — 4.6× thicker)
+fn target_armpit_matmap_hash(style: ArmpitHairStyle) -> u32 {
+    match style {
+        ArmpitHairStyle::Default | ArmpitHairStyle::Shaved => 0,
+        ArmpitHairStyle::Stubble | ArmpitHairStyle::Light => MATMAP_SHORT_LOWGLOSS,
+        ArmpitHairStyle::Regular => MATMAP_FUR_THICK_LOWGLOSS,
+        ArmpitHairStyle::Thick => MATMAP_FULL_THICK,
+    }
+}
+
+/// Resolves verified `hair_tables.json` `parameter_sets` for pubic hair so `FullBush` ("wild bush")
+/// renders with physically coarser, denser `0.36 mm` matte strands (`Fur_Thick_LowGloss_000`) while
+/// `Light` / `Natural` use crisp `0.24 mm` `Short_LowGloss_000`.
+fn target_pubic_matmap_hash(style: PubicHairStyle) -> u32 {
+    match style {
+        PubicHairStyle::Default | PubicHairStyle::Shaved => 0,
+        PubicHairStyle::Light | PubicHairStyle::Natural => MATMAP_SHORT_LOWGLOSS,
+        PubicHairStyle::FullBush => MATMAP_FUR_THICK_LOWGLOSS,
+    }
+}
+
+/// Resolves `lod_presets` thickness category for pubic hair styles so `Light`, `Natural`, and
+/// `FullBush` are unmistakably distinct even when retail `Natural` and `FullBush` share the same
+/// 295-strand (`fr1`) / 384-strand (`mr1`) `000_curly_thick_full` groom geometry:
+/// - `Light` / `Natural`: `LOD_BODYHAIR` (`TargetThickness = 0.25`)
+/// - `FullBush`: `LOD_DEFAULT` (`TargetThickness = 1.50` — 6× thicker dense wild bush)
+fn target_pubic_lod_hash(style: PubicHairStyle) -> u32 {
+    match style {
+        PubicHairStyle::Default | PubicHairStyle::Shaved => 0,
+        PubicHairStyle::Light | PubicHairStyle::Natural => LOD_BODYHAIR,
+        PubicHairStyle::FullBush => LOD_DEFAULT,
+    }
+}
+
+/// Resolves optional `Shave_Bodyhair_002` trim length map for `PubicHairStyle::Light` so trimmed
+/// light pubic hair is visibly shorter than `Natural` / `FullBush` (which clear the trim map to `0`).
+fn target_pubic_length_hash(style: PubicHairStyle) -> u32 {
+    match style {
+        PubicHairStyle::Light => LEN_SHAVE_BODYHAIR_002,
+        _ => 0,
     }
 }
 
@@ -3048,13 +3103,25 @@ unsafe extern "system" fn hook_resolve_strand_hair(
         let validate_matmap: unsafe extern "system" fn(u32) -> usize =
             unsafe { std::mem::transmute(b + rva::RVA_VALIDATE_HAIR_MATMAP) };
 
-        // 1. Color set: apply explicit user choice, or if MatchHead left `color_set_hash == 0`
-        //    (common on `0x86E0_5E94` armpit hair on player_one!), inherit cached head-hair color.
+        // 1. Color set: apply explicit user choice, OR for `Match Head Hair` (`want_color == 0`)
+        //    replace retail armpit/pubic placeholder colors (`0x0986_4665` `Blonde_Light_001` on
+        //    Lucia `0x86E0_5E94`, `0xF50F_1C94` `Blonde_Balayage_000` on Jason `0xE63D_C4EA`, or
+        //    `0`) with the character's live cached head-hair color (falling back to Dark Brown)!
+        let force_match_head = (is_armpit
+            && !matches!(
+                details.armpit_hair_style,
+                ArmpitHairStyle::Default | ArmpitHairStyle::Shaved
+            ))
+            || (is_pubic
+                && !matches!(
+                    details.pubic_hair_style,
+                    PubicHairStyle::Default | PubicHairStyle::Shaved
+                ));
         if want_color != 0 {
             if unsafe { validate_color(want_color) } != 0 {
                 unsafe { (*out_params).color_set_hash = want_color };
             }
-        } else if orig_color == 0 {
+        } else if orig_color == 0 || force_match_head {
             let cached = HEAD_HAIR_COLOR[slot_idx(slot)].load(Ordering::Relaxed);
             let fallback = if cached != 0 { cached } else { FALLBACK_HAIR_COLOR };
             if unsafe { validate_color(fallback) } != 0 {
@@ -3062,8 +3129,26 @@ unsafe extern "system" fn hook_resolve_strand_hair(
             }
         }
 
-        // 2. Material map: ensure armpit hair never renders with `matmap_hash == 0`.
-        if is_armpit && orig_matmap == 0 {
+        // 2. Material parameter set (`Softness = 0` + physical strand radius):
+        //    Retail armpit items default to `BodyHair_MidGloss_000/001` (`Softness = 127`,
+        //    `0.15 mm` translucent fuzz), making Lucia's 88-strand armpit hair nearly invisible.
+        //    Upgrade to verified solid matte `parameter_sets` matching the selected density tier.
+        let want_matmap = if is_armpit {
+            target_armpit_matmap_hash(details.armpit_hair_style)
+        } else if is_pubic {
+            target_pubic_matmap_hash(details.pubic_hair_style)
+        } else {
+            0
+        };
+        if want_matmap != 0 {
+            let chosen = [want_matmap, MATMAP_FUR_THICK_LOWGLOSS, MATMAP_SHORT_LOWGLOSS]
+                .into_iter()
+                .find(|&h| h != 0 && unsafe { validate_matmap(h) } != 0)
+                .unwrap_or(0);
+            if chosen != 0 {
+                unsafe { (*out_params).matmap_hash = chosen };
+            }
+        } else if (is_armpit || is_pubic) && orig_matmap == 0 {
             let mm = if unsafe { validate_matmap(MATMAP_SHORT_LOWGLOSS) } != 0 {
                 MATMAP_SHORT_LOWGLOSS
             } else {
@@ -3080,10 +3165,11 @@ unsafe extern "system" fn hook_resolve_strand_hair(
         }
     }
 
-    // 3. Armpit LOD thickness category & shave-length preset:
-    //    `0x1453FFD41` only sets `out_params->cat_hash` for BodyHair/Lashes/Brows/Beard and skips
-    //    `0x13CF_4B00` (ArmpitHair). Setting verified `lod_presets` (`BodyHair`/`Beard`/`Default`)
-    //    scales strand thickness cleanly from subtle stubble/light up to thick visible armpit hair!
+    // 3. Armpit & Pubic LOD thickness category & shave-length preset:
+    //    - `0x1453FFD41` skips `0x13CF_4B00` (ArmpitHair), leaving `cat_hash == 0`.
+    //    - For pubic hair, retail `Natural` and `FullBush` share identical `000_curly_thick_full`
+    //      strand counts, so driving `LOD_BODYHAIR` (`0.25`) vs `LOD_DEFAULT` (`1.50`) + `Shave_Bodyhair_002`
+    //      makes `Light`, `Natural`, and `FullBush` visibly distinct on both female & male peds.
     if is_armpit {
         let want_lod = target_armpit_lod_hash(details.armpit_hair_style);
         if want_lod != 0 {
@@ -3101,6 +3187,23 @@ unsafe extern "system" fn hook_resolve_strand_hair(
                 unsafe { (*out_params).length_preset_hash = 0 };
             }
             _ => {}
+        }
+    } else if is_pubic {
+        let want_lod = target_pubic_lod_hash(details.pubic_hair_style);
+        if want_lod != 0 {
+            unsafe { (*out_params).cat_hash = want_lod };
+        }
+        match details.pubic_hair_style {
+            PubicHairStyle::Light => {
+                let want_len = target_pubic_length_hash(details.pubic_hair_style);
+                if want_len != 0 {
+                    unsafe { (*out_params).length_preset_hash = want_len };
+                }
+            }
+            PubicHairStyle::Natural | PubicHairStyle::FullBush => {
+                unsafe { (*out_params).length_preset_hash = 0 };
+            }
+            PubicHairStyle::Default | PubicHairStyle::Shaved => {}
         }
     }
 
@@ -3787,5 +3890,33 @@ mod tests {
             tune_mode5_delta_for_skin([0.132, -2.0, 0.5], [0.312, 0.486, 0.100]),
             Some([0.132, 0.0, 0.20])
         );
+    }
+
+    #[test]
+    fn pubic_and_armpit_lod_ladders_are_strictly_distinct() {
+        // Pubic Hair: Light (trimmed) vs Natural (0.25 full) vs FullBush (1.50 wild full)
+        assert_eq!(target_pubic_lod_hash(PubicHairStyle::Default), 0);
+        assert_eq!(target_pubic_lod_hash(PubicHairStyle::Shaved), 0);
+        assert_eq!(target_pubic_lod_hash(PubicHairStyle::Light), LOD_BODYHAIR);
+        assert_eq!(target_pubic_length_hash(PubicHairStyle::Light), LEN_SHAVE_BODYHAIR_002);
+        assert_eq!(target_pubic_lod_hash(PubicHairStyle::Natural), LOD_BODYHAIR);
+        assert_eq!(target_pubic_length_hash(PubicHairStyle::Natural), 0);
+        assert_eq!(target_pubic_lod_hash(PubicHairStyle::FullBush), LOD_DEFAULT);
+        assert_eq!(target_pubic_length_hash(PubicHairStyle::FullBush), 0);
+        assert_ne!(
+            target_pubic_lod_hash(PubicHairStyle::Natural),
+            target_pubic_lod_hash(PubicHairStyle::FullBush)
+        );
+
+        // Armpit Hair: 4 distinct thickness tiers (0.25 -> 0.50 -> 1.00 -> 1.50) + solid matmaps
+        assert_eq!(target_armpit_lod_hash(ArmpitHairStyle::Stubble), LOD_BODYHAIR);
+        assert_eq!(target_armpit_lod_hash(ArmpitHairStyle::Light), LOD_BEARD);
+        assert_eq!(target_armpit_lod_hash(ArmpitHairStyle::Regular), LOD_BEARD_LONG);
+        assert_eq!(target_armpit_lod_hash(ArmpitHairStyle::Thick), LOD_DEFAULT);
+        assert_eq!(target_armpit_matmap_hash(ArmpitHairStyle::Light), MATMAP_SHORT_LOWGLOSS);
+        assert_eq!(target_armpit_matmap_hash(ArmpitHairStyle::Regular), MATMAP_FUR_THICK_LOWGLOSS);
+        assert_eq!(target_armpit_matmap_hash(ArmpitHairStyle::Thick), MATMAP_FULL_THICK);
+        assert_eq!(target_pubic_matmap_hash(PubicHairStyle::Natural), MATMAP_SHORT_LOWGLOSS);
+        assert_eq!(target_pubic_matmap_hash(PubicHairStyle::FullBush), MATMAP_FUR_THICK_LOWGLOSS);
     }
 }
