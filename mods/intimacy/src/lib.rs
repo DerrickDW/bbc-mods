@@ -1298,9 +1298,12 @@ fn tick_frame() {
     }
 
     let kb_move_held = active && !game_paused && keys.action_held(&binds, keybinds::Action::MoveMod);
-    let want_mouse = active
+    let pole_cam_orbit =
+        !active && !game_paused && !native_ui::is_modal_open() && escort::is_pole_cam_active();
+    let want_mouse = (active
         && !game_paused
-        && ((camera::enabled() && camera::mode() == camera::CamMode::Orbit) || kb_move_held);
+        && ((camera::enabled() && camera::mode() == camera::CamMode::Orbit) || kb_move_held))
+        || pole_cam_orbit;
     mouse::set_capture(want_mouse);
 
     let fappages_book_visible = !active && !game_paused && fappages::wants_book_prompt();
@@ -1588,6 +1591,31 @@ fn tick_frame() {
                     if !escort::nudge_active_pole_dance(dxyz, dyaw, false) {
                         let _ = strip_club::nudge_active_lap_dance(dxyz, dyaw, false);
                     }
+                }
+            } else if pole_cam_orbit {
+                // Native `camScriptDirector` third-person pole camera orbit (Mouse + Wheel, Right Stick + LT/RT)
+                let (mdx, mdy, mwheel) = mouse::take_deltas();
+                let mut dyaw = 0.0f32;
+                let mut dpitch = 0.0f32;
+                let mut ddist = 0.0f32;
+                if mdx != 0 {
+                    dyaw += (mdx as f32) * 0.0042;
+                }
+                if mdy != 0 {
+                    dpitch += (mdy as f32) * 0.0034;
+                }
+                if mwheel != 0 {
+                    ddist -= (mwheel as f32 / 120.0) * 0.14;
+                }
+                if pad.connected() && !binds.any_action_mod_held(&pad) {
+                    let (rx, ry) = pad.right_stick();
+                    let (lt, rt) = pad.triggers();
+                    dyaw += rx * 2.1 * dt;
+                    dpitch += ry * 1.45 * dt;
+                    ddist += (lt - rt) * 1.2 * dt;
+                }
+                if dyaw != 0.0 || dpitch != 0.0 || ddist != 0.0 {
+                    escort::adjust_pole_cam_orbit(dyaw, dpitch, ddist);
                 }
             }
         }

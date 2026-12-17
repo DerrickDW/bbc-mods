@@ -1,3 +1,23 @@
+## BBC Mods v0.7.52 + BBC Mod Manager v0.3.52 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.17 (`bbc_mods.dll`)
+- **Native Stripper Pole Dance Overhaul (13 Verified Native Moves + Lucia's Own Pole Practice):**
+  - Replaced legacy misaligned pole animations with **13 native GTA 6 stripper pole moves** (`scripted@businesses@strip_club@joh@pole_dancer`, `club_joh_vip_pole_dancer`, `delights@pole_dancer`, `ambient@scenarios@prop@stripperpole`) anchored natively via `TASK_SCRIPTED_ANIMATION` (`ANIM_FLAG_EXTRACT_INITIAL_OFFSET` + clip mover extraction) so hands, legs, and feet grip the brass pole cleanly with zero clipping or floating.
+  - Added **Lucia's native pole-practice routine** (`scripted@safehouse@vig@ch3@ig1_stripper_pole_interaction` / `pole_dance_practice_lucia`) with exact triangulated scene-origin pole alignment working on both apartment poles and Jack of Hearts club stages.
+- **Native `camScriptDirector` Third-Person Pole Orbit Camera:**
+  - Added a dedicated native `DEFAULT_SCRIPTED_CAMERA` (`0x0192_86A9`) third-person orbit camera during pole dancing, preventing `camFollowPedCamera` / `camCollision` from zooming in on low nightclub stage canopies or triggering near-camera ped alpha flashing during high pole climbs.
+  - Initializes smoothly at your current viewing angle and natural indoor third-person distance (`1.55–1.95 m`, `44°–48°` FOV), supports 360° orbit + zoom on **Controller** (Right Stick + `LT`/`RT`) and **KB+M** (Mouse + Scroll Wheel), clamps cleanly below overhead canopies while stepping past brass poles, yields on First-Person toggle, and eases back cleanly on dismount.
+- **Safehouse Furniture Prompts Toggle (#53):**
+  - Added a Pause Menu toggle under **Mod Settings → VISF** to enable/disable apartment & safehouse furniture prompts.
+
+### VI CBBE — Body Studio & VI OBody (`mods/vi_body.dll`)
+- Synced armpit hair apply/visibility/arms-up preview and distinct **Natural** vs **Full Thick Bush** pubic hair styles (`VICBBE 130317b`).
+
+### BBC Mod Manager v0.3.52
+- Updated built-in catalog (`v0.7.52`) and universal DLL bundle for **VISF v0.1.17**.
+
+---
+
 ## BBC Mods v0.7.51 + BBC Mod Manager v0.3.51 — Patch Notes
 
 ### VI CBBE — Body Studio & VI OBody v1.4.2 (`mods/vi_body.dll`)

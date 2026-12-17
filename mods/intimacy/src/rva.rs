@@ -85,6 +85,29 @@ pub const ENTRY_SECMO_INIT_NODE_FLAGS: &[u8] =
 pub const RVA_PROPAGATE_FRAME: usize = 0x00F5_1CB0;
 pub const ENTRY_PROPAGATE_FRAME: &[u8] = &[0x56, 0x57, 0x48, 0x81, 0xEC, 0xF8, 0x00, 0x00, 0x00];
 
+/// `TryGetViewModeController() -> ctl` (`0x145073C20`, verified in `first-person/src/lib.rs`).
+/// `[ctl + 0x98]` (`u32`) = cam mode (`0` third person, `1` cinematic, `2` native first person);
+/// `[ctl + 0xD9]` (`u8`) = `1` when 4th-slot `first-person` mod view is active.
+pub const RVA_TRY_GET_VIEW_MODE_CTL: usize = 0x0507_3C20;
+pub const ENTRY_TRY_GET_VIEW_MODE_CTL: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0xA7, 0x00, 0x00, 0x00, 0x84, 0xC0];
+
+/// Native `camGameplayDirector*` global (`0x1499FECE8`, verified in `first-person/src/lib.rs` & `chainsaw/src/rva.rs`).
+pub const RVA_CAM_GAMEPLAY_DIRECTOR: usize = 0x099F_ECE8;
+/// Native `camScriptDirector` & `DEFAULT_SCRIPTED_CAMERA` (`0x0192_86A9`) RVAs
+/// (verified against 1.0.2.1 `game_scarlett_master.exe` in `vi-body/src/wardrobe_cam.rs`).
+pub const RVA_GET_SCRIPT_DIRECTOR: usize = 0x04EE_7630;
+pub const RVA_CAM_CREATE: usize = 0x05A7_34C0;
+pub const RVA_CAM_DEACTIVATE: usize = 0x05A7_3450;
+pub const RVA_DOES_CAM_EXIST: usize = 0x03CE_3B70;
+pub const RVA_SET_CAM_COORD: usize = 0x05DA_D4B0;
+pub const RVA_SET_CAM_FOV: usize = 0x05DA_D420;
+pub const RVA_SET_CAM_NEAR_CLIP: usize = 0x03CD_E840;
+pub const RVA_POINT_CAM_AT_COORD: usize = 0x03CE_0260;
+pub const RVA_SET_CAM_ACTIVE: usize = 0x03CD_EA40;
+pub const RVA_RENDER_SCRIPT_CAMS: usize = 0x05B7_EB50;
+pub const CAM_META_DEFAULT_SCRIPTED: u32 = 0x0192_86A9;
+
 /// `aud_speech_line_play_q(line, params) -> u64` (`0x141AA9BB0`).
 pub const RVA_AUD_SPEECH_PLAY: usize = 0x01AA_9BB0;
 pub const ENTRY_AUD_SPEECH_PLAY: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55];
@@ -891,6 +914,9 @@ pub const TASK_ID_ENTER_VEHICLE: u32 = 0x30;
 /// Verified `CTaskVehicleGoToPointWithAvoidanceAutomobile` script task ID passed to `GiveVehicleDriveTask`
 /// (`0x145C3A770: mov dword ptr [rsp + 0x30], 0xcd`) and polled via `GET_SCRIPT_TASK_STATUS(ped, 0xCD)` (`0x044F_5070`).
 pub const TASK_ID_VEHICLE_DRIVE_TO_COORD: u32 = 0xCD;
+/// Verified `CTaskScriptedAnimation` script task ID passed to `GivePedTask` inside `TASK::TASK_SCRIPTED_ANIMATION`
+/// (`0x1444F2D54: mov r8d, 0x97`) and polled via `GET_SCRIPT_TASK_STATUS(ped, 0x97)`.
+pub const TASK_ID_SCRIPTED_ANIM: u32 = 0x97;
 /// Verified `TASK::GET_SCRIPT_TASK_STATUS(const EntityRef16* ped_ref, u32 script_task_id) -> i32`
 /// (`0x1444F5070`, wrapper `0x1444BF470`, hash `0x79CD772A880E4147`).
 /// Returns `0` (Waiting) or `1` (Performing) while active, `7` when finished/not running.
@@ -1076,9 +1102,27 @@ pub const ENTRY_REMOVE_ANIM_DICT: &[u8] =
 pub const RVA_GET_ANIM_CLIP: usize = 0x0139_6220;
 pub const ENTRY_GET_ANIM_CLIP: &[u8] =
     &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x40];
+/// Verified `crClip::GetInitialTransform(Mat34V* out, crClip* clip, f32 phase, u8 include_mover)`
+/// (`0x1408248E0`, called by `CTaskScriptedAnimation` at `0x144A3E256` when `AF_EXTRACT_INITIAL_OFFSET` is set).
+pub const RVA_CLIP_GET_INITIAL_TRANSFORM: usize = 0x0082_48E0;
+pub const ENTRY_CLIP_GET_INITIAL_TRANSFORM: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0xC5, 0xF8, 0x29];
 pub const RVA_TASK_SCRIPTED_ANIM: usize = 0x044F_2930;
 pub const ENTRY_TASK_SCRIPTED_ANIM: &[u8] =
     &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57];
+
+/// Verified `CTaskScriptedAnimation` `flags1` bits (`params.raw[0x38]` -> `[CTaskScriptedAnimation + 0x500]`,
+/// verified directly from `0x144A3BFE6`, `0x144A3DFF1`, `0x144A3E574`, `0x144A3E66D` on 1.0.2.1):
+pub const ANIM_FLAG_LOOPING: u64 = 1 << 0;
+pub const ANIM_FLAG_HOLD_LAST_FRAME: u64 = 1 << 1;
+pub const ANIM_FLAG_NOT_INTERRUPTABLE: u64 = 1 << 3;
+/// Enables kinematic physics override & per-frame ped push-out reset flags (`[ped_reset+0x220]` / `+0x234 |= 0x10000000`).
+pub const ANIM_FLAG_OVERRIDE_PHYSICS: u64 = 1 << 8;
+/// Extracts the clip's authored initial mover offset via `crClip::GetInitialTransform` (`0x0082_48E0`)
+/// and composes it with `initial_pos` / `initial_rot` (`scene_origin * clip_initial_mover`).
+pub const ANIM_FLAG_EXTRACT_INITIAL_OFFSET: u64 = 1 << 11;
+/// Sets kinematic physics ped reset flag (`[ped_reset+0x237] |= 0x10`).
+pub const ANIM_FLAG_USE_KINEMATIC_PHYSICS: u64 = 1 << 15;
 
 /// Verified native bottom-center Mission Objectives (`uiObjectivesDataProvider`, live-proven in `mod-burglary`).
 pub const RVA_OBJ_PROVIDER_PTR: usize = 0x09E2_4DE8;
@@ -1303,6 +1347,7 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("CAnimDirectorComponentSecMo::SyncNodeFlags", RVA_SECMO_SYNC_NODE_FLAGS, ENTRY_SECMO_SYNC_NODE_FLAGS),
         ("CAnimDirectorComponentSecMo::InitNodeFlags", RVA_SECMO_INIT_NODE_FLAGS, ENTRY_SECMO_INIT_NODE_FLAGS),
         ("camManager::PropagateFrame", RVA_PROPAGATE_FRAME, ENTRY_PROPAGATE_FRAME),
+        ("TryGetViewModeController", RVA_TRY_GET_VIEW_MODE_CTL, ENTRY_TRY_GET_VIEW_MODE_CTL),
         ("scrThread::UpdateAll", RVA_SCR_UPDATE_ALL, ENTRY_SCR_UPDATE_ALL),
         ("scrFiberScheduler::DrainPending", RVA_SCR_FIBER_DRAIN, ENTRY_SCR_FIBER_DRAIN),
         ("CConversationDirector::Update", RVA_CONV_DIR_UPDATE, ENTRY_CONV_DIR_UPDATE),
@@ -1471,6 +1516,7 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("STREAMING::HAS_ANIM_DICT_LOADED", RVA_HAS_ANIM_DICT_LOADED, ENTRY_HAS_ANIM_DICT_LOADED),
         ("STREAMING::REMOVE_ANIM_DICT", RVA_REMOVE_ANIM_DICT, ENTRY_REMOVE_ANIM_DICT),
         ("fwAnimManager::GetClip", RVA_GET_ANIM_CLIP, ENTRY_GET_ANIM_CLIP),
+        ("crClip::GetInitialTransform", RVA_CLIP_GET_INITIAL_TRANSFORM, ENTRY_CLIP_GET_INITIAL_TRANSFORM),
         ("TASK::TASK_SCRIPTED_ANIMATION", RVA_TASK_SCRIPTED_ANIM, ENTRY_TASK_SCRIPTED_ANIM),
         ("uiObjectives::SetObjectiveString", RVA_OBJ_SET_STRING, ENTRY_OBJ_SET_STRING),
         ("uiObjectives::ShowObjective", RVA_OBJ_SHOW, ENTRY_OBJ_SHOW),
@@ -2834,6 +2880,160 @@ pub unsafe fn cam_is_faded_in_locked() -> bool {
     }
     let f: unsafe extern "system" fn() -> u8 = unsafe { std::mem::transmute(b + RVA_CAM_IS_FADED_IN) };
     unsafe { f() != 0 }
+}
+
+/// Returns `true` when the player is intentionally in First Person view (either native mode `2`
+/// or the 4th-slot `first-person` mod view `[ctl + 0xD9] == 1`).
+pub fn is_first_person_view_active() -> bool {
+    let b = base();
+    if b == 0 {
+        return false;
+    }
+    let f: unsafe extern "system" fn() -> usize =
+        unsafe { std::mem::transmute(b + RVA_TRY_GET_VIEW_MODE_CTL) };
+    let ctl = unsafe { f() };
+    if !is_valid_ptr(ctl) {
+        return false;
+    }
+    let mode = unsafe { rd::<u32>(ctl + 0x98) }.unwrap_or(0);
+    let slot4 = unsafe { rd::<u8>(ctl + 0xD9) }.unwrap_or(0);
+    mode == 2 || slot4 == 1
+}
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+struct AlignedCamVec4([f32; 4]);
+
+/// Reads the live gameplay camera's `(world_pos, forward, fov_deg)` from `g_camGameplayDirector + 0x180`.
+pub fn gameplay_cam_frame() -> Option<(Vec3, Vec3, f32)> {
+    let b = base();
+    if b == 0 {
+        return None;
+    }
+    let dir = unsafe { rd::<usize>(b + RVA_CAM_GAMEPLAY_DIRECTOR) }?;
+    if !is_valid_ptr(dir) {
+        return None;
+    }
+    let frame = dir + 0x180;
+    let raw_pos = unsafe { rd::<[u32; 4]>(frame + 0x30) }?;
+    let raw_fwd = unsafe { rd::<[f32; 3]>(frame + 0x10) }?;
+    let fov = unsafe { rd::<f32>(frame + 0x50) }?;
+    let pos = crate::math::unpack_world_pos(raw_pos);
+    let fwd = Vec3::new(raw_fwd[0], raw_fwd[1], raw_fwd[2]);
+    if !pos.x.is_finite()
+        || !pos.y.is_finite()
+        || !pos.z.is_finite()
+        || !fwd.x.is_finite()
+        || !fwd.y.is_finite()
+        || !fwd.z.is_finite()
+        || !fov.is_finite()
+    {
+        return None;
+    }
+    Some((pos, fwd, fov))
+}
+
+/// Returns `true` if script camera handle `cam_id` still exists (`0x143CE3B70`).
+pub unsafe fn script_cam_exists_locked(cam_id: i32) -> bool {
+    if cam_id < 0 {
+        return false;
+    }
+    let b = base();
+    if b == 0 {
+        return false;
+    }
+    let f: extern "win64" fn(i32) -> u8 = unsafe { std::mem::transmute(b + RVA_DOES_CAM_EXIST) };
+    f(cam_id) != 0
+}
+
+/// Creates a native `DEFAULT_SCRIPTED_CAMERA` (`0x0192_86A9`) owned by `camScriptDirector`.
+pub unsafe fn script_cam_create_locked() -> i32 {
+    let b = base();
+    if b == 0 {
+        return -1;
+    }
+    let get_dir: extern "win64" fn() -> usize =
+        unsafe { std::mem::transmute(b + RVA_GET_SCRIPT_DIRECTOR) };
+    let dir = get_dir();
+    if !is_valid_ptr(dir) {
+        return -1;
+    }
+    let create_fn: extern "win64" fn(usize, u32) -> i32 =
+        unsafe { std::mem::transmute(b + RVA_CAM_CREATE) };
+    let id = create_fn(dir, CAM_META_DEFAULT_SCRIPTED);
+    if id >= 0 && unsafe { script_cam_exists_locked(id) } {
+        id
+    } else {
+        -1
+    }
+}
+
+/// Updates a native `DEFAULT_SCRIPTED_CAMERA`'s position, look-at coordinate, FOV, and near clip.
+pub unsafe fn script_cam_configure_locked(
+    cam_id: i32,
+    pos: Vec3,
+    look_at: Vec3,
+    fov_deg: f32,
+    near_clip: f32,
+) {
+    let b = base();
+    if b == 0 || cam_id < 0 {
+        return;
+    }
+    let p = AlignedCamVec4([pos.x, pos.y, pos.z, 0.0]);
+    let l = AlignedCamVec4([look_at.x, look_at.y, look_at.z, 0.0]);
+    let set_coord: extern "win64" fn(i32, *const AlignedCamVec4, u8) =
+        unsafe { std::mem::transmute(b + RVA_SET_CAM_COORD) };
+    let set_fov: extern "win64" fn(i32, f32) = unsafe { std::mem::transmute(b + RVA_SET_CAM_FOV) };
+    let set_near: extern "win64" fn(i32, f32) =
+        unsafe { std::mem::transmute(b + RVA_SET_CAM_NEAR_CLIP) };
+    let point_at: extern "win64" fn(i32, *const AlignedCamVec4) =
+        unsafe { std::mem::transmute(b + RVA_POINT_CAM_AT_COORD) };
+    set_coord(cam_id, &p, 1);
+    set_fov(cam_id, fov_deg);
+    set_near(cam_id, near_clip);
+    point_at(cam_id, &l);
+}
+
+/// Activates or deactivates a native `camScriptedCamera` (`SET_CAM_ACTIVE`, `0x143CDEA40`).
+pub unsafe fn script_cam_set_active_locked(cam_id: i32, active: bool) {
+    let b = base();
+    if b == 0 || cam_id < 0 {
+        return;
+    }
+    let f: extern "win64" fn(i32, u8) = unsafe { std::mem::transmute(b + RVA_SET_CAM_ACTIVE) };
+    f(cam_id, u8::from(active));
+}
+
+/// Hands rendering to or from `camScriptDirector` (`RENDER_SCRIPT_CAMS`, `0x145B7EB50`).
+pub unsafe fn script_cam_render_locked(render: bool, ease: bool, ease_time_ms: i32) {
+    let b = base();
+    if b == 0 {
+        return;
+    }
+    let f: extern "win64" fn(u8, u8, i32, u8, u8, i32) =
+        unsafe { std::mem::transmute(b + RVA_RENDER_SCRIPT_CAMS) };
+    f(u8::from(render), u8::from(ease), ease_time_ms, 1, 0, 0);
+}
+
+/// Destroys a native `camScriptedCamera` owned by `camScriptDirector` (`0x145A73450`).
+pub unsafe fn script_cam_destroy_locked(cam_id: i32) {
+    if cam_id < 0 || !unsafe { script_cam_exists_locked(cam_id) } {
+        return;
+    }
+    let b = base();
+    if b == 0 {
+        return;
+    }
+    let get_dir: extern "win64" fn() -> usize =
+        unsafe { std::mem::transmute(b + RVA_GET_SCRIPT_DIRECTOR) };
+    let dir = get_dir();
+    if !is_valid_ptr(dir) {
+        return;
+    }
+    let deact: extern "win64" fn(usize, i32) =
+        unsafe { std::mem::transmute(b + RVA_CAM_DEACTIVATE) };
+    deact(dir, cam_id);
 }
 
 /// Posts a native in-game Type 1 on-screen feed toast (`0x14225C6F0`, verified against `game_scarlett_master.exe`).
@@ -4735,6 +4935,102 @@ pub unsafe fn task_scripted_anim_locked(
         std::ptr::write_unaligned(p.add(0x38) as *mut u64, flags1);
         std::ptr::write_unaligned(p.add(0x40) as *mut u64, flags2);
         std::ptr::write_unaligned(p.add(0x50) as *mut f32, blend_out_sec);
+    }
+    let f: unsafe extern "win64" fn(*const EntityRef16, *const ScriptedAnimParams) =
+        unsafe { std::mem::transmute(b + RVA_TASK_SCRIPTED_ANIM) };
+    unsafe { f(&ent_ref, &params) };
+    Some(clip_ptr)
+}
+
+/// Evaluates `clip_ptr`'s authored initial mover translation (`Mat34V::col3`) at `phase = 0.0` via
+/// the verified `crClip::GetInitialTransform` (`0x0082_48E0`, `include_mover = 1`).
+pub unsafe fn clip_initial_mover_pos_locked(clip_ptr: usize) -> Option<Vec3> {
+    let b = base();
+    if b == 0 || !is_valid_ptr(clip_ptr) {
+        return None;
+    }
+    #[repr(C, align(16))]
+    struct Mat34V([f32; 16]);
+    let mut out = Mat34V([0.0; 16]);
+    let f: unsafe extern "win64" fn(*mut [f32; 16], usize, f32, u8) =
+        unsafe { std::mem::transmute(b + RVA_CLIP_GET_INITIAL_TRANSFORM) };
+    unsafe { f(&mut out.0, clip_ptr, 0.0, 1) };
+    let v = Vec3::new(out.0[12], out.0[13], out.0[14]);
+    if v.x.is_finite()
+        && v.y.is_finite()
+        && v.z.is_finite()
+        && v.x.abs() <= 25.0
+        && v.y.abs() <= 25.0
+        && v.z.abs() <= 25.0
+    {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+/// Dispatches `TASK::TASK_SCRIPTED_ANIMATION` (`0x044F_2930`) anchored at a native world scene
+/// origin `(origin_pos, origin_yaw_rad)` (verified directly in `CTaskScriptedAnimation::ctor`
+/// `0x144A4EE77..0x144A4F10B`: `params.raw[0x58..0x64]` = `initial_pos` and
+/// `params.raw[0x68..0x74]` = `(0, 0, yaw_rad)`). When `origin_pos != (0, 0, 0)`, the engine
+/// sets `m_InitialTransform` (`[task + 0x860]`) and `byte [task + 0xB28] = 0x18`; combined with
+/// `ANIM_FLAG_EXTRACT_INITIAL_OFFSET | ANIM_FLAG_OVERRIDE_PHYSICS | ANIM_FLAG_USE_KINEMATIC_PHYSICS`,
+/// the engine composes `scene_origin * clip_initial_mover` and runs native mover motion directly
+/// around the pole without freezing the ped.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn task_scripted_anim_at_origin_locked(
+    ped: usize,
+    dict_hash: u32,
+    clip_hash: u32,
+    duration_ms: i32,
+    flags1: u64,
+    flags2: u64,
+    blend_in_sec: f32,
+    blend_out_sec: f32,
+    origin_pos: Vec3,
+    origin_yaw_rad: f32,
+) -> Option<usize> {
+    let b = base();
+    if b == 0
+        || !is_valid_ptr(ped)
+        || dict_hash == 0
+        || clip_hash == 0
+        || !origin_pos.x.is_finite()
+        || !origin_pos.y.is_finite()
+        || !origin_pos.z.is_finite()
+        || !origin_yaw_rad.is_finite()
+    {
+        return None;
+    }
+    let clip_ptr = unsafe { get_anim_clip_locked(dict_hash, clip_hash) };
+    if !is_valid_ptr(clip_ptr) {
+        return None;
+    }
+    let ent_ref = unsafe { entity_to_ref16_locked(ped)? };
+    let mut params = ScriptedAnimParams { raw: [0u8; 0x90] };
+    unsafe {
+        let p = params.raw.as_mut_ptr();
+        std::ptr::write_unaligned(p.add(0x08) as *mut u32, dict_hash);
+        std::ptr::write_unaligned(p.add(0x0C) as *mut u32, clip_hash);
+        std::ptr::write_unaligned(p.add(0x10) as *mut f32, 0.0f32);
+        std::ptr::write_unaligned(p.add(0x14) as *mut f32, 1.0f32);
+        std::ptr::write_unaligned(p.add(0x18) as *mut f32, 1.0f32);
+        std::ptr::write_unaligned(p.add(0x1C) as *mut u32, 0u32);
+        std::ptr::write_unaligned(p.add(0x20) as *mut f32, blend_in_sec);
+        std::ptr::write_unaligned(p.add(0x24) as *mut f32, blend_out_sec);
+        std::ptr::write_unaligned(p.add(0x28) as *mut i32, duration_ms);
+        std::ptr::write_unaligned(p.add(0x38) as *mut u64, flags1);
+        std::ptr::write_unaligned(p.add(0x40) as *mut u64, flags2);
+        std::ptr::write_unaligned(p.add(0x50) as *mut f32, blend_out_sec);
+        // Native scene origin (`[rdi + 0x50..0x5B]` = `params.raw[0x58..0x63]`)
+        std::ptr::write_unaligned(p.add(0x58) as *mut f32, origin_pos.x);
+        std::ptr::write_unaligned(p.add(0x5C) as *mut f32, origin_pos.y);
+        std::ptr::write_unaligned(p.add(0x60) as *mut f32, origin_pos.z);
+        // Native scene orientation Euler DEGREES (`[rdi + 0x60..0x6B]` = `params.raw[0x68..0x73]`,
+        // live-verified to 0.04 deg across 7 pole clips: passing 2.157 produced +2.19 deg and 2.359 produced +2.38 deg).
+        std::ptr::write_unaligned(p.add(0x68) as *mut f32, 0.0f32);
+        std::ptr::write_unaligned(p.add(0x6C) as *mut f32, 0.0f32);
+        std::ptr::write_unaligned(p.add(0x70) as *mut f32, origin_yaw_rad.to_degrees());
     }
     let f: unsafe extern "win64" fn(*const EntityRef16, *const ScriptedAnimParams) =
         unsafe { std::mem::transmute(b + RVA_TASK_SCRIPTED_ANIM) };

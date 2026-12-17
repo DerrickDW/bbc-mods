@@ -39,23 +39,28 @@ use crate::math::{Vec3, joaat32};
 use crate::native_ui::KitchenChoice;
 use crate::pack::StripLevel;
 use crate::rva::{
-    DEFAULT_NAVMESH_FINAL_HEADING, DRIVING_MODE_TAXI, LiveCashSnapshot, PinnedPedModelReq,
-    TASK_ID_CONTROL_MOVEMENT, TASK_ID_ENTER_VEHICLE, TASK_ID_TURN_TO_FACE_ENTITY,
+    ANIM_FLAG_EXTRACT_INITIAL_OFFSET, ANIM_FLAG_LOOPING, ANIM_FLAG_NOT_INTERRUPTABLE,
+    ANIM_FLAG_OVERRIDE_PHYSICS, ANIM_FLAG_USE_KINEMATIC_PHYSICS, DEFAULT_NAVMESH_FINAL_HEADING,
+    DRIVING_MODE_TAXI, LiveCashSnapshot, PinnedPedModelReq, TASK_ID_CONTROL_MOVEMENT,
+    TASK_ID_ENTER_VEHICLE, TASK_ID_SCRIPTED_ANIM, TASK_ID_TURN_TO_FACE_ENTITY,
     TASK_ID_VEHICLE_DRIVE_TO_COORD, WORLD_PROBE_FLAGS_MAP, WORLD_PROBE_FLAGS_MAP_AND_PROPS,
-    add_native_blip_modifier_locked,
-    add_player_cash_locked, clear_native_blip_route_locked, clear_native_objective_text,
-    clear_ped_tasks_immediately_real_locked, clear_ped_tasks_real_locked,
-    configure_escort_client_ped_locked, create_native_blip_at_coords_locked, default_model_look,
-    does_anim_dict_exist_locked, entity_basis_and_pos, entity_bone_world_pos, entity_is_visible,
-    entity_model_key64_and_aabb, entity_world_pos, entity_yaw, find_model_look_by_outfit,
-    find_vehicle_front_occupants, for_each_live_building, for_each_live_object, for_each_live_ped,
-    for_each_live_vehicle, get_anim_clip_locked, get_interior_at_coords,
-    get_ped_group_index_locked, get_script_task_status_locked, has_anim_dict_loaded_locked,
-    has_current_script_handler_locked, has_look_loaded, is_lucia_ped, is_ped_dead_or_dying,
+    add_native_blip_modifier_locked, add_player_cash_locked, clear_native_blip_route_locked,
+    clear_native_objective_text, clear_ped_tasks_immediately_real_locked,
+    clear_ped_tasks_real_locked, clip_initial_mover_pos_locked, configure_escort_client_ped_locked,
+    create_native_blip_at_coords_locked, default_model_look, does_anim_dict_exist_locked,
+    entity_basis_and_pos, entity_bone_world_pos, entity_is_visible, entity_model_key64_and_aabb,
+    entity_world_pos, entity_yaw, find_model_look_by_outfit, find_vehicle_front_occupants,
+    for_each_live_building, for_each_live_object, for_each_live_ped, for_each_live_vehicle,
+    gameplay_cam_frame, get_anim_clip_locked, get_interior_at_coords, get_ped_group_index_locked,
+    get_script_task_status_locked, has_anim_dict_loaded_locked, has_current_script_handler_locked,
+    has_look_loaded, is_first_person_view_active, is_lucia_ped, is_ped_dead_or_dying,
     is_ped_in_group_of_locked, is_ped_live, is_ped_male_human, is_ped_task_active,
     is_script_task_active_locked, is_vehicle_live, local_player_ped, ped_current_vehicle,
     ped_gender_debug, play_text_alert_sound, probe_world_ray, refresh_native_hud_cash_locked,
     remove_native_blip_locked, remove_ped_from_group_locked, request_anim_dict_locked,
+    script_cam_configure_locked, script_cam_create_locked, script_cam_destroy_locked,
+    script_cam_exists_locked, script_cam_render_locked, script_cam_set_active_locked,
+    set_entity_coords_locked,
     set_group_formation_locked, set_group_separation_range_locked, set_native_blip_coords_locked,
     set_native_blip_route_locked, set_native_gps_blip_locked, set_native_objective_text,
     set_ped_as_group_member_locked, set_ped_config_flag_locked, set_ped_into_vehicle_locked,
@@ -63,10 +68,10 @@ use crate::rva::{
     set_vehicle_exclusive_driver_locked, set_vehicle_individual_door_lock_locked,
     set_vehicle_lock_flag_locked, snapshot_player_cash_locked, spawn_world_ped_stock_locked,
     stop_anim_task_locked, task_enter_vehicle_locked, task_follow_nav_mesh_to_coord_locked,
-    task_leave_vehicle_locked, task_scripted_anim_locked, task_turn_ped_to_face_entity_locked,
-    task_vehicle_drive_to_coord_taxi_locked, task_vehicle_drive_wander_locked,
-    task_vehicle_park_locked, task_wander_standard_locked, unlock_vehicle_doors_locked,
-    vehicle_door_lock_state, vehicle_num_seats,
+    task_leave_vehicle_locked, task_scripted_anim_at_origin_locked, task_scripted_anim_locked,
+    task_turn_ped_to_face_entity_locked, task_vehicle_drive_to_coord_taxi_locked,
+    task_vehicle_drive_wander_locked, task_vehicle_park_locked, task_wander_standard_locked,
+    unlock_vehicle_doors_locked, vehicle_door_lock_state, vehicle_num_seats,
 };
 use crate::undress::{self, MaleNudeProfile};
 
@@ -153,15 +158,24 @@ const STRIPPER_POLE_KEYS: &[u64] = &[
     0xDADD_9F56_1770_556B, // prop_strip_pole_01
 ];
 
-/// Verified native in-game animation move definition (`dict_name` + `clip_name` from `anim.rpf`).
+/// Verified native in-game animation move definition (`dict_name` + `clip_name` from `anim.rpf` / `story000.rpf`).
 #[derive(Clone, Copy)]
 struct NativeDanceMove {
     label: &'static str,
     dict: &'static str,
+    /// Optional pre-resolved 32-bit `fwAnimManager` dictionary hash (`0` = compute `joaat32(dict)`).
+    dict_hash_override: u32,
     clip: &'static str,
     looping: bool,
+    /// Optional pole cylinder base `(x, y, floor_z)` in this clip's authored scene space when the
+    /// scene origin is offset from the pole (e.g. `scripted@safehouse@vig@ch3@ig1_stripper_pole_interaction`
+    /// in Crosstown Story Apartment `nm16_apt_1_gfa_bespoke`, where `S_world = (-468.140, 1237.740, 8.850)`
+    /// at `0°` yaw and the pole base sits at `(-469.003, 1240.586, 7.097)` -> `(-0.863, +2.846, -1.753)`).
+    /// When `Some([px, py, pz])`, `compute_native_pole_origin` places `origin_pos = pole_pos - R(scene_yaw) * P_local`
+    /// with `ANIM_FLAG_EXTRACT_INITIAL_OFFSET` so the authored pole maps dead-center onto any pole in the world.
+    scene_pole_local: Option<[f32; 3]>,
     /// Measured local `(right, fwd)` coordinates in Lucia's frame where this clip's gripping
-    /// hand(s) hold the virtual pole; Lucia anchors at `pole_center - right*grip_right - fwd*grip_fwd`.
+    /// hand(s) hold the virtual pole; used only when a clip lacks a pole-local authored mover.
     grip_right: f32,
     grip_fwd: f32,
     /// Measured vertical Z offset applied on top of `floor_z + PED_STANDING_HALF_HEIGHT` on frame 0
@@ -169,88 +183,164 @@ struct NativeDanceMove {
     base_z_offset: f32,
 }
 
-/// Real native stripper pole dance & pole twerk moves verified in `anim.rpf`, with per-clip
-/// gripping-hand offsets measured from live `SKEL_L_Hand` / `SKEL_R_Hand` telemetry.
-/// All moves use `base_z_offset = 0.0` so `TASK_SCRIPTED_ANIMATION` + native Foot-IK grounds
-/// Lucia cleanly at `floor_z + PED_STANDING_HALF_HEIGHT` without pushing her into the stage floor.
+impl NativeDanceMove {
+    #[inline]
+    fn resolved_dict_hash(self) -> u32 {
+        if self.dict_hash_override != 0 {
+            self.dict_hash_override
+        } else {
+            joaat32(self.dict)
+        }
+    }
+}
+
+/// Real native stripper pole dance, Lucia's own apartment pole practice, and Jack of Hearts VIP
+/// spinning moves verified in `anim.rpf` & `story000.rpf`. Dispatched natively via
+/// `TASK::TASK_SCRIPTED_ANIMATION` (`0x044F_2930`) with world scene origin (`initial_pos` +
+/// `initial_rot` in degrees) + kinematic physics + `AF_EXTRACT_INITIAL_OFFSET`.
+/// Non-looping spin clips automatically advance to the next looping pose on completion.
 const POLE_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {
         label: "Pole Pose B (High)",
         dict: "scripted@businesses@strip_club@joh@pole_dancer@pose_a_and_b",
+        dict_hash_override: 0,
         clip: "b_high_base_ped_00",
         looping: true,
+        scene_pole_local: None,
         grip_right: 0.00,
         grip_fwd: 0.36,
         base_z_offset: 0.0,
     },
     NativeDanceMove {
+        label: "Lucia Pole Practice",
+        dict: "scripted@safehouse@vig@ch3@ig1_stripper_pole_interaction",
+        dict_hash_override: 0,
+        clip: "pole_dance_practice_lucia",
+        looping: true,
+        // Verified to 1mm in `story000.rpf sub=371 #24` (`0x3059_5318`) + `nm16_apt_1_gfa_bespoke`:
+        // scene origin `S = (-468.140, 1237.740, 8.850)` @ 0deg; pole base `(-469.003, 1240.586, 7.097)`.
+        scene_pole_local: Some([-0.863, 2.846, -1.753]),
+        grip_right: 0.00,
+        grip_fwd: 0.35,
+        base_z_offset: 0.0,
+    },
+    NativeDanceMove {
+        label: "Pole Spin CW (Low)",
+        dict: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@low_a",
+        dict_hash_override: 0,
+        clip: "low_a_pole_main_trans_low_b_pole_cw_ped_00",
+        looping: false,
+        scene_pole_local: None,
+        grip_right: 0.00,
+        grip_fwd: 0.35,
+        base_z_offset: 0.0,
+    },
+    NativeDanceMove {
         label: "Pole Pose B (Low)",
         dict: "scripted@businesses@strip_club@joh@pole_dancer@pose_a_and_b",
+        dict_hash_override: 0,
         clip: "b_low_base_ped_00",
         looping: true,
+        scene_pole_local: None,
         grip_right: 0.01,
         grip_fwd: 0.33,
         base_z_offset: 0.0,
     },
     NativeDanceMove {
-        label: "Pole Twerk (Front)",
-        dict: "ambient@scenarios@prop@stripperpole@front@dance@twerk@dancer@female_a@average@base",
-        clip: "base",
-        looping: true,
+        label: "Pole Spin CCW (Low)",
+        dict: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@low_b",
+        dict_hash_override: 0,
+        clip: "low_b_pole_main_trans_low_d_pole_ccw_ped_00",
+        looping: false,
+        scene_pole_local: None,
         grip_right: 0.00,
-        grip_fwd: 0.38,
+        grip_fwd: 0.35,
         base_z_offset: 0.0,
     },
     NativeDanceMove {
         label: "Pole Pose A (Low)",
         dict: "scripted@businesses@strip_club@joh@pole_dancer@pose_a_and_b",
+        dict_hash_override: 0,
         clip: "a_low_base_ped_00",
         looping: true,
+        scene_pole_local: None,
         grip_right: 0.05,
         grip_fwd: -0.06,
         base_z_offset: 0.0,
     },
     NativeDanceMove {
+        label: "Pole Spin 180 (Low)",
+        dict: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@low_a",
+        dict_hash_override: 0,
+        clip: "low_a_pole_main_trans_low_b_pole_180_long_ped_00",
+        looping: false,
+        scene_pole_local: None,
+        grip_right: 0.00,
+        grip_fwd: 0.35,
+        base_z_offset: 0.0,
+    },
+    NativeDanceMove {
         label: "Delights Pole Spin",
         dict: "scripted@non_interactive_events@club@delights@pole_dancer@counterclockwise",
+        dict_hash_override: 0,
         clip: "cc_idle_00_ped_00",
         looping: true,
+        scene_pole_local: None,
         grip_right: -0.09,
         grip_fwd: 0.35,
         base_z_offset: 0.0,
     },
     NativeDanceMove {
-        label: "Pole Twerk (On Back)",
-        dict: "ambient@scenarios@prop@stripperpole@onback@dance@twerk@dancer@female_a@average@base",
-        clip: "base",
-        looping: true,
-        grip_right: 0.07,
-        grip_fwd: -0.43,
+        label: "Pole Spin CW (High)",
+        dict: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@high_c",
+        dict_hash_override: 0,
+        clip: "high_c_pole_main_trans_high_b_pole_cw_ped_00",
+        looping: false,
+        scene_pole_local: None,
+        grip_right: 0.00,
+        grip_fwd: 0.35,
         base_z_offset: 0.0,
     },
     NativeDanceMove {
         label: "Pole Pose C (Low)",
         dict: "scripted@businesses@strip_club@joh@pole_dancer@pose_c_and_d",
+        dict_hash_override: 0,
         clip: "c_low_base_ped_00",
         looping: true,
+        scene_pole_local: None,
         grip_right: 0.21,
         grip_fwd: -0.10,
         base_z_offset: 0.0,
     },
     NativeDanceMove {
-        label: "Pole Pose E (Low)",
-        dict: "scripted@businesses@strip_club@joh@pole_dancer@pose_e_and_f",
-        clip: "e_low_base_ped_00",
-        looping: true,
+        label: "Pole Spin CW (Low D)",
+        dict: "scripted@businesses@strip_club@joh@club_joh_vip_pole_dancer@low_d",
+        dict_hash_override: 0,
+        clip: "low_d_pole_main_trans_low_a_pole_cw_ped_00",
+        looping: false,
+        scene_pole_local: None,
         grip_right: 0.00,
-        grip_fwd: -0.04,
+        grip_fwd: 0.35,
+        base_z_offset: 0.0,
+    },
+    NativeDanceMove {
+        label: "Pole Twerk (Front)",
+        dict: "ambient@scenarios@prop@stripperpole@front@dance@twerk@dancer@female_a@average@base",
+        dict_hash_override: 0,
+        clip: "base",
+        looping: true,
+        scene_pole_local: None,
+        grip_right: 0.00,
+        grip_fwd: 0.38,
         base_z_offset: 0.0,
     },
     NativeDanceMove {
         label: "Pole Pose A (High)",
         dict: "scripted@businesses@strip_club@joh@pole_dancer@pose_a_and_b",
+        dict_hash_override: 0,
         clip: "a_high_base_ped_00",
         looping: true,
+        scene_pole_local: None,
         grip_right: 0.21,
         grip_fwd: -0.07,
         base_z_offset: 0.0,
@@ -262,8 +352,10 @@ const TWERK_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {
         label: "Standing Twerk",
         dict: "scripted@non_interactive_events@ped_twerk@showoff_twerk",
+        dict_hash_override: 0,
         clip: "1f_standing_loop_ped_00",
         looping: true,
+        scene_pole_local: None,
         grip_right: 0.0,
         grip_fwd: 0.0,
         base_z_offset: 0.0,
@@ -271,8 +363,10 @@ const TWERK_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {
         label: "Hands-on-Ground Twerk",
         dict: "scripted@non_interactive_events@ped_twerk@showoff_twerk",
+        dict_hash_override: 0,
         clip: "1f_hands_on_ground_loop_ped_00",
         looping: true,
+        scene_pole_local: None,
         grip_right: 0.0,
         grip_fwd: 0.0,
         base_z_offset: 0.0,
@@ -280,8 +374,10 @@ const TWERK_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {
         label: "Street Twerk (Style A)",
         dict: "ambient@scenarios@stand@dance@twerk@female_a@average@base",
+        dict_hash_override: 0,
         clip: "base",
         looping: true,
+        scene_pole_local: None,
         grip_right: 0.0,
         grip_fwd: 0.0,
         base_z_offset: 0.0,
@@ -289,8 +385,10 @@ const TWERK_MOVES: &[NativeDanceMove] = &[
     NativeDanceMove {
         label: "Street Twerk (Style B)",
         dict: "ambient@scenarios@stand@dance@twerk@female_b@average@base",
+        dict_hash_override: 0,
         clip: "base",
         looping: true,
+        scene_pole_local: None,
         grip_right: 0.0,
         grip_fwd: 0.0,
         base_z_offset: 0.0,
@@ -397,6 +495,7 @@ struct AnimRequest {
     clip_name: &'static str,
     looping: bool,
     requested_ms: u64,
+    dispatched_ms: u64,
     dict_requested: bool,
     dispatched: bool,
     attempts_remaining: usize,
@@ -423,8 +522,25 @@ struct EscortState {
     anim_req: Option<AnimRequest>,
     active_anim: Option<(u32, u32)>,
     pending_stop_anim: Option<(u32, u32)>,
+    pending_pole_exit: Option<(Vec3, Vec3, f32)>,
+    pending_pole_renudge_at_ms: u64,
     pole_ground_next_ms: u64,
     pole_ground_samples_left: u8,
+    pole_cam_id: i32,
+    pole_cam_rendering: bool,
+    pole_cam_initialized: bool,
+    pole_cam_yaw: f32,
+    pole_cam_pitch: f32,
+    pole_cam_dist: f32,
+    pole_cam_fov: f32,
+    pole_cam_smooth_focus: Vec3,
+    pole_cam_smooth_dist: f32,
+    pole_cam_ceiling_z: f32,
+    pole_cam_wall_dist: f32,
+    pole_cam_last_probe_ms: u64,
+    pole_cam_delta_yaw: f32,
+    pole_cam_delta_pitch: f32,
+    pole_cam_delta_dist: f32,
     solo_outfit: SoloOutfitStage,
     pending_clear_player_tasks: bool,
     pending_clear_force_idle: bool,
@@ -505,8 +621,25 @@ impl EscortState {
             anim_req: None,
             active_anim: None,
             pending_stop_anim: None,
+            pending_pole_exit: None,
+            pending_pole_renudge_at_ms: 0,
             pole_ground_next_ms: 0,
             pole_ground_samples_left: 0,
+            pole_cam_id: -1,
+            pole_cam_rendering: false,
+            pole_cam_initialized: false,
+            pole_cam_yaw: 0.0,
+            pole_cam_pitch: 0.08,
+            pole_cam_dist: 1.80,
+            pole_cam_fov: 45.0,
+            pole_cam_smooth_focus: Vec3::ZERO,
+            pole_cam_smooth_dist: 1.80,
+            pole_cam_ceiling_z: 0.0,
+            pole_cam_wall_dist: 1.80,
+            pole_cam_last_probe_ms: 0,
+            pole_cam_delta_yaw: 0.0,
+            pole_cam_delta_pitch: 0.0,
+            pole_cam_delta_dist: 0.0,
             solo_outfit: SoloOutfitStage::Clothed,
             pending_clear_player_tasks: false,
             pending_clear_force_idle: false,
@@ -574,6 +707,60 @@ static STATE: Mutex<EscortState> = Mutex::new(EscortState::new());
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static SOLICIT_ENABLED: AtomicBool = AtomicBool::new(true);
 static HAS_SCRIPT_WORK: AtomicBool = AtomicBool::new(false);
+static POLE_CAM_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Lock-free check for whether the native `camScriptDirector` third-person pole camera is active.
+pub fn is_pole_cam_active() -> bool {
+    POLE_CAM_ACTIVE.load(Ordering::Acquire)
+}
+
+/// Accumulates smooth orbit/zoom deltas (Controller Right Stick + LT/RT, Mouse X/Y + Wheel)
+/// for the active native `camScriptDirector` third-person pole camera.
+pub fn adjust_pole_cam_orbit(dyaw: f32, dpitch: f32, ddist: f32) {
+    if !POLE_CAM_ACTIVE.load(Ordering::Acquire) {
+        return;
+    }
+    if let Ok(mut st) = STATE.try_lock() {
+        if dyaw.is_finite() {
+            st.pole_cam_delta_yaw += dyaw;
+        }
+        if dpitch.is_finite() {
+            st.pole_cam_delta_pitch += dpitch;
+        }
+        if ddist.is_finite() {
+            st.pole_cam_delta_dist += ddist;
+        }
+    }
+}
+
+/// Pure geometric solver for the native `camScriptDirector` third-person pole orbit camera.
+/// Places the camera cleanly behind `focus` at `(yaw, pitch, safe_dist)` while clamping Z
+/// strictly below `ceiling_z - 0.30m` and above `floor_z + 0.45m` so climbing high under a
+/// low nightclub stage canopy smoothly tilts up without ever clipping or zooming in.
+fn compute_pole_script_cam_pose(
+    focus: Vec3,
+    floor_z: f32,
+    ceiling_z: f32,
+    yaw: f32,
+    pitch: f32,
+    safe_dist: f32,
+) -> Vec3 {
+    let dist = safe_dist.clamp(1.15, 2.45);
+    let min_z = floor_z + 0.45;
+    let max_z = (ceiling_z - 0.30).max(floor_z + 1.15);
+    let raw_z = focus.z + pitch.sin() * dist;
+    let cam_z = raw_z.clamp(min_z, max_z);
+    let dz = cam_z - focus.z;
+    let horiz_dist = (dist * dist - dz * dz)
+        .max(1.05 * 1.05)
+        .sqrt()
+        .min(dist);
+    Vec3::new(
+        focus.x + yaw.sin() * horiz_dist,
+        focus.y + yaw.cos() * horiz_dist,
+        cam_z,
+    )
+}
 
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
@@ -705,6 +892,93 @@ pub(crate) fn select_open_pole_yaw(preferred_yaw: f32, mut is_open: impl FnMut(f
         }
     }
     normalize_yaw_rad(preferred_yaw)
+}
+
+/// Computes `(origin_pos, scene_yaw_rad, use_extract_initial_offset)` for native
+/// `TASK_SCRIPTED_ANIMATION` pole dispatch:
+/// - If `crClip::GetInitialTransform` reports a pole-local authored initial mover offset
+///   (`0.02 < |xy| <= 0.85`, as in Rockstar's `joh@pole_dancer` / `club_joh_vip_pole_dancer` /
+///   `delights@pole_dancer` clips), anchors the native scene origin directly on `pole_pos` (plus
+///   any live user `nudge_pos`), rotates `scene_yaw_rad` so `clip_init.xy` lands directly on the
+///   `WorldProbe`-verified open approach side `away = (+sin(eff_yaw), -cos(eff_yaw))` (preventing
+///   clipping into the apartment coffee table / couch / stage edge!), and enables
+///   `ANIM_FLAG_EXTRACT_INITIAL_OFFSET`.
+///   Clips authored relative to the deck (`m.z >= 0.45`) anchor at `floor_z`; clips authored
+///   relative to standing ped center (`m.z < 0.45`) anchor at `floor_z + PED_STANDING_HALF_HEIGHT`.
+/// - If the clip has zero horizontal mover (`|xy| <= 0.02`, e.g. `ambient@scenarios@prop@stripperpole`
+///   base clips) OR a room-scale cutscene offset (`|xy| > 0.85`, where the authored scene origin is
+///   away from the pole), anchors directly at `compute_pole_move_anchor` with `scene_yaw_rad = eff_yaw`
+///   and `use_extract = false` so Lucia never teleports into a nearby wall or furniture.
+fn compute_native_pole_origin(
+    pole_pos: Vec3,
+    floor_z: f32,
+    eff_yaw: f32,
+    nudge_pos: Vec3,
+    clip_init_mover: Option<Vec3>,
+    mv: NativeDanceMove,
+) -> (Vec3, f32, bool) {
+    if let Some(m) = clip_init_mover {
+        if let Some([px, py, pz]) = mv.scene_pole_local {
+            // Room-origin vignette clip whose pole base sits at `P_local = (px, py, pz)` in
+            // authored scene space (e.g. Lucia's `ig1_stripper_pole_interaction` in `nm16_apt_1`).
+            // Rotate the scene around the pole so `rel = clip_init - P_local` starts along the
+            // `WorldProbe`-verified open approach ray `away`, then offset `origin_pos = pole_pos
+            // - R(scene_yaw) * P_local` so the authored pole at `P_local` maps dead-center onto
+            // `pole_pos` (at `floor_z`) with `ANIM_FLAG_EXTRACT_INITIAL_OFFSET`.
+            let rel_x = m.x - px;
+            let rel_y = m.y - py;
+            let desired_away_ang = eff_yaw - std::f32::consts::FRAC_PI_2;
+            let scene_yaw_rad = if rel_x.hypot(rel_y) > 0.02 {
+                normalize_yaw_rad(desired_away_ang - rel_y.atan2(rel_x))
+            } else {
+                normalize_yaw_rad(eff_yaw)
+            };
+            let (sy, cy) = scene_yaw_rad.sin_cos();
+            let rx = cy * px - sy * py;
+            let ry = sy * px + cy * py;
+            return (
+                Vec3::new(
+                    pole_pos.x - rx + nudge_pos.x,
+                    pole_pos.y - ry + nudge_pos.y,
+                    floor_z - pz + nudge_pos.z,
+                ),
+                scene_yaw_rad,
+                true,
+            );
+        }
+        let xy = m.x.hypot(m.y);
+        if xy > 0.02 && xy <= 0.85 {
+            let origin_z = if m.z >= 0.45 {
+                floor_z
+            } else {
+                floor_z + PED_STANDING_HALF_HEIGHT
+            };
+            // Desired open-space angle `away = (+sin(eff_yaw), -cos(eff_yaw))` has polar angle
+            // `eff_yaw - FRAC_PI_2`; rotating `clip_init` by `scene_yaw_rad` lands it on `away`.
+            let desired_away_ang = eff_yaw - std::f32::consts::FRAC_PI_2;
+            let clip_ang = m.y.atan2(m.x);
+            let scene_yaw_rad = normalize_yaw_rad(desired_away_ang - clip_ang);
+            return (
+                Vec3::new(
+                    pole_pos.x + nudge_pos.x,
+                    pole_pos.y + nudge_pos.y,
+                    origin_z + nudge_pos.z,
+                ),
+                scene_yaw_rad,
+                true,
+            );
+        }
+    }
+    let anchor = compute_pole_move_anchor(
+        pole_pos,
+        floor_z,
+        eff_yaw,
+        mv.grip_right,
+        mv.grip_fwd,
+        mv.base_z_offset,
+    )
+    .add(nudge_pos);
+    (anchor, normalize_yaw_rad(eff_yaw), false)
 }
 
 /// Computes Lucia's world anchor position for a specific pole move with measured local hand-grip
@@ -1559,13 +1833,14 @@ fn queue_move_anim(st: &mut EscortState, now_ms: u64) {
     let idx = st.move_idx % bank.len();
     let mv = bank[idx];
     st.anim_req = Some(AnimRequest {
-        dict_hash: joaat32(mv.dict),
+        dict_hash: mv.resolved_dict_hash(),
         clip_hash: joaat32(mv.clip),
         label: mv.label,
         dict_name: mv.dict,
         clip_name: mv.clip,
         looping: mv.looping,
         requested_ms: now_ms,
+        dispatched_ms: 0,
         dict_requested: false,
         dispatched: false,
         attempts_remaining: bank.len(),
@@ -1605,25 +1880,96 @@ fn set_desired_objective(st: &mut EscortState, text: Option<&str>) {
     }
 }
 
+/// Probes overhead ceiling/canopy height and horizontal wall clearance behind `focus` along
+/// `back_xy` for the Pole Third-Person Camera Guard, stepping cleanly past the active brass pole
+/// and any neighboring club stage poles so thin poles never cause false camera zoom-in.
+fn probe_pole_cam_clearance(
+    pole_pos: Vec3,
+    floor_z: f32,
+    focus: Vec3,
+    back_xy: Vec3,
+    desired_dist: f32,
+) -> (f32, f32) {
+    // 1) Measure real overhead ceiling/canopy height using 4 points offset 0.85m around the pole
+    // (avoiding the brass pole cylinder itself) plus a point 1.60m back along the camera line.
+    let mut ceiling_z = floor_z + 4.80;
+    let probe_pts = [
+        (pole_pos.x + 0.85, pole_pos.y),
+        (pole_pos.x - 0.85, pole_pos.y),
+        (pole_pos.x, pole_pos.y + 0.85),
+        (pole_pos.x, pole_pos.y - 0.85),
+        (focus.x + back_xy.x * 1.60, focus.y + back_xy.y * 1.60),
+    ];
+    for (px, py) in probe_pts {
+        if let Some(hit) = probe_world_ray(
+            Vec3::new(px, py, floor_z + 1.15),
+            Vec3::new(px, py, floor_z + 7.50),
+            WORLD_PROBE_FLAGS_MAP_AND_PROPS,
+        ) {
+            if hit.z >= floor_z + 2.05 && hit.z < ceiling_z {
+                ceiling_z = hit.z;
+            }
+        }
+    }
+
+    // 2) Measure real wall clearance along `back_xy`, starting 0.45m past `focus` and stepping
+    // past any thin brass pole cylinder (active pole + neighboring Jack of Hearts stage poles).
+    let stage_poles = crate::strip_club::captured_stage_poles();
+    let probe_z = (focus.z + 0.25).clamp(floor_z + 0.65, (ceiling_z - 0.35).max(floor_z + 1.15));
+    let mut t_start = 0.45f32;
+    let max_t = desired_dist + 0.32;
+    let mut wall_dist = desired_dist;
+    for _ in 0..3 {
+        if t_start >= max_t - 0.10 {
+            break;
+        }
+        let s = Vec3::new(focus.x + back_xy.x * t_start, focus.y + back_xy.y * t_start, probe_z);
+        let e = Vec3::new(focus.x + back_xy.x * max_t, focus.y + back_xy.y * max_t, probe_z);
+        let Some(hit) = probe_world_ray(s, e, WORLD_PROBE_FLAGS_MAP_AND_PROPS) else {
+            break;
+        };
+        let hit_t = ((hit.x - focus.x) * back_xy.x + (hit.y - focus.y) * back_xy.y).max(t_start);
+        let is_brass_pole = hit.dist_2d(pole_pos) <= 0.26
+            || stage_poles.iter().any(|sp| hit.dist_2d(*sp) <= 0.26)
+            || crate::strip_club::JACK_OF_HEARTS_STAGE_POLES
+                .iter()
+                .any(|sp| hit.dist_2d(*sp) <= 0.26);
+        if is_brass_pole {
+            t_start = hit_t + 0.28;
+            continue;
+        }
+        let max_w = desired_dist.max(1.15);
+        wall_dist = (hit_t - 0.28).clamp(1.15, max_w);
+        break;
+    }
+
+    (ceiling_z, wall_dist)
+}
+
 fn stop_dance_inner(st: &mut EscortState, restore_outfit: bool) {
+    POLE_CAM_ACTIVE.store(false, Ordering::Release);
     let prev_mode = st.dance_mode;
     if prev_mode != DanceMode::None {
         st.dance_mode = DanceMode::None;
         st.anim_req = None;
+        st.pending_pole_renudge_at_ms = 0;
         st.pole_ground_next_ms = 0;
         st.pole_ground_samples_left = 0;
+        st.pole_cam_last_probe_ms = 0;
+        st.pole_cam_initialized = false;
+        st.pole_cam_delta_yaw = 0.0;
+        st.pole_cam_delta_pitch = 0.0;
+        st.pole_cam_delta_dist = 0.0;
+        if st.pole_cam_id >= 0 || st.pole_cam_rendering {
+            HAS_SCRIPT_WORK.store(true, Ordering::Release);
+        }
         if let Some(prev_anim) = st.active_anim.take() {
             st.pending_stop_anim = Some(prev_anim);
         }
         st.pending_clear_player_tasks = true;
         st.pending_clear_force_idle = true;
-        if let DanceMode::Pole { exit_pos, exit_yaw, locked_ped, .. } = prev_mode {
-            let ped = if locked_ped != 0 {
-                locked_ped
-            } else {
-                local_player_ped().unwrap_or(0)
-            };
-            undress::request_pole_unlock(ped, exit_pos, exit_yaw);
+        if let DanceMode::Pole { pole_pos, exit_pos, exit_yaw, .. } = prev_mode {
+            st.pending_pole_exit = Some((pole_pos, exit_pos, exit_yaw));
         }
         HAS_SCRIPT_WORK.store(true, Ordering::Release);
     }
@@ -1707,7 +2053,6 @@ pub fn nudge_active_pole_dance(dxyz_world: Vec3, dyaw: f32, reset: bool) -> bool
         stand_yaw,
         ref mut nudge_pos,
         ref mut nudge_yaw,
-        locked_ped,
         ..
     } = st.dance_mode
     else {
@@ -1726,7 +2071,7 @@ pub fn nudge_active_pole_dance(dxyz_world: Vec3, dyaw: f32, reset: bool) -> bool
     let ey = stand_yaw + *nudge_yaw;
     let eff_yaw = ey.sin().atan2(ey.cos());
     let mv = POLE_MOVES[move_idx % POLE_MOVES.len()];
-    let new_anchor = compute_pole_move_anchor(
+    *stand_pos = compute_pole_move_anchor(
         pole_pos,
         floor_z,
         eff_yaw,
@@ -1735,15 +2080,9 @@ pub fn nudge_active_pole_dance(dxyz_world: Vec3, dyaw: f32, reset: bool) -> bool
         mv.base_z_offset,
     )
     .add(*nudge_pos);
-    *stand_pos = new_anchor;
-    let ped = if locked_ped != 0 {
-        locked_ped
-    } else {
-        local_player_ped().unwrap_or(0)
-    };
-    if ped != 0 {
-        undress::request_pole_move(ped, new_anchor, eff_yaw);
-    }
+    let now = crate::now_ms();
+    st.pending_pole_renudge_at_ms = if reset { now } else { now.saturating_add(140) };
+    HAS_SCRIPT_WORK.store(true, Ordering::Release);
     true
 }
 
@@ -1794,9 +2133,10 @@ pub fn request_start_nearby_pole_dance() -> bool {
         started_ms: now,
     };
     st.move_idx = 0;
+    st.pending_pole_exit = None;
+    st.pending_pole_renudge_at_ms = 0;
     st.pending_clear_player_tasks = true;
     st.pending_clear_force_idle = false;
-    undress::request_pole_lock(player, stand_pos, stand_yaw);
     queue_move_anim(&mut st, now);
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
     undress::request_toast(
@@ -1805,10 +2145,11 @@ pub fn request_start_nearby_pole_dance() -> bool {
         3.5,
     );
     tracing::info!(
-        "intimacy[pole]: started Pole Dance via club prompt at pole_center=({:.3},{:.3},{:.3}) yaw={:.2}",
+        "intimacy[pole]: started native Pole Dance via club prompt at pole_center=({:.3},{:.3},{:.3}) floor_z={:.3} yaw={:.2}",
         pole.world_pos.x,
         pole.world_pos.y,
         pole.world_pos.z,
+        pole.floor_z,
         stand_yaw
     );
     true
@@ -2130,9 +2471,10 @@ pub fn tick_frame(
                     started_ms: now,
                 };
                 st.move_idx = 0;
+                st.pending_pole_exit = None;
+                st.pending_pole_renudge_at_ms = 0;
                 st.pending_clear_player_tasks = true;
                 st.pending_clear_force_idle = false;
-                undress::request_pole_lock(player, stand_pos, stand_yaw);
                 queue_move_anim(&mut st, now);
                 just_started_pole = true;
                 undress::request_toast(
@@ -2141,13 +2483,11 @@ pub fn tick_frame(
                     3.5,
                 );
                 tracing::info!(
-                    "intimacy[pole]: started Pole Dance at pole_center=({:.3},{:.3},{:.3}) anchor=({:.3},{:.3},{:.3}) exit=({:.3},{:.3},{:.3}) yaw={:.2}",
+                    "intimacy[pole]: started native Pole Dance at pole_center=({:.3},{:.3},{:.3}) floor_z={:.3} exit=({:.3},{:.3},{:.3}) yaw={:.2}",
                     pole.world_pos.x,
                     pole.world_pos.y,
                     pole.world_pos.z,
-                    stand_pos.x,
-                    stand_pos.y,
-                    stand_pos.z,
+                    pole.floor_z,
                     exit_pos.x,
                     exit_pos.y,
                     exit_pos.z,
@@ -2159,6 +2499,11 @@ pub fn tick_frame(
 
     // 4) Handle In-Dance Controls (Cycle Move / Strip Outfit / Stop)
     if st.dance_mode != DanceMode::None && !just_started_pole {
+        // Ensure script-thread native pole camera keeps ticking every frame while on a pole.
+        if matches!(st.dance_mode, DanceMode::Pole { .. }) {
+            HAS_SCRIPT_WORK.store(true, Ordering::Release);
+        }
+
         // One-shot read-only bone alignment telemetry ~360ms after a pole move starts (once the
         // 0.28s blend-in completes). We deliberately do NOT lower `stand_pos.z` in a loop here:
         // `TASK_SCRIPTED_ANIMATION` + native Foot-IK already ground flat-stage clips cleanly onto
@@ -2237,14 +2582,13 @@ pub fn tick_frame(
                         stand_yaw,
                         nudge_pos,
                         nudge_yaw,
-                        locked_ped,
                         ..
                     } = st.dance_mode
                     {
                         let mv = POLE_MOVES[next_idx];
                         let ey = stand_yaw + nudge_yaw;
                         let eff_yaw = ey.sin().atan2(ey.cos());
-                        let new_anchor = compute_pole_move_anchor(
+                        *stand_pos = compute_pole_move_anchor(
                             pole_pos,
                             floor_z,
                             eff_yaw,
@@ -2253,10 +2597,8 @@ pub fn tick_frame(
                             mv.base_z_offset,
                         )
                         .add(nudge_pos);
-                        *stand_pos = new_anchor;
-                        let ped = if locked_ped != 0 { locked_ped } else { player };
-                        undress::request_pole_move(ped, new_anchor, eff_yaw);
                     }
+                    st.pending_pole_renudge_at_ms = 0;
                     st.pole_ground_next_ms = 0;
                     st.pole_ground_samples_left = 0;
                     queue_move_anim(&mut st, now);
@@ -3053,6 +3395,9 @@ pub fn tick_frame(
         || st.pending_clear_player_ride_flags
         || st.pending_release_model_req
         || st.prompts_dirty
+        || matches!(st.dance_mode, DanceMode::Pole { .. })
+        || st.pole_cam_id >= 0
+        || st.pole_cam_rendering
         || st.solicit != SolicitPhase::Idle
     {
         HAS_SCRIPT_WORK.store(true, Ordering::Release);
@@ -3410,26 +3755,208 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             );
         }
     }
+    if let Some((pole_pos, exit_pos, exit_yaw)) = st.pending_pole_exit.take() {
+        if let Some(player) = local_player_ped() {
+            if let Some(cur_pos) = entity_world_pos(player) {
+                let d_pole = cur_pos.dist_2d(pole_pos);
+                if d_pole < 0.50 {
+                    unsafe { set_entity_coords_locked(player, exit_pos, exit_yaw) };
+                    tracing::info!(
+                        "intimacy[pole]: dismount step-off (d_pole={d_pole:.3}m < 0.50m) -> exit=({:.3},{:.3},{:.3}) yaw={:.2}",
+                        exit_pos.x,
+                        exit_pos.y,
+                        exit_pos.z,
+                        exit_yaw
+                    );
+                } else {
+                    tracing::info!(
+                        "intimacy[pole]: clean dismount in-place (d_pole={d_pole:.3}m >= 0.50m)"
+                    );
+                }
+            }
+        }
+    }
+
+    // 4b) Debounced live nudge re-anchor for native pole dancing (`RB + Sticks` / `RB + L3`).
+    if st.pending_pole_renudge_at_ms != 0 && now_ms >= st.pending_pole_renudge_at_ms {
+        st.pending_pole_renudge_at_ms = 0;
+        if matches!(st.dance_mode, DanceMode::Pole { .. })
+            && !st.anim_req.is_some_and(|r| !r.dispatched)
+        {
+            queue_move_anim(&mut st, now_ms);
+        }
+    }
+
+    // 4c) Native `camScriptDirector` Third-Person Pole Orbit Camera (`DEFAULT_SCRIPTED_CAMERA`).
+    // Runs natively on the script thread so `camFollowPedCamera` + `camCollision` never slam into
+    // low nightclub stage canopies or brass poles AND never trigger near-camera ped alpha fade/flashing.
+    let want_pole_cam = if let DanceMode::Pole { pole_pos, floor_z, .. } = st.dance_mode {
+        if is_first_person_view_active() {
+            None
+        } else {
+            local_player_ped()
+                .filter(|&p| ped_current_vehicle(p).is_none())
+                .map(|player| (player, pole_pos, floor_z))
+        }
+    } else {
+        None
+    };
+    if let Some((player, pole_pos, floor_z)) = want_pole_cam {
+        let ppos = entity_world_pos(player).unwrap_or(pole_pos);
+        let body = entity_bone_world_pos(player, joaat32("SKEL_Spine2"))
+            .or_else(|| entity_bone_world_pos(player, joaat32("SKEL_Pelvis")))
+            .unwrap_or(Vec3::new(ppos.x, ppos.y, floor_z + 1.0));
+        let target_focus = Vec3::new(
+            pole_pos.x + (body.x - pole_pos.x) * 0.40,
+            pole_pos.y + (body.y - pole_pos.y) * 0.40,
+            body.z.clamp(floor_z + 0.50, floor_z + 2.35),
+        );
+        let is_club = crate::strip_club::is_on_shift()
+            || crate::strip_club::JACK_OF_HEARTS_STAGE_POLES
+                .iter()
+                .any(|sp| pole_pos.dist_2d(*sp) < 25.0);
+        if !st.pole_cam_initialized {
+            let default_dist = if is_club { 1.80 } else { 1.65 };
+            let mut init_yaw = 0.0f32;
+            let mut init_pitch = 0.08f32;
+            let mut init_dist = default_dist;
+            let mut init_fov = 45.0f32;
+            if let Some((gpos, gfwd, gfov)) = gameplay_cam_frame() {
+                let dx = gpos.x - target_focus.x;
+                let dy = gpos.y - target_focus.y;
+                let dz = gpos.z - target_focus.z;
+                let hdist = dx.hypot(dy);
+                if hdist > 0.25 && hdist < 10.0 {
+                    init_yaw = dx.atan2(dy);
+                    init_pitch = (dz / hdist.max(0.25)).atan().clamp(-0.35, 0.55);
+                    init_dist = gpos.dist(target_focus).clamp(1.55, 1.95);
+                } else if gfwd.x.hypot(gfwd.y) > 0.05 {
+                    init_yaw = (-gfwd.x).atan2(-gfwd.y);
+                }
+                if gfov.is_finite() && gfov >= 35.0 && gfov <= 65.0 {
+                    init_fov = gfov.clamp(44.0, 48.0);
+                }
+            }
+            st.pole_cam_yaw = init_yaw;
+            st.pole_cam_pitch = init_pitch;
+            st.pole_cam_dist = init_dist;
+            st.pole_cam_fov = init_fov;
+            st.pole_cam_smooth_focus = target_focus;
+            st.pole_cam_smooth_dist = init_dist;
+            st.pole_cam_wall_dist = init_dist;
+            st.pole_cam_ceiling_z = floor_z + 4.80;
+            st.pole_cam_last_probe_ms = 0;
+            st.pole_cam_delta_yaw = 0.0;
+            st.pole_cam_delta_pitch = 0.0;
+            st.pole_cam_delta_dist = 0.0;
+            st.pole_cam_initialized = true;
+        }
+
+        st.pole_cam_yaw += st.pole_cam_delta_yaw;
+        st.pole_cam_pitch = (st.pole_cam_pitch + st.pole_cam_delta_pitch).clamp(-0.42, 0.68);
+        st.pole_cam_dist = (st.pole_cam_dist + st.pole_cam_delta_dist).clamp(1.20, 2.35);
+        st.pole_cam_delta_yaw = 0.0;
+        st.pole_cam_delta_pitch = 0.0;
+        st.pole_cam_delta_dist = 0.0;
+
+        // Smoothly track Lucia's spine/torso focus as she climbs up and slides down the pole.
+        if st.pole_cam_smooth_focus.dist(target_focus) > 3.5 {
+            st.pole_cam_smooth_focus = target_focus;
+        } else {
+            let f = st.pole_cam_smooth_focus;
+            st.pole_cam_smooth_focus = Vec3::new(
+                f.x + (target_focus.x - f.x) * 0.22,
+                f.y + (target_focus.y - f.y) * 0.22,
+                f.z + (target_focus.z - f.z) * 0.16,
+            );
+        }
+
+        if st.pole_cam_last_probe_ms == 0 || now_ms.saturating_sub(st.pole_cam_last_probe_ms) >= 100
+        {
+            st.pole_cam_last_probe_ms = now_ms;
+            let back_xy = Vec3::new(st.pole_cam_yaw.sin(), st.pole_cam_yaw.cos(), 0.0);
+            let (ceil_z, wall_d) = probe_pole_cam_clearance(
+                pole_pos,
+                floor_z,
+                st.pole_cam_smooth_focus,
+                back_xy,
+                st.pole_cam_dist,
+            );
+            st.pole_cam_ceiling_z = ceil_z;
+            st.pole_cam_wall_dist = wall_d;
+        }
+        let target_dist = st.pole_cam_wall_dist.min(st.pole_cam_dist).clamp(1.15, 2.35);
+        st.pole_cam_smooth_dist += (target_dist - st.pole_cam_smooth_dist) * 0.18;
+
+        let cam_pos = compute_pole_script_cam_pose(
+            st.pole_cam_smooth_focus,
+            floor_z,
+            st.pole_cam_ceiling_z,
+            st.pole_cam_yaw,
+            st.pole_cam_pitch,
+            st.pole_cam_smooth_dist,
+        );
+
+        let mut newly_created = false;
+        if st.pole_cam_id < 0 || !unsafe { script_cam_exists_locked(st.pole_cam_id) } {
+            let id = unsafe { script_cam_create_locked() };
+            if id >= 0 {
+                st.pole_cam_id = id;
+                newly_created = true;
+            }
+        }
+        if st.pole_cam_id >= 0 {
+            unsafe {
+                script_cam_configure_locked(
+                    st.pole_cam_id,
+                    cam_pos,
+                    st.pole_cam_smooth_focus,
+                    st.pole_cam_fov,
+                    0.08,
+                );
+            }
+            if !st.pole_cam_rendering || newly_created {
+                unsafe {
+                    script_cam_set_active_locked(st.pole_cam_id, true);
+                    script_cam_render_locked(true, true, 250);
+                }
+                st.pole_cam_rendering = true;
+                POLE_CAM_ACTIVE.store(true, Ordering::Release);
+                tracing::info!(
+                    "intimacy[pole-cam]: activated native DEFAULT_SCRIPTED_CAMERA id={} dist={:.2}m fov={:.1} ceil_z={:.2} club={}",
+                    st.pole_cam_id,
+                    st.pole_cam_smooth_dist,
+                    st.pole_cam_fov,
+                    st.pole_cam_ceiling_z,
+                    is_club
+                );
+            }
+        }
+    } else if st.pole_cam_id >= 0 || st.pole_cam_rendering {
+        POLE_CAM_ACTIVE.store(false, Ordering::Release);
+        if st.pole_cam_rendering {
+            unsafe { script_cam_render_locked(false, true, 250) };
+            st.pole_cam_rendering = false;
+        }
+        if st.pole_cam_id >= 0 {
+            unsafe {
+                script_cam_set_active_locked(st.pole_cam_id, false);
+                script_cam_destroy_locked(st.pole_cam_id);
+            }
+            tracing::info!(
+                "intimacy[pole-cam]: released native DEFAULT_SCRIPTED_CAMERA id={}",
+                st.pole_cam_id
+            );
+            st.pole_cam_id = -1;
+        }
+        st.pole_cam_initialized = false;
+    }
 
     // 5) Stream & dispatch native in-game pole-dance / street-twerk animation via `TASK_SCRIPTED_ANIMATION`
     if let Some(mut req) = st.anim_req {
         if !req.dispatched {
             let mut advance_to_next = false;
-            // For pole dancing, wait until `EntityCmd::Lock` has executed at `tid == 0`
-            // (collision off + snapped to `pole_center` + frozen) so Havok never shoves Lucia off
-            // the solid pole before the clip begins (250ms safety fallback).
-            let pole_ready = match st.dance_mode {
-                DanceMode::Pole { locked_ped, started_ms, .. } => {
-                    let ped = if locked_ped != 0 {
-                        locked_ped
-                    } else {
-                        local_player_ped().unwrap_or(0)
-                    };
-                    undress::is_ped_pos_locked(ped) || now_ms.saturating_sub(started_ms) >= 250
-                }
-                _ => true,
-            };
-            if pole_ready && unsafe { has_current_script_handler_locked() } {
+            if unsafe { has_current_script_handler_locked() } {
                 if !req.dict_requested {
                     if !unsafe { does_anim_dict_exist_locked(req.dict_hash) } {
                         tracing::warn!(
@@ -3454,34 +3981,104 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         );
                         advance_to_next = true;
                     } else if let Some(player) = local_player_ped() {
-                        let flags1 = if req.looping { 1u64 } else { 0u64 };
-                        if unsafe {
-                            task_scripted_anim_locked(
-                                player,
-                                req.dict_hash,
-                                req.clip_hash,
-                                -1,
-                                flags1,
-                                0,
-                                0.28,
-                                0.35,
-                            )
-                        }
-                        .is_some()
+                        let dispatched_ok = if let DanceMode::Pole {
+                            pole_pos,
+                            floor_z,
+                            stand_yaw,
+                            nudge_pos,
+                            nudge_yaw,
+                            ..
+                        } = st.dance_mode
                         {
+                            let mv = POLE_MOVES[st.move_idx % POLE_MOVES.len()];
+                            let ey = stand_yaw + nudge_yaw;
+                            let eff_yaw = ey.sin().atan2(ey.cos());
+                            let clip_init_mover =
+                                unsafe { clip_initial_mover_pos_locked(clip_ptr) };
+                            let (origin_pos, scene_yaw, use_extract) = compute_native_pole_origin(
+                                pole_pos,
+                                floor_z,
+                                eff_yaw,
+                                nudge_pos,
+                                clip_init_mover,
+                                mv,
+                            );
+                            let flags1 = ANIM_FLAG_OVERRIDE_PHYSICS
+                                | ANIM_FLAG_USE_KINEMATIC_PHYSICS
+                                | ANIM_FLAG_NOT_INTERRUPTABLE
+                                | if req.looping { ANIM_FLAG_LOOPING } else { 0 }
+                                | if use_extract {
+                                    ANIM_FLAG_EXTRACT_INITIAL_OFFSET
+                                } else {
+                                    0
+                                };
+                            let ok = unsafe {
+                                task_scripted_anim_at_origin_locked(
+                                    player,
+                                    req.dict_hash,
+                                    req.clip_hash,
+                                    -1,
+                                    flags1,
+                                    0,
+                                    0.30,
+                                    0.35,
+                                    origin_pos,
+                                    scene_yaw,
+                                )
+                            }
+                            .is_some();
+                            if ok {
+                                tracing::info!(
+                                    "intimacy[pole]: native dispatch '{}' ({} / {}) loop={} extract={} flags1={:#x} clip_init={:?} origin=({:.3},{:.3},{:.3}) eff_yaw={:.1}deg scene_yaw={:.1}deg",
+                                    req.label,
+                                    req.dict_name,
+                                    req.clip_name,
+                                    req.looping,
+                                    use_extract,
+                                    flags1,
+                                    clip_init_mover.map(|v| (v.x, v.y, v.z)),
+                                    origin_pos.x,
+                                    origin_pos.y,
+                                    origin_pos.z,
+                                    eff_yaw.to_degrees(),
+                                    scene_yaw.to_degrees()
+                                );
+                            }
+                            ok
+                        } else {
+                            let flags1 = if req.looping { ANIM_FLAG_LOOPING } else { 0 };
+                            let ok = unsafe {
+                                task_scripted_anim_locked(
+                                    player,
+                                    req.dict_hash,
+                                    req.clip_hash,
+                                    -1,
+                                    flags1,
+                                    0,
+                                    0.28,
+                                    0.35,
+                                )
+                            }
+                            .is_some();
+                            if ok {
+                                tracing::info!(
+                                    "intimacy[dance]: playing native in-game clip '{}' ({} / {}) loop={}",
+                                    req.label,
+                                    req.dict_name,
+                                    req.clip_name,
+                                    req.looping
+                                );
+                            }
+                            ok
+                        };
+                        if dispatched_ok {
                             req.dispatched = true;
+                            req.dispatched_ms = now_ms;
                             st.active_anim = Some((req.dict_hash, req.clip_hash));
                             if matches!(st.dance_mode, DanceMode::Pole { .. }) {
                                 st.pole_ground_next_ms = now_ms.saturating_add(360);
                                 st.pole_ground_samples_left = 1;
                             }
-                            tracing::info!(
-                                "intimacy[dance]: playing native in-game clip '{}' ({} / {}) loop={}",
-                                req.label,
-                                req.dict_name,
-                                req.clip_name,
-                                req.looping
-                            );
                         }
                     }
                 } else if now_ms.saturating_sub(req.requested_ms) >= 2_500 {
@@ -3504,13 +4101,14 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         st.move_idx = (st.move_idx + 1) % bank.len();
                         let mv = bank[st.move_idx];
                         st.anim_req = Some(AnimRequest {
-                            dict_hash: joaat32(mv.dict),
+                            dict_hash: mv.resolved_dict_hash(),
                             clip_hash: joaat32(mv.clip),
                             label: mv.label,
                             dict_name: mv.dict,
                             clip_name: mv.clip,
                             looping: mv.looping,
                             requested_ms: now_ms,
+                            dispatched_ms: 0,
                             dict_requested: false,
                             dispatched: false,
                             attempts_remaining: rem,
@@ -3524,6 +4122,22 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 }
             } else {
                 st.anim_req = Some(req);
+            }
+        } else if !req.looping
+            && matches!(st.dance_mode, DanceMode::Pole { .. })
+            && now_ms.saturating_sub(req.dispatched_ms) >= 500
+        {
+            if let Some(player) = local_player_ped() {
+                if !unsafe { is_script_task_active_locked(player, TASK_ID_SCRIPTED_ANIM) } {
+                    let next_idx = (st.move_idx + 1) % POLE_MOVES.len();
+                    tracing::info!(
+                        "intimacy[pole]: non-looping move '{}' finished -> auto-advancing to '{}'",
+                        req.label,
+                        POLE_MOVES[next_idx].label
+                    );
+                    st.move_idx = next_idx;
+                    queue_move_anim(&mut st, now_ms);
+                }
             }
         }
     }
@@ -4038,10 +4652,17 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     let still_busy = st.prompts_dirty
         || st.pending_stop_anim.is_some()
         || st.pending_clear_player_tasks
+        || st.pending_pole_exit.is_some()
+        || st.pending_pole_renudge_at_ms != 0
         || st.pending_payout_usd > 0
         || st.pending_cash_verify.is_some()
         || st.pending_dismiss_client.is_some()
-        || st.anim_req.is_some_and(|r| !r.dispatched)
+        || st.anim_req.is_some_and(|r| {
+            !r.dispatched || (!r.looping && matches!(st.dance_mode, DanceMode::Pole { .. }))
+        })
+        || matches!(st.dance_mode, DanceMode::Pole { .. })
+        || st.pole_cam_id >= 0
+        || st.pole_cam_rendering
         || st.solicit != SolicitPhase::Idle
         || (st.desired_objective.is_none() && !st.last_objective_sent.is_empty())
         || (st.desired_blip_pos.is_none() && st.blip_handle != 0);
@@ -4132,15 +4753,165 @@ mod tests {
 
     #[test]
     fn dance_banks_have_unique_valid_native_clip_names() {
-        assert_eq!(POLE_MOVES.len(), 9);
+        assert_eq!(POLE_MOVES.len(), 13);
         assert!(TWERK_MOVES.len() >= 4);
+        let lucia_practice = POLE_MOVES
+            .iter()
+            .find(|m| m.clip == "pole_dance_practice_lucia")
+            .expect("Lucia's native apartment pole practice clip must be present");
+        assert_eq!(lucia_practice.resolved_dict_hash(), 0x3059_5318);
+        assert_eq!(joaat32(lucia_practice.clip), 0x9411_FEF2);
+        for (i, mv) in POLE_MOVES.iter().enumerate() {
+            if !mv.looping {
+                let next = POLE_MOVES[(i + 1) % POLE_MOVES.len()];
+                assert!(
+                    next.looping,
+                    "non-looping pole spin '{}' must auto-advance into a looping pose",
+                    mv.label
+                );
+            }
+        }
         for mv in POLE_MOVES.iter().chain(TWERK_MOVES.iter()) {
             assert!(!mv.dict.is_empty() && !mv.clip.is_empty());
-            assert_ne!(joaat32(mv.dict), 0);
+            assert_ne!(mv.resolved_dict_hash(), 0);
             assert_ne!(joaat32(mv.clip), 0);
             assert!(!mv.dict.contains("vip_pole_dancer@pose_x"));
             assert!(!mv.dict.contains("delights@single_pole_dancer"));
+            assert!(!mv.clip.contains("e_low_base"));
             assert_eq!(mv.base_z_offset, 0.0, "move={} must anchor at standing height", mv.label);
+        }
+    }
+
+    #[test]
+    fn native_pole_origin_uses_extract_offset_when_clip_has_mover_and_falls_back_cleanly() {
+        let pole = Vec3::new(-684.627, 1218.644, 4.487);
+        let floor_z = 3.087;
+        let nudge = Vec3::new(0.05, -0.02, 0.01);
+        let mv = POLE_MOVES[0]; // Pose B (High)
+
+        // Deck-origin authored clip (`m.z >= 0.45`, e.g. Pose B High): anchors at `floor_z` with
+        // extract=true, and rotates `scene_yaw` so `clip_init.xy` lands directly on the open `away` ray!
+        let m_pose_b = Vec3::new(0.1585, 0.3726, 0.8829);
+        for deg in [-135.0f32, -45.0, 0.0, 60.0, 123.6, 180.0] {
+            let eff_yaw = deg.to_radians();
+            let (orig, scene_yaw, extract) = compute_native_pole_origin(
+                pole,
+                floor_z,
+                eff_yaw,
+                nudge,
+                Some(m_pose_b),
+                mv,
+            );
+            assert!(extract);
+            assert!((orig.x - (pole.x + nudge.x)).abs() < 1e-4);
+            assert!((orig.y - (pole.y + nudge.y)).abs() < 1e-4);
+            assert!((orig.z - (floor_z + nudge.z)).abs() < 1e-4);
+            let (s, c) = scene_yaw.sin_cos();
+            let rx = c * m_pose_b.x - s * m_pose_b.y;
+            let ry = s * m_pose_b.x + c * m_pose_b.y;
+            let rlen = m_pose_b.x.hypot(m_pose_b.y);
+            let (sy, cy) = eff_yaw.sin_cos();
+            // Expected open-space `away = (+sin(eff_yaw), -cos(eff_yaw)) * rlen`
+            assert!((rx - sy * rlen).abs() < 1e-3, "deg={deg} rx={rx} exp={}", sy * rlen);
+            assert!((ry - (-cy * rlen)).abs() < 1e-3, "deg={deg} ry={ry} exp={}", -cy * rlen);
+        }
+
+        // Standing-origin authored clip (`|xy| > 0.02`, `m.z ~ 0.0`): anchors at `floor_z + 0.965` with extract=true
+        let (orig_stand, _, extract_stand) = compute_native_pole_origin(
+            pole,
+            floor_z,
+            0.0,
+            Vec3::ZERO,
+            Some(Vec3::new(0.0, -0.36, 0.0)),
+            mv,
+        );
+        assert!(extract_stand);
+        assert!((orig_stand.z - (floor_z + PED_STANDING_HALF_HEIGHT)).abs() < 1e-4);
+
+        // Floor-lying clip (`m.z = -0.50 < 0.45`): stays relative to standing height so it never sinks below floor
+        let (orig_low, _, extract_low) = compute_native_pole_origin(
+            pole,
+            floor_z,
+            0.0,
+            Vec3::ZERO,
+            Some(Vec3::new(0.0, -0.25, -0.50)),
+            mv,
+        );
+        assert!(extract_low);
+        assert!((orig_low.z - (floor_z + PED_STANDING_HALF_HEIGHT)).abs() < 1e-4);
+
+        // Scenario base clip with zero horizontal mover `(0, 0, 1.0)` (verified on
+        // `ambient@scenarios@prop@stripperpole` base clips): falls back to calibrated grip anchor
+        // with extract=false so hands still land on the pole axis.
+        let (orig_zero, yaw_zero, extract_zero) = compute_native_pole_origin(
+            pole,
+            floor_z,
+            0.75,
+            Vec3::ZERO,
+            Some(Vec3::new(0.0, 0.0, 1.0)),
+            mv,
+        );
+        assert!(!extract_zero);
+        assert!((yaw_zero - 0.75).abs() < 1e-4);
+        let expected_anchor = compute_pole_move_anchor(pole, floor_z, 0.75, mv.grip_right, mv.grip_fwd, 0.0);
+        assert!((orig_zero.x - expected_anchor.x).abs() < 1e-4);
+        assert!((orig_zero.y - expected_anchor.y).abs() < 1e-4);
+
+        // Room-scale story cutscene mover WITHOUT `scene_pole_local` (`|xy| > 0.85`):
+        // safely falls back to pole anchor instead of teleporting Lucia into an apartment wall!
+        let (_, _, extract_far) = compute_native_pole_origin(
+            pole,
+            floor_z,
+            0.0,
+            Vec3::ZERO,
+            Some(Vec3::new(2.1, -1.9, 0.90)),
+            mv,
+        );
+        assert!(!extract_far);
+
+        // Room-origin vignette WITH verified `scene_pole_local` (`Lucia Pole Practice`,
+        // `scripted@safehouse@vig@ch3@ig1_stripper_pole_interaction`): maps `P_local` dead-center
+        // onto ANY target pole (apartment OR Jack of Hearts stage) with `extract=true`, and places
+        // Lucia's frame-0 position cleanly on the open `away` ray at exact standing height!
+        let lucia_mv = POLE_MOVES
+            .iter()
+            .find(|m| m.clip == "pole_dance_practice_lucia")
+            .unwrap();
+        assert_eq!(
+            lucia_mv.dict,
+            "scripted@safehouse@vig@ch3@ig1_stripper_pole_interaction"
+        );
+        assert_eq!(joaat32(lucia_mv.dict), 0x3059_5318);
+        let p_local = lucia_mv.scene_pole_local.unwrap();
+        let m_lucia = Vec3::new(-1.6188282, 2.215932, -0.8087859);
+        let rel_len = (m_lucia.x - p_local[0]).hypot(m_lucia.y - p_local[1]);
+        for deg in [-135.0f32, -50.18, 0.0, 45.0, 132.9, 180.0] {
+            let eff_yaw = deg.to_radians();
+            let (orig, scene_yaw, extract) = compute_native_pole_origin(
+                pole,
+                floor_z,
+                eff_yaw,
+                nudge,
+                Some(m_lucia),
+                *lucia_mv,
+            );
+            assert!(extract);
+            let (s, c) = scene_yaw.sin_cos();
+            // 1) Authored pole `P_local` maps dead-center onto `pole + nudge` (at `floor_z + nudge.z`)!
+            let mapped_pole_x = orig.x + c * p_local[0] - s * p_local[1];
+            let mapped_pole_y = orig.y + s * p_local[0] + c * p_local[1];
+            let mapped_pole_z = orig.z + p_local[2];
+            assert!((mapped_pole_x - (pole.x + nudge.x)).abs() < 1e-3);
+            assert!((mapped_pole_y - (pole.y + nudge.y)).abs() < 1e-3);
+            assert!((mapped_pole_z - (floor_z + nudge.z)).abs() < 1e-3);
+            // 2) Frame-0 Lucia lands along `away = (+sin(eff_yaw), -cos(eff_yaw)) * rel_len`!
+            let w0_x = orig.x + c * m_lucia.x - s * m_lucia.y;
+            let w0_y = orig.y + s * m_lucia.x + c * m_lucia.y;
+            let w0_z = orig.z + m_lucia.z;
+            let (sy, cy) = eff_yaw.sin_cos();
+            assert!(((w0_x - (pole.x + nudge.x)) - sy * rel_len).abs() < 1e-3);
+            assert!(((w0_y - (pole.y + nudge.y)) - (-cy * rel_len)).abs() < 1e-3);
+            assert!((w0_z - (floor_z + nudge.z + 0.9442)).abs() < 0.01);
         }
     }
 
@@ -4225,12 +4996,24 @@ mod tests {
         let z_drop = select_flat_pole_floor_z(player_floor_z, &[1.10, 3.205, 3.65]);
         assert!((z_drop - 3.205).abs() < 1e-4, "drop-off hit should be rejected, got {z_drop}");
 
-        // Verify calibrated native grips on Pose C (Low) and Pose E (Low)
+        // Verify calibrated native grip on Pose C (Low)
         let pose_c = POLE_MOVES.iter().find(|m| m.clip == "c_low_base_ped_00").unwrap();
         assert!((pose_c.grip_right - 0.21).abs() < 1e-4);
         assert!((pose_c.grip_fwd - (-0.10)).abs() < 1e-4);
-        let pose_e = POLE_MOVES.iter().find(|m| m.clip == "e_low_base_ped_00").unwrap();
-        assert!(pose_e.grip_right.abs() < 1e-4);
-        assert!((pose_e.grip_fwd - (-0.04)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn pole_script_cam_pose_frames_high_climb_below_canopy_at_natural_distance() {
+        let floor_z = 2.86;
+        let ceiling_z = 5.30; // Low Jack of Hearts overhead canopy
+        let focus = Vec3::new(-684.57, 1218.84, floor_z + 1.85); // Climbed high up pole (4.71m)
+        let dist = 1.80;
+        let pos = compute_pole_script_cam_pose(focus, floor_z, ceiling_z, 0.5, 0.45, dist);
+        assert!(pos.z <= ceiling_z - 0.299, "cam_z={} exceeded ceiling!", pos.z);
+        assert!(pos.z >= floor_z + 0.45);
+        assert!((pos.dist(focus) - dist).abs() < 0.05, "dist={}", pos.dist(focus));
+        // Natural indoor framing stays within 1.15m..2.45m even if extreme dist is passed
+        let far = compute_pole_script_cam_pose(focus, floor_z, floor_z + 4.80, 0.0, 0.05, 5.0);
+        assert!(far.dist(focus) <= 2.46);
     }
 }
