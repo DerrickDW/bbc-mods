@@ -649,8 +649,17 @@ pub const ENTRY_CAM_IS_FADED_IN: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x37, 0
 pub const RVA_CLEAR_PED_TASKS_IMM: usize = 0x04AA_4B50;
 pub const ENTRY_CLEAR_PED_TASKS_IMM: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40];
 
-/// Real `TASK::CLEAR_PED_TASKS` inner (`0x1444F75D0`, wrapper `0x1444BD4D0`, takes `CPed*` directly):
-/// calls `0x145C79E80(ped, 0, 1)` (`CPedIntelligence` task-tree clear) + `0x141C97AE0(eventGroup, -1)`.
+/// Real `TASK::CLEAR_PED_TASKS` inner (`0x1444F74C0`, wrapper `0x1444BD540`, hash `0x73B08EDD443F0130`):
+/// `(ped_ref16: *const EntityRef16, clear_non_temp_events: u8, clear_primary: u8, clear_secondary: u8, reset_motion: u8)`
+/// calls `0x145C79E80(ped, clear_primary, clear_secondary)` (graceful `MakeAbortable` + task quit without
+/// freeing `CTask*` mid-update), optionally clears non-temp events (`0x1409C4A90`) and resets locomotion
+/// desired speed (`0x145419180`), and clears event group (`0x141C97AE0`).
+pub const RVA_CLEAR_PED_TASKS_PRIMARY: usize = 0x044F_74C0;
+pub const ENTRY_CLEAR_PED_TASKS_PRIMARY: &[u8] =
+    &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x8B];
+
+/// `TASK::CLEAR_PED_SECONDARY_TASK` inner (`0x1444F75D0`, wrapper `0x1444BD4D0`, hash `0x06DF28F8E8931309`,
+/// takes `CPed*` directly): calls `0x145C79E80(ped, 0, 1)` (secondary task tree only) + `0x141C97AE0(eventGroup, -1)`.
 pub const RVA_CLEAR_PED_TASKS: usize = 0x044F_75D0;
 pub const ENTRY_CLEAR_PED_TASKS: &[u8] =
     &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x85, 0xC9, 0x74, 0x3E, 0x48, 0x89];
@@ -1407,6 +1416,7 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("camInterface::IsFadedOut", RVA_CAM_IS_FADED_OUT, ENTRY_CAM_IS_FADED_OUT),
         ("camInterface::IsFadedIn", RVA_CAM_IS_FADED_IN, ENTRY_CAM_IS_FADED_IN),
         ("ClearPedTasksImm", RVA_CLEAR_PED_TASKS_IMM, ENTRY_CLEAR_PED_TASKS_IMM),
+        ("ClearPedTasksPrimary", RVA_CLEAR_PED_TASKS_PRIMARY, ENTRY_CLEAR_PED_TASKS_PRIMARY),
         ("ClearPedTasks", RVA_CLEAR_PED_TASKS, ENTRY_CLEAR_PED_TASKS),
         ("ClearPedTasksImmReal", RVA_CLEAR_PED_TASKS_IMM_REAL, ENTRY_CLEAR_PED_TASKS_IMM_REAL),
         ("StopAnimTask", RVA_STOP_ANIM_TASK, ENTRY_STOP_ANIM_TASK),
@@ -2395,8 +2405,40 @@ pub unsafe fn clear_ped_tasks_immediately_locked(ped: usize) {
     unsafe { f(&r) };
 }
 
-/// Clears `CPed*`'s active primary/secondary/scripted task tree via the game's real
-/// `TASK::CLEAR_PED_TASKS` (`0x044F_75D0`, wrapper `0x1444BD4D0`). Must hold `RVA_NATIVES_LOCK`.
+/// Gracefully aborts `CPed*`'s primary and/or secondary tasks via the game's real
+/// `TASK::CLEAR_PED_TASKS` (`0x044F_74C0`, wrapper `0x1444BD540`, hash `0x73B08EDD443F0130`).
+/// Unlike `CLEAR_PED_TASKS_IMMEDIATELY` (`0x01C9_7670`), this uses `MakeAbortable` + graceful quit
+/// instead of calling `aiTaskTree::DeleteTask` / freeing `CTask*` mid-frame. Must hold `RVA_NATIVES_LOCK`.
+pub unsafe fn clear_ped_tasks_primary_locked(
+    ped: usize,
+    clear_non_temp_events: bool,
+    clear_primary: bool,
+    clear_secondary: bool,
+    reset_motion: bool,
+) -> bool {
+    let b = base();
+    if b == 0 || !is_ped_live(ped) {
+        return false;
+    }
+    let Some(r) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return false;
+    };
+    let f: unsafe extern "win64" fn(*const EntityRef16, u8, u8, u8, u8) =
+        unsafe { std::mem::transmute(b + RVA_CLEAR_PED_TASKS_PRIMARY) };
+    unsafe {
+        f(
+            &r,
+            u8::from(clear_non_temp_events),
+            u8::from(clear_primary),
+            u8::from(clear_secondary),
+            u8::from(reset_motion),
+        );
+    }
+    true
+}
+
+/// Clears `CPed*`'s active secondary task tree via `TASK::CLEAR_PED_SECONDARY_TASK`
+/// (`0x044F_75D0`, wrapper `0x1444BD4D0`, hash `0x06DF28F8E8931309`). Must hold `RVA_NATIVES_LOCK`.
 pub unsafe fn clear_ped_tasks_real_locked(ped: usize) -> bool {
     let b = base();
     if b == 0 || !is_ped_live(ped) {

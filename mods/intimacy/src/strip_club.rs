@@ -49,7 +49,7 @@ use crate::rva::{
     WORLD_PROBE_FLAGS_MAP_AND_PROPS, add_player_cash_locked,
     add_scenario_blocking_area_native, cam_fade_in_locked, cam_fade_out_locked,
     cam_is_faded_out_locked, clear_cz_group_alert_native, clear_native_objective_text,
-    clear_ped_tasks_immediately_real_locked, clear_ped_tasks_real_locked,
+    clear_ped_tasks_primary_locked, clear_ped_tasks_real_locked,
     clear_player_jump_climb_ped_flags, configure_escort_client_ped_locked,
     disable_player_shift_authorization, dismiss_ambient_ped_native, does_anim_dict_exist_locked,
     enable_player_shift_authorization, entity_bone_world_pos, entity_world_pos, entity_yaw,
@@ -2782,8 +2782,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             clear_booth_seat_ambient_peds_locked(&mut st, player, cped, &seat, now_ms);
                             let _ = configure_escort_client_ped_locked(cped, false);
                             let _ = remove_ped_from_group_locked(cped);
-                            let _ = clear_ped_tasks_real_locked(player);
-                            let _ = clear_ped_tasks_immediately_real_locked(cped, true);
+                            let _ = clear_ped_tasks_primary_locked(player, true, true, true, true);
+                            let _ = clear_ped_tasks_primary_locked(cped, true, true, true, true);
                         }
                         st.lap_nudge_pos = Vec3::ZERO;
                         st.lap_nudge_yaw = 0.0;
@@ -3120,7 +3120,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             unsafe {
                 let _ = stop_anim_task_locked(c_ped, dh, cm, -4.0);
                 if !in_visf {
-                    let _ = clear_ped_tasks_immediately_real_locked(c_ped, true);
+                    let _ = clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                 }
             }
         }
@@ -3163,8 +3163,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         // follower AI never interrupts his seated `ped_01` lap-dance clip!
                         unsafe {
                             let _ = remove_ped_from_group_locked(client);
-                            let _ = clear_ped_tasks_real_locked(player);
-                            let _ = clear_ped_tasks_immediately_real_locked(client, true);
+                            let _ = clear_ped_tasks_primary_locked(player, true, true, true, true);
+                            let _ = clear_ped_tasks_primary_locked(client, true, true, true, true);
                         }
                         let ok_f = unsafe {
                             task_scripted_anim_locked(

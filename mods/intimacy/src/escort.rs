@@ -46,7 +46,8 @@ use crate::rva::{
     TASK_ID_VEHICLE_DRIVE_TO_COORD, WORLD_PROBE_FLAGS_MAP, WORLD_PROBE_FLAGS_MAP_AND_PROPS,
     add_native_blip_modifier_locked, add_player_cash_locked, clear_native_blip_route_locked,
     clear_native_objective_text, clear_ped_tasks_immediately_real_locked,
-    clear_ped_tasks_real_locked, clip_initial_mover_pos_locked, configure_escort_client_ped_locked,
+    clear_ped_tasks_primary_locked, clear_ped_tasks_real_locked, clip_initial_mover_pos_locked,
+    configure_escort_client_ped_locked,
     create_native_blip_at_coords_locked, default_model_look, does_anim_dict_exist_locked,
     entity_basis_and_pos, entity_bone_world_pos, entity_is_visible, entity_model_key64_and_aabb,
     entity_world_pos, entity_yaw, find_model_look_by_outfit, find_vehicle_front_occupants,
@@ -497,6 +498,7 @@ struct AnimRequest {
     requested_ms: u64,
     dispatched_ms: u64,
     dict_requested: bool,
+    dict_loaded: bool,
     dispatched: bool,
     attempts_remaining: usize,
 }
@@ -707,7 +709,34 @@ static STATE: Mutex<EscortState> = Mutex::new(EscortState::new());
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static SOLICIT_ENABLED: AtomicBool = AtomicBool::new(true);
 static HAS_SCRIPT_WORK: AtomicBool = AtomicBool::new(false);
+static HAS_TID0_WORK: AtomicBool = AtomicBool::new(false);
+static DANCE_OR_SOLICIT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static POLE_CAM_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Lock-free check for whether `escort` has queued main-thread (`tid == 0`) ped task/transform work.
+pub fn has_tid0_work() -> bool {
+    HAS_TID0_WORK.load(Ordering::Acquire)
+}
+
+/// Lock-free check for whether Lucia is actively dancing (pole/twerk) or running street solicitation.
+pub fn is_active_dance_or_solicit_fast() -> bool {
+    DANCE_OR_SOLICIT_ACTIVE.load(Ordering::Acquire)
+}
+
+fn sync_active_atomic(st: &EscortState) {
+    DANCE_OR_SOLICIT_ACTIVE.store(
+        st.dance_mode != DanceMode::None || st.solicit != SolicitPhase::Idle,
+        Ordering::Release,
+    );
+}
+
+fn sync_tid0_work_atomic(st: &EscortState) {
+    let has_t0 = st.pending_stop_anim.is_some()
+        || st.pending_clear_player_tasks
+        || st.pending_pole_exit.is_some()
+        || st.anim_req.is_some_and(|r| !r.dispatched && r.dict_loaded);
+    HAS_TID0_WORK.store(has_t0, Ordering::Release);
+}
 
 /// Lock-free check for whether the native `camScriptDirector` third-person pole camera is active.
 pub fn is_pole_cam_active() -> bool {
@@ -1842,6 +1871,7 @@ fn queue_move_anim(st: &mut EscortState, now_ms: u64) {
         requested_ms: now_ms,
         dispatched_ms: 0,
         dict_requested: false,
+        dict_loaded: false,
         dispatched: false,
         attempts_remaining: bank.len(),
     });
@@ -1967,12 +1997,18 @@ fn stop_dance_inner(st: &mut EscortState, restore_outfit: bool) {
             st.pending_stop_anim = Some(prev_anim);
         }
         st.pending_clear_player_tasks = true;
-        st.pending_clear_force_idle = true;
+        // Pole moves set `ANIM_FLAG_NOT_INTERRUPTABLE | ANIM_FLAG_OVERRIDE_PHYSICS` so they need
+        // `CLEAR_PED_TASKS_IMMEDIATELY` at the safe `tid == 0` barrier; Street Twerk uses a normal
+        // interruptable looping clip so `STOP_ANIM_TASK` + real `TASK::CLEAR_PED_TASKS` (`0x044F_74C0`)
+        // blends back to idle cleanly without calling `aiTaskTree::DeleteTask`.
+        st.pending_clear_force_idle = matches!(prev_mode, DanceMode::Pole { .. });
         if let DanceMode::Pole { pole_pos, exit_pos, exit_yaw, .. } = prev_mode {
             st.pending_pole_exit = Some((pole_pos, exit_pos, exit_yaw));
         }
+        HAS_TID0_WORK.store(true, Ordering::Release);
         HAS_SCRIPT_WORK.store(true, Ordering::Release);
     }
+    sync_active_atomic(st);
     if restore_outfit && st.solo_outfit != SoloOutfitStage::Clothed {
         st.solo_outfit = SoloOutfitStage::Clothed;
         undress::request_restore_all();
@@ -2138,6 +2174,8 @@ pub fn request_start_nearby_pole_dance() -> bool {
     st.pending_clear_player_tasks = true;
     st.pending_clear_force_idle = false;
     queue_move_anim(&mut st, now);
+    sync_active_atomic(&st);
+    sync_tid0_work_atomic(&st);
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
     undress::request_toast(
         "STRIPPER POLE",
@@ -2183,6 +2221,7 @@ pub fn request_abort(reason: &str) {
     stop_dance_inner(&mut st, true);
     release_client_inner(&mut st, false, now);
     st.solicit = SolicitPhase::Idle;
+    sync_active_atomic(&st);
     set_desired_objective(&mut st, None);
     set_desired_prompts(&mut st, None, None, None);
     crate::prompt::reset_escort_latches();
@@ -3385,10 +3424,10 @@ pub fn tick_frame(
         st.prompts_dirty = false;
     }
 
-    // Keep script pump alive whenever objective/blip/anim/client work is active.
-    if st.anim_req.is_some_and(|r| !r.dispatched)
-        || st.pending_stop_anim.is_some()
-        || st.pending_clear_player_tasks
+    // Keep script & tid0 pumps alive whenever objective/blip/anim/client work is active.
+    sync_active_atomic(&st);
+    sync_tid0_work_atomic(&st);
+    if st.anim_req.is_some_and(|r| !r.dispatched && !r.dict_loaded)
         || st.pending_payout_usd > 0
         || st.pending_cash_verify.is_some()
         || st.pending_dismiss_client.is_some()
@@ -3730,51 +3769,16 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
     }
 
-    // 4) Stop any previous scripted anim & flush player tasks cleanly via the game's real CPed* natives
-    if let Some((dict_hash, clip_hash)) = st.pending_stop_anim.take() {
-        if let Some(player) = local_player_ped() {
-            let ok = unsafe { stop_anim_task_locked(player, dict_hash, clip_hash, -4.0) };
-            tracing::info!(
-                "intimacy[dance]: STOP_ANIM_TASK(0x044E_C5A0) dict={dict_hash:#010x} clip={clip_hash:#010x} ok={ok}"
-            );
-        }
-    }
-    if st.pending_clear_player_tasks {
-        st.pending_clear_player_tasks = false;
-        let force_idle = st.pending_clear_force_idle;
-        st.pending_clear_force_idle = false;
-        if let Some(player) = local_player_ped() {
-            let ok_clr = unsafe { clear_ped_tasks_real_locked(player) };
-            let ok_imm = if force_idle {
-                unsafe { clear_ped_tasks_immediately_real_locked(player, true) }
-            } else {
-                false
-            };
-            tracing::info!(
-                "intimacy[dance]: CLEAR_PED_TASKS(0x044F_75D0)={ok_clr} CLEAR_PED_TASKS_IMMEDIATELY(0x01C9_7670,force_idle={force_idle})={ok_imm} ped={player:#x}"
-            );
-        }
-    }
-    if let Some((pole_pos, exit_pos, exit_yaw)) = st.pending_pole_exit.take() {
-        if let Some(player) = local_player_ped() {
-            if let Some(cur_pos) = entity_world_pos(player) {
-                let d_pole = cur_pos.dist_2d(pole_pos);
-                if d_pole < 0.50 {
-                    unsafe { set_entity_coords_locked(player, exit_pos, exit_yaw) };
-                    tracing::info!(
-                        "intimacy[pole]: dismount step-off (d_pole={d_pole:.3}m < 0.50m) -> exit=({:.3},{:.3},{:.3}) yaw={:.2}",
-                        exit_pos.x,
-                        exit_pos.y,
-                        exit_pos.z,
-                        exit_yaw
-                    );
-                } else {
-                    tracing::info!(
-                        "intimacy[pole]: clean dismount in-place (d_pole={d_pole:.3}m >= 0.50m)"
-                    );
-                }
-            }
-        }
+    // 4) Player `aiTaskTree` / transform operations (`STOP_ANIM_TASK`, `CLEAR_PED_TASKS`,
+    //    `CLEAR_PED_TASKS_IMMEDIATELY`, `TASK_SCRIPTED_ANIMATION`, pole dismount `SET_ENTITY_COORDS`)
+    //    are executed exclusively at the main-thread `scrThread::UpdateAll` (`tid == 0`) barrier in
+    //    `pump_tid0_locked` where zero parallel ped-task worker threads are running and `STATE` is
+    //    never held across engine calls. Arm `HAS_TID0_WORK` here if any are pending.
+    if st.pending_stop_anim.is_some()
+        || st.pending_clear_player_tasks
+        || st.pending_pole_exit.is_some()
+    {
+        HAS_TID0_WORK.store(true, Ordering::Release);
     }
 
     // 4b) Debounced live nudge re-anchor for native pole dancing (`RB + Sticks` / `RB + L3`).
@@ -3952,9 +3956,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         st.pole_cam_initialized = false;
     }
 
-    // 5) Stream & dispatch native in-game pole-dance / street-twerk animation via `TASK_SCRIPTED_ANIMATION`
+    // 5) Stream native anim dicts under live `scriptHandler` (`TLS + 0x1478 != 0`).
+    //    Once loaded (`req.dict_loaded = true`), `pump_tid0_locked` dispatches
+    //    `TASK_SCRIPTED_ANIMATION` safely at the `scrThread::UpdateAll` (`tid == 0`) barrier.
     if let Some(mut req) = st.anim_req {
-        if !req.dispatched {
+        if !req.dispatched && !req.dict_loaded {
             let mut advance_to_next = false;
             if unsafe { has_current_script_handler_locked() } {
                 if !req.dict_requested {
@@ -3980,106 +3986,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             req.dict_name
                         );
                         advance_to_next = true;
-                    } else if let Some(player) = local_player_ped() {
-                        let dispatched_ok = if let DanceMode::Pole {
-                            pole_pos,
-                            floor_z,
-                            stand_yaw,
-                            nudge_pos,
-                            nudge_yaw,
-                            ..
-                        } = st.dance_mode
-                        {
-                            let mv = POLE_MOVES[st.move_idx % POLE_MOVES.len()];
-                            let ey = stand_yaw + nudge_yaw;
-                            let eff_yaw = ey.sin().atan2(ey.cos());
-                            let clip_init_mover =
-                                unsafe { clip_initial_mover_pos_locked(clip_ptr) };
-                            let (origin_pos, scene_yaw, use_extract) = compute_native_pole_origin(
-                                pole_pos,
-                                floor_z,
-                                eff_yaw,
-                                nudge_pos,
-                                clip_init_mover,
-                                mv,
-                            );
-                            let flags1 = ANIM_FLAG_OVERRIDE_PHYSICS
-                                | ANIM_FLAG_USE_KINEMATIC_PHYSICS
-                                | ANIM_FLAG_NOT_INTERRUPTABLE
-                                | if req.looping { ANIM_FLAG_LOOPING } else { 0 }
-                                | if use_extract {
-                                    ANIM_FLAG_EXTRACT_INITIAL_OFFSET
-                                } else {
-                                    0
-                                };
-                            let ok = unsafe {
-                                task_scripted_anim_at_origin_locked(
-                                    player,
-                                    req.dict_hash,
-                                    req.clip_hash,
-                                    -1,
-                                    flags1,
-                                    0,
-                                    0.30,
-                                    0.35,
-                                    origin_pos,
-                                    scene_yaw,
-                                )
-                            }
-                            .is_some();
-                            if ok {
-                                tracing::info!(
-                                    "intimacy[pole]: native dispatch '{}' ({} / {}) loop={} extract={} flags1={:#x} clip_init={:?} origin=({:.3},{:.3},{:.3}) eff_yaw={:.1}deg scene_yaw={:.1}deg",
-                                    req.label,
-                                    req.dict_name,
-                                    req.clip_name,
-                                    req.looping,
-                                    use_extract,
-                                    flags1,
-                                    clip_init_mover.map(|v| (v.x, v.y, v.z)),
-                                    origin_pos.x,
-                                    origin_pos.y,
-                                    origin_pos.z,
-                                    eff_yaw.to_degrees(),
-                                    scene_yaw.to_degrees()
-                                );
-                            }
-                            ok
-                        } else {
-                            let flags1 = if req.looping { ANIM_FLAG_LOOPING } else { 0 };
-                            let ok = unsafe {
-                                task_scripted_anim_locked(
-                                    player,
-                                    req.dict_hash,
-                                    req.clip_hash,
-                                    -1,
-                                    flags1,
-                                    0,
-                                    0.28,
-                                    0.35,
-                                )
-                            }
-                            .is_some();
-                            if ok {
-                                tracing::info!(
-                                    "intimacy[dance]: playing native in-game clip '{}' ({} / {}) loop={}",
-                                    req.label,
-                                    req.dict_name,
-                                    req.clip_name,
-                                    req.looping
-                                );
-                            }
-                            ok
-                        };
-                        if dispatched_ok {
-                            req.dispatched = true;
-                            req.dispatched_ms = now_ms;
-                            st.active_anim = Some((req.dict_hash, req.clip_hash));
-                            if matches!(st.dance_mode, DanceMode::Pole { .. }) {
-                                st.pole_ground_next_ms = now_ms.saturating_add(360);
-                                st.pole_ground_samples_left = 1;
-                            }
-                        }
+                    } else {
+                        req.dict_loaded = true;
+                        HAS_TID0_WORK.store(true, Ordering::Release);
                     }
                 } else if now_ms.saturating_sub(req.requested_ms) >= 2_500 {
                     tracing::warn!(
@@ -4110,6 +4019,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             requested_ms: now_ms,
                             dispatched_ms: 0,
                             dict_requested: false,
+                            dict_loaded: false,
                             dispatched: false,
                             attempts_remaining: rem,
                         });
@@ -4123,7 +4033,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             } else {
                 st.anim_req = Some(req);
             }
-        } else if !req.looping
+        } else if req.dispatched
+            && !req.looping
             && matches!(st.dance_mode, DanceMode::Pole { .. })
             && now_ms.saturating_sub(req.dispatched_ms) >= 500
         {
@@ -4648,17 +4559,17 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
     }
 
-    // Clear HAS_SCRIPT_WORK only when completely idle and all queues drained.
+    // Clear HAS_SCRIPT_WORK only when completely idle and all hook_unlock queues drained.
+    sync_active_atomic(&st);
+    sync_tid0_work_atomic(&st);
     let still_busy = st.prompts_dirty
-        || st.pending_stop_anim.is_some()
-        || st.pending_clear_player_tasks
-        || st.pending_pole_exit.is_some()
         || st.pending_pole_renudge_at_ms != 0
         || st.pending_payout_usd > 0
         || st.pending_cash_verify.is_some()
         || st.pending_dismiss_client.is_some()
         || st.anim_req.is_some_and(|r| {
-            !r.dispatched || (!r.looping && matches!(st.dance_mode, DanceMode::Pole { .. }))
+            (!r.dispatched && !r.dict_loaded)
+                || (r.dispatched && !r.looping && matches!(st.dance_mode, DanceMode::Pole { .. }))
         })
         || matches!(st.dance_mode, DanceMode::Pole { .. })
         || st.pole_cam_id >= 0
@@ -4667,6 +4578,247 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         || (st.desired_objective.is_none() && !st.last_objective_sent.is_empty())
         || (st.desired_blip_pos.is_none() && st.blip_handle != 0);
     HAS_SCRIPT_WORK.store(still_busy, Ordering::Release);
+}
+
+/// Safe main-thread (`scrThread::UpdateAll`, `tid == 0`, zero parallel ped-task workers running)
+/// executor for all player `aiTaskTree` and entity-transform natives (`STOP_ANIM_TASK`,
+/// `TASK::CLEAR_PED_TASKS`, `TASK::CLEAR_PED_TASKS_IMMEDIATELY`, `TASK_SCRIPTED_ANIMATION`, and
+/// pole dismount `SET_ENTITY_COORDS`).
+///
+/// Extracts pending commands under `STATE`, immediately releases `STATE`, invokes the game natives
+/// while holding `RVA_NATIVES_LOCK` (with zero mutexes held across engine calls), and briefly
+/// re-acquires `STATE` only to commit the result.
+pub unsafe fn pump_tid0_locked(now_ms: u64) {
+    let (stop_anim, clear_tasks, force_idle, pole_exit, dispatch_job) = {
+        let Ok(mut st) = STATE.lock() else {
+            return;
+        };
+        let stop_anim = st.pending_stop_anim.take();
+        let clear_tasks = st.pending_clear_player_tasks;
+        st.pending_clear_player_tasks = false;
+        let force_idle = st.pending_clear_force_idle;
+        st.pending_clear_force_idle = false;
+        let pole_exit = st.pending_pole_exit.take();
+        let dispatch_job = st
+            .anim_req
+            .filter(|r| !r.dispatched && r.dict_loaded)
+            .map(|r| (r, st.dance_mode, st.move_idx));
+        (stop_anim, clear_tasks, force_idle, pole_exit, dispatch_job)
+    };
+
+    // 1) Stop previous scripted anim cleanly at `tid == 0`.
+    if let Some((dict_hash, clip_hash)) = stop_anim {
+        if let Some(player) = local_player_ped() {
+            let ok = unsafe { stop_anim_task_locked(player, dict_hash, clip_hash, -4.0) };
+            tracing::info!(
+                "intimacy[dance]: tid0 STOP_ANIM_TASK(0x044E_C5A0) dict={dict_hash:#010x} clip={clip_hash:#010x} ok={ok}"
+            );
+        }
+    }
+
+    // 2) Flush player tasks cleanly at `tid == 0` (zero parallel ped-task worker race!).
+    if clear_tasks {
+        if let Some(player) = local_player_ped() {
+            let ok_clr = unsafe { clear_ped_tasks_primary_locked(player, true, true, true, true) };
+            let ok_imm = if force_idle {
+                unsafe { clear_ped_tasks_immediately_real_locked(player, true) }
+            } else {
+                false
+            };
+            tracing::info!(
+                "intimacy[dance]: tid0 CLEAR_PED_TASKS(0x044F_74C0)={ok_clr} CLEAR_PED_TASKS_IMMEDIATELY(0x01C9_7670,force_idle={force_idle})={ok_imm} ped={player:#x}"
+            );
+        }
+    }
+
+    // 3) Pole dismount step-off teleport safely at `tid == 0`.
+    if let Some((pole_pos, exit_pos, exit_yaw)) = pole_exit {
+        if let Some(player) = local_player_ped() {
+            if let Some(cur_pos) = entity_world_pos(player) {
+                let d_pole = cur_pos.dist_2d(pole_pos);
+                if d_pole < 0.50 {
+                    unsafe { set_entity_coords_locked(player, exit_pos, exit_yaw) };
+                    tracing::info!(
+                        "intimacy[pole]: tid0 dismount step-off (d_pole={d_pole:.3}m < 0.50m) -> exit=({:.3},{:.3},{:.3}) yaw={:.2}",
+                        exit_pos.x,
+                        exit_pos.y,
+                        exit_pos.z,
+                        exit_yaw
+                    );
+                } else {
+                    tracing::info!(
+                        "intimacy[pole]: tid0 clean dismount in-place (d_pole={d_pole:.3}m >= 0.50m)"
+                    );
+                }
+            }
+        }
+    }
+
+    // 4) Dispatch streamed dance clip via `TASK_SCRIPTED_ANIMATION` safely at `tid == 0`.
+    let mut dispatch_outcome: Option<(u32, u32, bool, bool)> = None; // (dict, clip, ok, clip_missing)
+    if let Some((req, dance_mode, move_idx)) = dispatch_job {
+        if dance_mode != DanceMode::None {
+            if let Some(player) = local_player_ped() {
+                let clip_ptr = unsafe { get_anim_clip_locked(req.dict_hash, req.clip_hash) };
+                if clip_ptr == 0 {
+                    tracing::warn!(
+                        "intimacy[dance]: tid0 clip '{}' ({:#010x}) missing inside dict '{}' — skipping to next move",
+                        req.clip_name,
+                        req.clip_hash,
+                        req.dict_name
+                    );
+                    dispatch_outcome = Some((req.dict_hash, req.clip_hash, false, true));
+                } else {
+                    let ok = if let DanceMode::Pole {
+                        pole_pos,
+                        floor_z,
+                        stand_yaw,
+                        nudge_pos,
+                        nudge_yaw,
+                        ..
+                    } = dance_mode
+                    {
+                        let mv = POLE_MOVES[move_idx % POLE_MOVES.len()];
+                        let ey = stand_yaw + nudge_yaw;
+                        let eff_yaw = ey.sin().atan2(ey.cos());
+                        let clip_init_mover = unsafe { clip_initial_mover_pos_locked(clip_ptr) };
+                        let (origin_pos, scene_yaw, use_extract) = compute_native_pole_origin(
+                            pole_pos,
+                            floor_z,
+                            eff_yaw,
+                            nudge_pos,
+                            clip_init_mover,
+                            mv,
+                        );
+                        let flags1 = ANIM_FLAG_OVERRIDE_PHYSICS
+                            | ANIM_FLAG_USE_KINEMATIC_PHYSICS
+                            | ANIM_FLAG_NOT_INTERRUPTABLE
+                            | if req.looping { ANIM_FLAG_LOOPING } else { 0 }
+                            | if use_extract {
+                                ANIM_FLAG_EXTRACT_INITIAL_OFFSET
+                            } else {
+                                0
+                            };
+                        let ok = unsafe {
+                            task_scripted_anim_at_origin_locked(
+                                player,
+                                req.dict_hash,
+                                req.clip_hash,
+                                -1,
+                                flags1,
+                                0,
+                                0.30,
+                                0.35,
+                                origin_pos,
+                                scene_yaw,
+                            )
+                        }
+                        .is_some();
+                        if ok {
+                            tracing::info!(
+                                "intimacy[pole]: native dispatch '{}' ({} / {}) loop={} extract={} flags1={:#x} clip_init={:?} origin=({:.3},{:.3},{:.3}) eff_yaw={:.1}deg scene_yaw={:.1}deg",
+                                req.label,
+                                req.dict_name,
+                                req.clip_name,
+                                req.looping,
+                                use_extract,
+                                flags1,
+                                clip_init_mover.map(|v| (v.x, v.y, v.z)),
+                                origin_pos.x,
+                                origin_pos.y,
+                                origin_pos.z,
+                                eff_yaw.to_degrees(),
+                                scene_yaw.to_degrees()
+                            );
+                        }
+                        ok
+                    } else {
+                        let flags1 = if req.looping { ANIM_FLAG_LOOPING } else { 0 };
+                        let ok = unsafe {
+                            task_scripted_anim_locked(
+                                player,
+                                req.dict_hash,
+                                req.clip_hash,
+                                -1,
+                                flags1,
+                                0,
+                                0.28,
+                                0.35,
+                            )
+                        }
+                        .is_some();
+                        if ok {
+                            tracing::info!(
+                                "intimacy[dance]: playing native in-game clip '{}' ({} / {}) loop={}",
+                                req.label,
+                                req.dict_name,
+                                req.clip_name,
+                                req.looping
+                            );
+                        }
+                        ok
+                    };
+                    dispatch_outcome = Some((req.dict_hash, req.clip_hash, ok, false));
+                }
+            }
+        }
+    }
+
+    // 5) Commit dispatch result & recompute `HAS_TID0_WORK` under a brief lock.
+    if let Ok(mut st) = STATE.lock() {
+        if let Some((dict_hash, clip_hash, ok, clip_missing)) = dispatch_outcome {
+            if let Some(mut req) = st.anim_req {
+                if !req.dispatched && req.dict_hash == dict_hash && req.clip_hash == clip_hash {
+                    if ok && st.dance_mode != DanceMode::None {
+                        req.dispatched = true;
+                        req.dispatched_ms = now_ms;
+                        st.anim_req = Some(req);
+                        st.active_anim = Some((dict_hash, clip_hash));
+                        if matches!(st.dance_mode, DanceMode::Pole { .. }) {
+                            st.pole_ground_next_ms = now_ms.saturating_add(360);
+                            st.pole_ground_samples_left = 1;
+                            if !req.looping {
+                                HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                            }
+                        }
+                    } else if clip_missing && st.dance_mode != DanceMode::None {
+                        let rem = req.attempts_remaining.saturating_sub(1);
+                        if rem > 0 {
+                            let bank = match st.dance_mode {
+                                DanceMode::Pole { .. } => POLE_MOVES,
+                                DanceMode::StreetTwerk => TWERK_MOVES,
+                                DanceMode::None => &[],
+                            };
+                            if !bank.is_empty() {
+                                st.move_idx = (st.move_idx + 1) % bank.len();
+                                let mv = bank[st.move_idx];
+                                st.anim_req = Some(AnimRequest {
+                                    dict_hash: mv.resolved_dict_hash(),
+                                    clip_hash: joaat32(mv.clip),
+                                    label: mv.label,
+                                    dict_name: mv.dict,
+                                    clip_name: mv.clip,
+                                    looping: mv.looping,
+                                    requested_ms: now_ms,
+                                    dispatched_ms: 0,
+                                    dict_requested: false,
+                                    dict_loaded: false,
+                                    dispatched: false,
+                                    attempts_remaining: rem,
+                                });
+                                HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                            } else {
+                                st.anim_req = None;
+                            }
+                        } else {
+                            st.anim_req = None;
+                        }
+                    }
+                }
+            }
+        }
+        sync_tid0_work_atomic(&st);
+    }
 }
 
 // ============================================================================

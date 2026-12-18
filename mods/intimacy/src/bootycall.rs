@@ -27,7 +27,7 @@ use crate::rva::{
     ActiveProtagonist, DEFAULT_NAVMESH_FINAL_HEADING, GroupId16, JASON_MODEL_KEY, LUCIA_MODEL_KEY, MANDY_MODEL_KEY,
     MANDY_PIPEWORK_OUTFIT_ID, MANDY_PROMPT_NAME_HASH, PinnedPedModelReq, TASK_ID_CONTROL_MOVEMENT, active_protagonist,
     add_native_blip_modifier_locked, clear_native_blip_route_locked,
-    clear_ped_tasks_immediately_real_locked, clear_ped_tasks_real_locked,
+    clear_ped_tasks_primary_locked, clear_ped_tasks_real_locked,
     configure_companion_ped_locked, create_native_blip_at_coords_locked, default_model_look,
     entity_handle, entity_world_pos, find_model_look_by_outfit, for_each_live_ped, get_interior_at_coords,
     get_ped_group_index_locked, has_look_loaded, interior_proxy_info, is_jason_ped, is_lucia_ped, is_on_mission,
@@ -995,6 +995,7 @@ pub fn tick_frame(
             let mut found_is_male = false;
             let eligible = !crate::is_scene_active()
                 && !is_on_mission()
+                && !crate::escort::is_active_dance_or_solicit_fast()
                 && !crate::escort::has_script_work();
             if eligible {
                 if let Some(player) = local_player_ped().filter(|&p| is_ped_live(p) && !is_ped_dead_or_dying(p)) {
@@ -1235,8 +1236,7 @@ unsafe fn release_ped_from_player_group_locked(
             unconfigure_companion_ped_locked(ped, orig_rel);
         }
         if clear_tasks {
-            let _ = clear_ped_tasks_immediately_real_locked(ped, false);
-            let _ = clear_ped_tasks_real_locked(ped);
+            let _ = clear_ped_tasks_primary_locked(ped, true, true, true, true);
         }
     }
     let still_in = eff_group.is_some_and(|g| unsafe { is_ped_in_group_of_locked(ped, &g, false) });
@@ -1298,7 +1298,7 @@ unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason:
                 unsafe {
                     unconfigure_companion_ped_locked(mandy, orig_rel);
                     if effective_destroy {
-                        let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                        let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
                         queue_destroy_entity_locked(mandy);
                     }
                 }
@@ -1835,7 +1835,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     let phone_open = crate::rva::is_cellphone_active();
                     let modal_open = crate::native_ui::is_modal_open();
                     let scene_active = crate::is_scene_active();
-                    let escort_busy = crate::escort::has_script_work();
+                    let escort_busy = crate::escort::is_active_dance_or_solicit_fast()
+                        || crate::escort::has_script_work();
                     let at_safehouse = is_in_any_safehouse_live(ppos);
                     let dist = ppos.dist(mpos);
                     let partner_name = if partner_is_male { "Jason" } else { "Lucia" };
@@ -2406,7 +2407,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             if let Some((entry_pos, exit_door)) = resolve_interior_entry_point(ppos, player_int) {
                                 let yaw = (-(ppos.x - entry_pos.x)).atan2(ppos.y - entry_pos.y);
                                 unsafe {
-                                    let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
+                                    let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
                                     set_entity_coords_locked(mandy, entry_pos, yaw);
                                 }
                                 // Let native `CPedGroup` formation AI walk them smoothly to the player
@@ -2465,8 +2466,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     let cooldown_ms = if at_safehouse { 2_500 } else { 3_500 };
                     if is_fleeing && now_ms.saturating_sub(st.last_flee_recover_ms) >= cooldown_ms {
                         unsafe {
-                            let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
-                            let _ = clear_ped_tasks_real_locked(mandy);
+                            let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
                         }
                         let (new_group, rel_before) =
                             unsafe { join_player_group_locked(player, mandy, "anti_flee_recover") };
@@ -2788,8 +2788,7 @@ fn start_dismissal_locked(
             let _ = task_leave_vehicle_locked(mandy, mveh, 0);
             (None, false, false)
         } else if at_key_lento_crib {
-            let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
-            let _ = clear_ped_tasks_real_locked(mandy);
+            let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
             let _ = task_follow_nav_mesh_to_coord_locked(
                 mandy,
                 JASON_CRIB_DISMISS_STREET,
@@ -2803,8 +2802,7 @@ fn start_dismissal_locked(
             let exit_door = st
                 .apt_exit_door
                 .or_else(|| resolve_interior_entry_point(ppos, player_int).map(|(entry, door)| door.unwrap_or(entry)));
-            let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
-            let _ = clear_ped_tasks_real_locked(mandy);
+            let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
             if let Some(door) = exit_door {
                 let _ = task_follow_nav_mesh_to_coord_locked(
                     mandy,
@@ -2817,8 +2815,7 @@ fn start_dismissal_locked(
             }
             (exit_door, true, false)
         } else {
-            let _ = clear_ped_tasks_immediately_real_locked(mandy, false);
-            let _ = clear_ped_tasks_real_locked(mandy);
+            let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
             let _ = task_wander_standard_locked(mandy, DEFAULT_NAVMESH_FINAL_HEADING, 0);
             (None, false, true)
         }
