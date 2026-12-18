@@ -19,9 +19,9 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
-use crate::furniture::CarSceneConstraint;
+use crate::furniture::{BackPlaneProfile, CarSceneConstraint};
 use crate::math::{Quat, Vec3, joaat32, pack_world_pos};
-use crate::pack::{ActorClip, OralRole};
+use crate::pack::{ActorClip, ContactMode, OralRole};
 use crate::rva::{
     ENT_FWD_OFF, ENT_POS_OFF, ENT_RIGHT_OFF, ENT_UP_OFF, RVA_COMPUTE_BONE_OBJ, RVA_SMH_COMPUTE_BBOX,
     RVA_SMH_PACK_BBOX, base, bone_index_from_tag, entity_skeleton, is_ped_live, is_valid_ptr, rd,
@@ -38,6 +38,51 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static ERECT_ENABLED: AtomicBool = AtomicBool::new(true);
 static BREAST_PHYSICS_ENABLED: AtomicBool = AtomicBool::new(true);
 static BUTT_PHYSICS_ENABLED: AtomicBool = AtomicBool::new(true);
+static AUTO_SIZE_ALIGN_ENABLED: AtomicBool = AtomicBool::new(true);
+/// Lock-free bone index probes captured in `set_stage` / `refresh_attached_bones` so
+/// `capture_external_body_scales` reads BOTH `RIG0` (`LOD0_Body_Shapes_*`, radial `s.y/s.z`!) AND
+/// post-`vi_body.dll` (`BoneSculpt`) multipliers on BOTH Actor 0 & Actor 1 right before
+/// `orig_pose_update` overwrites `pose_buf` on the next frame (zero DLL coupling).
+/// `[0]=MH_C_PenisBase(a0), [1]=BM_L_Butt(a1), [2]=BM_L_Thigh(a1), [3]=BM_Stomach(a1),
+///  [4]=BM_L_Breast(a1), [5]=RB_L_Thigh02(a1), [6]=BM_L_Spine0(a1), [7]=SEC_L_Full_Breast(a1),
+///  [8]=BM_L_Pelvis(a1), [9]=BM_L_Pectoralis(a0), [10]=BM_L_DeltoidMid(a0),
+///  [11]=BM_StomachUpper(a0), [12]=BM_L_Thigh(a0)`.
+static SCALE_PROBE_IDX: [AtomicI32; 13] = [
+    AtomicI32::new(-1),
+    AtomicI32::new(-1),
+    AtomicI32::new(-1),
+    AtomicI32::new(-1),
+    AtomicI32::new(-1),
+    AtomicI32::new(-1),
+    AtomicI32::new(-1),
+    AtomicI32::new(-1),
+    AtomicI32::new(-1),
+    AtomicI32::new(-1),
+    AtomicI32::new(-1),
+    AtomicI32::new(-1),
+    AtomicI32::new(-1),
+];
+static LAST_WRITTEN_PENIS_SX_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static EXT_PENIS_LEN_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static EXT_PENIS_GIRTH_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static EXT_BUTT_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static EXT_HIP_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static EXT_THIGH_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static EXT_WAIST_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static EXT_BREAST_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static EXT_M_CHEST_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static EXT_M_ARM_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static EXT_M_WAIST_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static EXT_M_THIGH_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static MORPH_SEP_SMOOTH_BITS: AtomicU32 = AtomicU32::new(0);
+static MORPH_SEP_WORLD_BITS: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
+static MORPH_LIFT_Z_BITS: AtomicU32 = AtomicU32::new(0);
+static VAGINAL_ENTRY_W: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
+static VAGINAL_DEEP_W: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
+static VAGINAL_TARGET_VALID: AtomicBool = AtomicBool::new(false);
+static VAGINAL_LOCK_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
+static LAST_THRUST_IMPACT_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_THRUST_IMPACT_STRENGTH_BITS: AtomicU32 = AtomicU32::new(0);
 static ACTOR_PED: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 static ACTOR_SKEL: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 static ACTOR_HEAD_IDX: [AtomicI32; 2] = [AtomicI32::new(-1), AtomicI32::new(-1)];
@@ -64,8 +109,35 @@ static ACTOR_TORSO_B_W: [[AtomicU32; 3]; 2] = [
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
 ];
+static ACTOR_HEAD_W: [[AtomicU32; 3]; 2] = [
+    [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
+    [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
+];
 static ACTOR_TORSO_VALID: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+/// Full anatomical partner bone snapshot published per actor for Round 3 skin-exact multi-capsule
+/// arm/hand/thumb/leg clearance (torso, morphed hip sides, buttocks, tapered breasts, lateral flanks,
+/// thighs, calves, feet, neck, trapezius/shoulders, head, upper arms, AND forearms).
+#[derive(Clone, Copy)]
+struct PartnerBodySnapshot {
+    pelvis: Vec3,
+    spine3: Vec3,
+    neck0: Vec3,
+    head: Vec3,
+    butt: [Option<Vec3>; 2],
+    hip_side: [Option<Vec3>; 2],
+    breast_full: [Option<Vec3>; 2],
+    breast_mid: [Option<Vec3>; 2],
+    thigh: [Option<Vec3>; 2],
+    calf: [Option<Vec3>; 2],
+    foot: [Option<Vec3>; 2],
+    upper_arm: [Option<Vec3>; 2],
+    forearm: [Option<Vec3>; 2],
+    hand: [Option<Vec3>; 2],
+}
+static PARTNER_BODY_SNAP: Mutex<[Option<PartnerBodySnapshot>; 2]> = Mutex::new([None, None]);
 static ARM_CLEARANCE_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
+static LEG_CLEARANCE_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
+static SURFACE_CLEARANCE_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
 static POSE_HITS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static UPDATE_HITS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static UNREMAPPED_PARENTS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
@@ -208,16 +280,6 @@ const HELPER_RESET_BONES: &[&str] = &[
     "MH_R_Finger20Bulge", "MH_R_Finger20Top", "MH_R_Finger21",
     "MH_R_Finger30Bulge", "MH_R_Finger30Top", "MH_R_Finger31",
     "MH_R_Finger40Bulge", "MH_R_Finger40Top", "MH_R_Finger41", "MH_R_HandSide",
-    // Limb roll, forearm, calf, elbow & knee helpers
-    "BM_L_Forearm", "BM_R_Forearm", "BM_L_Calf", "BM_R_Calf",
-    "MH_L_ElbowLower", "MH_R_ElbowLower", "MH_L_ElbowUpper", "MH_R_ElbowUpper",
-    "MH_L_ElbowCrease", "MH_R_ElbowCrease",
-    "MH_L_Knee", "MH_R_Knee", "MH_L_KneeCrease", "MH_R_KneeCrease",
-    "MH_L_KneeRear", "MH_R_KneeRear",
-    "RB_L_Shoulder01", "RB_L_Shoulder02", "RB_L_Shoulder03",
-    "RB_R_Shoulder01", "RB_R_Shoulder02", "RB_R_Shoulder03",
-    "RB_L_Thigh01", "RB_L_Thigh02", "RB_L_Thigh03", "RB_L_Hip", "RB_L_ThighRoll",
-    "RB_R_Thigh01", "RB_R_Thigh02", "RB_R_Thigh03", "RB_R_Hip", "RB_R_ThighRoll",
 ];
 
 const SKEL_HEAD_TAG: u32 = 0x34C5_3E77;
@@ -225,6 +287,10 @@ const SKEL_HEAD_TAG: u32 = 0x34C5_3E77;
 const SKEL_PELVIS_TAG: u32 = 0x8133_DE19;
 /// Verified `bodygenitalsgen_fr1_008` vaginal entrance in `SKEL_Pelvis` local space (`core_restofworld.rpf @ 0xb01010`).
 const FR1_VAGINA_IN_PELVIS: Vec3 = Vec3::new(0.1333, 0.0150, 0.0);
+/// Posterior anal canal entry offset in `SKEL_Pelvis` local space (`ContactMode::Anal`).
+const FR1_ANAL_IN_PELVIS: Vec3 = Vec3::new(0.1200, -0.0250, 0.0);
+/// Verified deep pelvic canal target in `SKEL_Pelvis` local space (vaginal canal axis points from entrance -> deep).
+const FR1_CANAL_DEEP_IN_PELVIS: Vec3 = Vec3::new(0.0300, -0.0100, 0.0);
 const FB_JAW_TAG: u32 = 0x067C_5ECA;
 const BM_CHIN_TAG: u32 = 0xFBE4_A1C8;
 const BM_L_CHEEK_TAG: u32 = 0x318E_D271;
@@ -441,17 +507,86 @@ impl ButtSpringSide {
     }
 }
 
+/// Tracks inter-pelvis separation to detect crisp thrust bottom-out local minima for
+/// elastic glute slap shockwaves even when the female torso is braced still on a bed/table.
+struct ThrustImpactTracker {
+    initialized: bool,
+    last_sim_frame: u64,
+    prev_dist: f32,
+    prev_vel: f32,
+    peak_approach: f32,
+    last_impact_ms: u64,
+}
+
+impl ThrustImpactTracker {
+    const fn new() -> Self {
+        Self {
+            initialized: false,
+            last_sim_frame: 0,
+            prev_dist: 0.0,
+            prev_vel: 0.0,
+            peak_approach: 0.0,
+            last_impact_ms: 0,
+        }
+    }
+
+    fn step(&mut self, dist: f32, dt: f32, sim_frame: u64, now_ms: u64) -> Option<f32> {
+        if !dist.is_finite() || !(0.05..=0.85).contains(&dist) {
+            return None;
+        }
+        if !self.initialized {
+            self.initialized = true;
+            self.last_sim_frame = sim_frame;
+            self.prev_dist = dist;
+            self.prev_vel = 0.0;
+            self.peak_approach = 0.0;
+            return None;
+        }
+        if self.last_sim_frame == sim_frame {
+            return None;
+        }
+        self.last_sim_frame = sim_frame;
+        let dd = dist - self.prev_dist;
+        self.prev_dist = dist;
+        if dd.abs() > 0.25 {
+            self.prev_vel = 0.0;
+            self.peak_approach = 0.0;
+            return None;
+        }
+        let vel = dd / dt.max(0.004);
+        let smooth_v = self.prev_vel * 0.45 + vel * 0.55;
+        let mut fired = None;
+        if smooth_v < -0.04 {
+            self.peak_approach = self.peak_approach.max(-smooth_v);
+        } else if self.prev_vel < -0.025 && smooth_v >= -0.015 && self.peak_approach > 0.09 {
+            if now_ms.saturating_sub(self.last_impact_ms) >= 260 {
+                self.last_impact_ms = now_ms;
+                let strength = ((self.peak_approach - 0.07) / 0.45).clamp(0.45, 1.0);
+                fired = Some(strength);
+            }
+            self.peak_approach = 0.0;
+        }
+        self.prev_vel = smooth_v;
+        fired
+    }
+}
+
 struct ButtPhysicsState {
     sides: [ButtSpringSide; 2],
+    thrust: ThrustImpactTracker,
 }
 
 impl ButtPhysicsState {
     const fn new() -> Self {
-        Self { sides: [ButtSpringSide::new(), ButtSpringSide::new()] }
+        Self {
+            sides: [ButtSpringSide::new(), ButtSpringSide::new()],
+            thrust: ThrustImpactTracker::new(),
+        }
     }
 
     fn reset(&mut self) {
         self.sides = [ButtSpringSide::new(), ButtSpringSide::new()];
+        self.thrust = ThrustImpactTracker::new();
     }
 }
 
@@ -471,6 +606,48 @@ struct ResolvedBone {
     q_def: Quat,
     t_def: Vec3,
     s_def: Vec3,
+}
+
+#[derive(Clone, Copy)]
+struct ShoulderRollRig {
+    upper_arm_idx: i32,
+    upper_arm_q_def: Quat,
+    shoulder01: Option<BreastBoneDef>, // -75% twist + deltoid relief
+    shoulder02: Option<BreastBoneDef>, // -50% twist
+    shoulder03: Option<BreastBoneDef>, // -25% twist
+}
+
+#[derive(Clone, Copy)]
+struct ElbowHelperRig {
+    forearm_idx: i32,
+    forearm_q_def: Quat,
+    bm_forearm: Option<BreastBoneDef>,
+    elbow_upper: Option<BreastBoneDef>,
+    elbow_lower: Option<BreastBoneDef>,
+    elbow_crease: Option<BreastBoneDef>,
+    outer_elbow: Option<BreastBoneDef>,
+    inner_elbow: Option<BreastBoneDef>,
+}
+
+#[derive(Clone, Copy)]
+struct ThighRollRig {
+    thigh_idx: i32,
+    thigh_q_def: Quat,
+    thigh01: Option<BreastBoneDef>,
+    thigh02: Option<BreastBoneDef>,
+    thigh03: Option<BreastBoneDef>,
+    hip: Option<BreastBoneDef>,
+    thigh_roll: Option<BreastBoneDef>,
+}
+
+#[derive(Clone, Copy)]
+struct KneeHelperRig {
+    calf_idx: i32,
+    calf_q_def: Quat,
+    bm_calf: Option<BreastBoneDef>,
+    knee: Option<BreastBoneDef>,
+    knee_crease: Option<BreastBoneDef>,
+    knee_rear: Option<BreastBoneDef>,
 }
 
 #[derive(Clone, Copy)]
@@ -542,19 +719,33 @@ impl OralMouthRig {
 }
 
 struct LimbHelperRig {
+    shoulders: [Option<ShoulderRollRig>; 2],
+    elbows: [Option<ElbowHelperRig>; 2],
+    thighs: [Option<ThighRollRig>; 2],
+    knees: [Option<KneeHelperRig>; 2],
     wrists: [Option<WristRollRig>; 2],
     feet: [Option<FootHelperRig>; 2],
     reset_helpers: Vec<BreastBoneDef>,
 }
 
-/// Resolved `part0` torso capsule (`SKEL_Pelvis`, `SKEL_Spine3`) and L/R arm chains
-/// (`SKEL_{L,R}_UpperArm`, `SKEL_{L,R}_Forearm`, `SKEL_{L,R}_Hand`) used by the runtime
-/// arm-around-torso clearance solver so forearms never stab through the partner's ribcage/chest.
+/// Resolved `part0` torso/head/limb/surface bones used by runtime arm-vs-torso/head clearance,
+/// thigh-vs-torso clearance, full-FK floor/mattress clearance, and wall/backrest plane clearance.
 #[derive(Clone, Copy)]
 struct ArmClearanceRig {
     pelvis_idx: i32,
+    spine2_idx: i32,
     spine3_idx: i32,
-    arms: [[i32; 3]; 2], // [L, R] -> [UpperArm, Forearm, Hand]
+    neck0_idx: i32,
+    head_idx: i32,
+    butt: [i32; 2],        // [L, R] -> BM_L/R_Butt
+    hip_side: [i32; 2],    // [L, R] -> MH_L/R_HipSide
+    breast_full: [i32; 2], // [L, R] -> SEC_L/R_Full_Breast (fallback BM_L/R_Breast)
+    breast_mid: [i32; 2],  // [L, R] -> SEC_L/R_Mid_Breast
+    arms: [[i32; 3]; 2],   // [L, R] -> [UpperArm, Forearm, Hand]
+    finger20: [i32; 2],    // [L, R] -> SKEL_L/R_Finger20 (true hand/finger direction!)
+    finger02: [i32; 2],    // [L, R] -> SKEL_L/R_Finger02 (thumb tip clearance!)
+    legs: [[i32; 2]; 2],   // [L, R] -> [Thigh, Calf]
+    feet: [[i32; 2]; 2],   // [L, R] -> [Foot, Toe0]
 }
 
 struct ActorPoseSlot {
@@ -603,6 +794,12 @@ struct DriverState {
     /// oral/genital contact between partners and NEVER pushing backward into the leather seatback!).
     cabin_auto_dz: f32,
     cabin_tuck_log_budget: [u8; 2],
+    /// Live closed-loop full-FK floor/mattress lift (`>= 0.0 m`) applied equally to BOTH actors
+    /// on non-car scenes whenever real posed elbows/hands/calves/heads dip below the surface plane.
+    floor_auto_dz: f32,
+    /// Live closed-loop outward world push applied equally to BOTH actors when `BackPlane` is active
+    /// (Wall / Couch / Chair / Bed headboard / CarSide) so heads/backs/hands never clip behind walls.
+    backplane_auto_push: Vec3,
     fps: f32,
     frame_count: u32,
     looping: bool,
@@ -615,6 +812,8 @@ struct DriverState {
     prev_oral_mouth_open: f32,
     oral_mouth_open: f32,
     oral_role: OralRole,
+    contact_mode: ContactMode,
+    depth_limit_m: f32,
     last_dt_secs: f32,
     sim_frame: u64,
     breast_phys: BreastPhysicsState,
@@ -628,8 +827,18 @@ impl DriverState {
         let lift_z = self.prev_stage_lift_z + (self.stage_lift_z - self.prev_stage_lift_z) * sblend;
         let stage_off = self.prev_stage_offset.lerp(self.stage_offset, sblend);
         let mut out = self.anchor.add(stage_off).add(Vec3::new(0.0, 0.0, lift_z));
-        if matches!(self.car_constraint, Some(CarSceneConstraint::Cabin(_))) {
-            out.z += self.cabin_auto_dz;
+        match self.car_constraint {
+            Some(CarSceneConstraint::Cabin(_)) => {
+                out.z += self.cabin_auto_dz;
+            }
+            Some(CarSceneConstraint::Hood(_)) => {}
+            Some(CarSceneConstraint::BackPlane(_)) => {
+                out = out.add(self.backplane_auto_push);
+                out.z += self.floor_auto_dz;
+            }
+            None => {
+                out.z += self.floor_auto_dz;
+            }
         }
         out
     }
@@ -650,6 +859,8 @@ static DRIVER: Mutex<DriverState> = Mutex::new(DriverState {
     cabin_tuck_rad: [0.0, 0.0],
     cabin_auto_dz: 0.0,
     cabin_tuck_log_budget: [0, 0],
+    floor_auto_dz: 0.0,
+    backplane_auto_push: Vec3::ZERO,
     fps: 30.0,
     frame_count: 1,
     looping: true,
@@ -662,6 +873,8 @@ static DRIVER: Mutex<DriverState> = Mutex::new(DriverState {
     prev_oral_mouth_open: 0.0,
     oral_mouth_open: 0.0,
     oral_role: OralRole::None,
+    contact_mode: ContactMode::Vaginal,
+    depth_limit_m: 0.145,
     last_dt_secs: 0.016,
     sim_frame: 0,
     breast_phys: BreastPhysicsState::new(),
@@ -773,13 +986,59 @@ unsafe fn capture_live_base_for_actor(skel: usize, actor_idx: usize, actor: &Act
     if slot.as_ref().map(|a| a.skel) != Some(skel) {
         *slot = Some(ActorLiveBase {
             skel,
-            bones: std::collections::HashMap::with_capacity(actor.resolved.len() + 8),
+            bones: std::collections::HashMap::with_capacity(actor.resolved.len() + 64),
         });
     }
     let Some(entry) = slot.as_mut() else { return };
     let map = &mut entry.bones;
     for rb in &actor.resolved {
         unsafe { capture_one_live_bone(pose_buf, total, active, remap_base, map, rb.bone_idx) };
+    }
+    // Capture ALL limb helper bones so VICBBE/OBody thigh, hip, glute, calf, shoulder, and arm
+    // bone morph scales are 100% preserved when corrective roll/hinge helpers run!
+    let mut cap_opt = |opt: Option<BreastBoneDef>| {
+        if let Some(b) = opt {
+            unsafe { capture_one_live_bone(pose_buf, total, active, remap_base, map, b.bone_idx) };
+        }
+    };
+    for sh in actor.limb_helpers.shoulders.iter().flatten() {
+        cap_opt(sh.shoulder01);
+        cap_opt(sh.shoulder02);
+        cap_opt(sh.shoulder03);
+    }
+    for el in actor.limb_helpers.elbows.iter().flatten() {
+        cap_opt(el.bm_forearm);
+        cap_opt(el.elbow_upper);
+        cap_opt(el.elbow_lower);
+        cap_opt(el.elbow_crease);
+        cap_opt(el.outer_elbow);
+        cap_opt(el.inner_elbow);
+    }
+    for th in actor.limb_helpers.thighs.iter().flatten() {
+        cap_opt(th.thigh01);
+        cap_opt(th.thigh02);
+        cap_opt(th.thigh03);
+        cap_opt(th.hip);
+        cap_opt(th.thigh_roll);
+    }
+    for kn in actor.limb_helpers.knees.iter().flatten() {
+        cap_opt(kn.bm_calf);
+        cap_opt(kn.knee);
+        cap_opt(kn.knee_crease);
+        cap_opt(kn.knee_rear);
+    }
+    for wr in actor.limb_helpers.wrists.iter().flatten() {
+        cap_opt(wr.wrist03);
+        cap_opt(wr.wrist02);
+        cap_opt(wr.wrist01);
+        cap_opt(wr.mh_wrist);
+    }
+    for ft in actor.limb_helpers.feet.iter().flatten() {
+        cap_opt(ft.bm_toe);
+        cap_opt(ft.ankle_counter);
+    }
+    for &b in &actor.limb_helpers.reset_helpers {
+        unsafe { capture_one_live_bone(pose_buf, total, active, remap_base, map, b.bone_idx) };
     }
     if actor_idx == 1 {
         for side in actor.breast_rig.iter().flatten() {
@@ -898,6 +1157,56 @@ fn resolve_bone_def_by_name(skel: usize, name: &str) -> Option<BreastBoneDef> {
 }
 
 fn resolve_limb_helpers(skel: usize) -> LimbHelperRig {
+    let resolve_shoulder = |side: &str| -> Option<ShoulderRollRig> {
+        let upper_arm_idx = bone_index_from_tag(skel, joaat32(&format!("SKEL_{side}_UpperArm")))?;
+        let (upper_arm_q_def, _, _) = read_bone_default(skel, upper_arm_idx);
+        Some(ShoulderRollRig {
+            upper_arm_idx,
+            upper_arm_q_def,
+            shoulder01: resolve_bone_def_by_name(skel, &format!("RB_{side}_Shoulder01")),
+            shoulder02: resolve_bone_def_by_name(skel, &format!("RB_{side}_Shoulder02")),
+            shoulder03: resolve_bone_def_by_name(skel, &format!("RB_{side}_Shoulder03")),
+        })
+    };
+    let resolve_elbow = |side: &str| -> Option<ElbowHelperRig> {
+        let forearm_idx = bone_index_from_tag(skel, joaat32(&format!("SKEL_{side}_Forearm")))?;
+        let (forearm_q_def, _, _) = read_bone_default(skel, forearm_idx);
+        Some(ElbowHelperRig {
+            forearm_idx,
+            forearm_q_def,
+            bm_forearm: resolve_bone_def_by_name(skel, &format!("BM_{side}_Forearm")),
+            elbow_upper: resolve_bone_def_by_name(skel, &format!("MH_{side}_ElbowUpper")),
+            elbow_lower: resolve_bone_def_by_name(skel, &format!("MH_{side}_ElbowLower")),
+            elbow_crease: resolve_bone_def_by_name(skel, &format!("MH_{side}_ElbowCrease")),
+            outer_elbow: resolve_bone_def_by_name(skel, &format!("MH_{side}_OuterElbow")),
+            inner_elbow: resolve_bone_def_by_name(skel, &format!("MH_{side}_InnerElbow")),
+        })
+    };
+    let resolve_thigh = |side: &str| -> Option<ThighRollRig> {
+        let thigh_idx = bone_index_from_tag(skel, joaat32(&format!("SKEL_{side}_Thigh")))?;
+        let (thigh_q_def, _, _) = read_bone_default(skel, thigh_idx);
+        Some(ThighRollRig {
+            thigh_idx,
+            thigh_q_def,
+            thigh01: resolve_bone_def_by_name(skel, &format!("RB_{side}_Thigh01")),
+            thigh02: resolve_bone_def_by_name(skel, &format!("RB_{side}_Thigh02")),
+            thigh03: resolve_bone_def_by_name(skel, &format!("RB_{side}_Thigh03")),
+            hip: resolve_bone_def_by_name(skel, &format!("RB_{side}_Hip")),
+            thigh_roll: resolve_bone_def_by_name(skel, &format!("RB_{side}_ThighRoll")),
+        })
+    };
+    let resolve_knee = |side: &str| -> Option<KneeHelperRig> {
+        let calf_idx = bone_index_from_tag(skel, joaat32(&format!("SKEL_{side}_Calf")))?;
+        let (calf_q_def, _, _) = read_bone_default(skel, calf_idx);
+        Some(KneeHelperRig {
+            calf_idx,
+            calf_q_def,
+            bm_calf: resolve_bone_def_by_name(skel, &format!("BM_{side}_Calf")),
+            knee: resolve_bone_def_by_name(skel, &format!("MH_{side}_Knee")),
+            knee_crease: resolve_bone_def_by_name(skel, &format!("MH_{side}_KneeCrease")),
+            knee_rear: resolve_bone_def_by_name(skel, &format!("MH_{side}_KneeRear")),
+        })
+    };
     let resolve_wrist = |side: &str| -> Option<WristRollRig> {
         let hand_idx = bone_index_from_tag(skel, joaat32(&format!("SKEL_{side}_Hand")))?;
         let (hand_q_def, _, _) = read_bone_default(skel, hand_idx);
@@ -931,6 +1240,10 @@ fn resolve_limb_helpers(skel: usize) -> LimbHelperRig {
         }
     }
     LimbHelperRig {
+        shoulders: [resolve_shoulder("L"), resolve_shoulder("R")],
+        elbows: [resolve_elbow("L"), resolve_elbow("R")],
+        thighs: [resolve_thigh("L"), resolve_thigh("R")],
+        knees: [resolve_knee("L"), resolve_knee("R")],
         wrists: [resolve_wrist("L"), resolve_wrist("R")],
         feet: [resolve_foot("L"), resolve_foot("R")],
         reset_helpers,
@@ -942,6 +1255,45 @@ fn resolve_limb_helpers(skel: usize) -> LimbHelperRig {
 fn extract_twist_x_rad(dq: Quat) -> f32 {
     let (x, w) = if dq.w < 0.0 { (-dq.x, -dq.w) } else { (dq.x, dq.w) };
     2.0 * x.atan2(w)
+}
+
+/// Extracts the signed hinge/twist angle (radians, `-pi..+pi`) around local `+Z` from a unit delta quaternion.
+#[inline]
+fn extract_twist_z_rad(dq: Quat) -> f32 {
+    let (z, w) = if dq.w < 0.0 { (-dq.z, -dq.w) } else { (dq.z, dq.w) };
+    2.0 * z.atan2(w)
+}
+
+/// Clamps the rotation angle of a unit quaternion `q` to at most `max_rad` around its axis.
+#[inline]
+fn clamp_quat_angle(q: Quat, max_rad: f32) -> Quat {
+    let (x, y, z, w) = if q.w < 0.0 { (-q.x, -q.y, -q.z, -q.w) } else { (q.x, q.y, q.z, q.w) };
+    let vlen = (x * x + y * y + z * z).sqrt();
+    if vlen < 1e-6 {
+        return Quat::IDENTITY;
+    }
+    let half = vlen.atan2(w);
+    let max_half = max_rad * 0.5;
+    if half <= max_half {
+        return Quat::new(x, y, z, w).normalize();
+    }
+    let s = max_half.sin() / vlen;
+    Quat::new(x * s, y * s, z * s, max_half.cos()).normalize()
+}
+
+/// Enforces anatomical elbow hinge limits (`-0.48..+2.15 rad` around `+Z`, off-hinge `<= 20 deg`)
+/// on a `SKEL_L/R_Forearm` local quaternion. Returns `(clamped_local_q, flex_z, changed)`.
+#[inline]
+pub(crate) fn clamp_elbow_hinge_local(q_def: Quat, q_local: Quat) -> (Quat, f32, bool) {
+    let axis_z = Vec3::new(0.0, 0.0, 1.0);
+    let dq = q_def.conj().mul(q_local).normalize();
+    let raw_flex_z = extract_twist_z_rad(dq);
+    let q_off = dq.mul(Quat::from_axis_angle(axis_z, -raw_flex_z)).normalize();
+    let flex_z = raw_flex_z.clamp(-0.48, 2.15);
+    let q_off_clamped = clamp_quat_angle(q_off, 0.35);
+    let dq_fixed = q_off_clamped.mul(Quat::from_axis_angle(axis_z, flex_z)).normalize();
+    let changed = (raw_flex_z - flex_z).abs() > 0.01 || q_off.w.abs() < 0.984;
+    (q_def.mul(dq_fixed).normalize(), flex_z, changed)
 }
 
 #[inline]
@@ -1131,6 +1483,27 @@ pub fn breast_physics_enabled() -> bool {
     BREAST_PHYSICS_ENABLED.load(Ordering::Relaxed)
 }
 
+pub fn set_auto_size_align_enabled(on: bool) {
+    AUTO_SIZE_ALIGN_ENABLED.store(on, Ordering::Relaxed);
+}
+
+pub fn auto_size_align_enabled() -> bool {
+    AUTO_SIZE_ALIGN_ENABLED.load(Ordering::Relaxed)
+}
+
+/// Live external bone-scale multipliers auto-detected from `vi_body.dll` (VICBBE / OBody):
+/// `(penis_len, penis_girth, butt_scale, thigh_scale, waist_scale, breast_scale)`.
+pub fn live_external_scales() -> (f32, f32, f32, f32, f32, f32) {
+    (
+        f32::from_bits(EXT_PENIS_LEN_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(EXT_PENIS_GIRTH_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(EXT_BUTT_SCALE_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(EXT_THIGH_SCALE_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(EXT_WAIST_SCALE_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(EXT_BREAST_SCALE_BITS.load(Ordering::Relaxed)),
+    )
+}
+
 /// Adjusts the live erection bend angle (`-35..+45` deg around `+Z`) on Jason's `MH_C_PenisBase`.
 pub fn adjust_penis_bend(delta_deg: f32) -> f32 {
     let Ok(mut st) = DRIVER.lock() else { return 0.0 };
@@ -1147,6 +1520,9 @@ pub fn refresh_attached_bones() {
                 slot.skel = skel;
                 ACTOR_SKEL[0].store(skel, Ordering::Release);
                 let found = resolve_penis_chain(skel);
+                if let Some(first_pb) = found.first() {
+                    SCALE_PROBE_IDX[0].store(first_pb.bone_idx, Ordering::Release);
+                }
                 if found.len() > slot.penis_bones.len() {
                     tracing::info!(
                         "intimacy: resolved {}/{} male genital rig bones (MH_C_PenisBase..Tip)",
@@ -1395,6 +1771,7 @@ pub(crate) fn compute_car_stage_offset(
                 dz,
             )
         }
+        CarSceneConstraint::BackPlane(_) => Vec3::ZERO,
     }
 }
 
@@ -1432,6 +1809,8 @@ pub fn set_stage(
     stage_penis_bend_deg: f32,
     oral_mouth_open: f32,
     oral_role: OralRole,
+    contact_mode: ContactMode,
+    depth_limit_m: f32,
     car_constraint: Option<CarSceneConstraint>,
     crossfade: bool,
 ) -> bool {
@@ -1457,6 +1836,8 @@ pub fn set_stage(
         st.cabin_tuck_rad = [0.0, 0.0];
         st.cabin_auto_dz = 0.0;
         st.cabin_tuck_log_budget = [3, 3];
+        st.floor_auto_dz = 0.0;
+        st.backplane_auto_push = Vec3::ZERO;
     } else {
         if car_constraint.is_some() {
             st.car_constraint = car_constraint;
@@ -1464,6 +1845,8 @@ pub fn set_stage(
         st.cabin_tuck_rad = [0.0, 0.0];
         st.cabin_auto_dz = 0.0;
         st.cabin_tuck_log_budget = [3, 3];
+        st.floor_auto_dz = 0.0;
+        st.backplane_auto_push = Vec3::ZERO;
     }
     CABIN_AUTO_DIRTY.store(false, Ordering::Release);
     st.anchor = st.base_anchor.add(st.scene_offset);
@@ -1471,44 +1854,48 @@ pub fn set_stage(
 
     // Inside-car and car-hood scenes own their exact surface/seat Z via `compute_car_stage_offset`
     // (never let flat-ground `compute_stage_floor_lift_z` shove inside-car actors into the roof!).
-    let (new_lift_z, new_stage_off) = if let Some(cc) = st.car_constraint {
-        let off = compute_car_stage_offset(st.anchor, st.anchor_yaw, actor_clips, cc);
-        tracing::info!(
-            "intimacy[car]: stage offset=({:.3},{:.3},{:.3}) constraint={:?}",
-            off.x,
-            off.y,
-            off.z,
-            match cc {
-                CarSceneConstraint::Cabin(c) => if c.is_rear { "CarRear" } else { "CarFront" },
-                CarSceneConstraint::Hood(h) => if h.is_trunk { "CarTrunk" } else { "CarHood" },
+    let (new_lift_z, new_stage_off) = match st.car_constraint {
+        Some(cc @ (CarSceneConstraint::Cabin(_) | CarSceneConstraint::Hood(_))) => {
+            let off = compute_car_stage_offset(st.anchor, st.anchor_yaw, actor_clips, cc);
+            tracing::info!(
+                "intimacy[car]: stage offset=({:.3},{:.3},{:.3}) constraint={:?}",
+                off.x,
+                off.y,
+                off.z,
+                match cc {
+                    CarSceneConstraint::Cabin(c) => if c.is_rear { "CarRear" } else { "CarFront" },
+                    CarSceneConstraint::Hood(h) => if h.is_trunk { "CarTrunk" } else { "CarHood" },
+                    CarSceneConstraint::BackPlane(_) => "BackPlane",
+                }
+            );
+            if !crossfade {
+                if let CarSceneConstraint::Cabin(c) = cc {
+                    tracing::info!(
+                        "intimacy[car]: cabin profile rear={} seat_pelvis=({:.2},{:.2},{:.2}) floor_z={:.2} ceil=[{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2}]",
+                        c.is_rear,
+                        c.seat_pelvis.x,
+                        c.seat_pelvis.y,
+                        c.seat_pelvis.z,
+                        c.floor_z,
+                        c.ceiling_z[0],
+                        c.ceiling_z[1],
+                        c.ceiling_z[2],
+                        c.ceiling_z[3],
+                        c.ceiling_z[4],
+                        c.ceiling_z[5],
+                        c.ceiling_z[6],
+                    );
+                }
             }
-        );
-        if !crossfade {
-            if let CarSceneConstraint::Cabin(c) = cc {
-                tracing::info!(
-                    "intimacy[car]: cabin profile rear={} seat_pelvis=({:.2},{:.2},{:.2}) floor_z={:.2} ceil=[{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2}]",
-                    c.is_rear,
-                    c.seat_pelvis.x,
-                    c.seat_pelvis.y,
-                    c.seat_pelvis.z,
-                    c.floor_z,
-                    c.ceiling_z[0],
-                    c.ceiling_z[1],
-                    c.ceiling_z[2],
-                    c.ceiling_z[3],
-                    c.ceiling_z[4],
-                    c.ceiling_z[5],
-                    c.ceiling_z[6],
-                );
+            (0.0, off)
+        }
+        _ => {
+            let lift = compute_stage_floor_lift_z(actor_clips);
+            if lift > 0.001 {
+                tracing::info!("intimacy[floor]: applied stage floor-clearance lift +{lift:.3}m");
             }
+            (lift, Vec3::ZERO)
         }
-        (0.0, off)
-    } else {
-        let lift = compute_stage_floor_lift_z(actor_clips);
-        if lift > 0.001 {
-            tracing::info!("intimacy[floor]: applied stage floor-clearance lift +{lift:.3}m");
-        }
-        (lift, Vec3::ZERO)
     };
     st.prev_stage_lift_z = if crossfade { cur_lift_z } else { new_lift_z };
     st.stage_lift_z = new_lift_z;
@@ -1523,6 +1910,8 @@ pub fn set_stage(
     st.prev_oral_mouth_open = if crossfade { cur_oral } else { oral_mouth_open };
     st.oral_mouth_open = oral_mouth_open;
     st.oral_role = oral_role;
+    st.contact_mode = contact_mode;
+    st.depth_limit_m = depth_limit_m.clamp(0.06, 0.24);
     st.blend = if crossfade { 0.0 } else { 1.0 };
     let initial_open = if crossfade { cur_oral } else { oral_mouth_open };
     ORAL_MOUTH_OPEN_BITS.store(initial_open.to_bits(), Ordering::Release);
@@ -1535,6 +1924,11 @@ pub fn set_stage(
         MALE_ORAL_TRACK_LOG_BUDGET.store(3, Ordering::Relaxed);
     } else {
         ORAL_VAGINA_TARGET_VALID.store(false, Ordering::Release);
+    }
+    if contact_mode.is_pelvic_penetration() {
+        VAGINAL_LOCK_LOG_BUDGET.store(3, Ordering::Relaxed);
+    } else {
+        VAGINAL_TARGET_VALID.store(false, Ordering::Release);
     }
     if !crossfade {
         st.breast_phys.reset();
@@ -1611,6 +2005,26 @@ pub fn set_stage(
         ACTOR_HEAD_IDX[i].store(head_idx, Ordering::Release);
         let pelvis_idx = bone_index_from_tag(skels[i], SKEL_PELVIS_TAG).unwrap_or(-1);
         ACTOR_PELVIS_IDX[i].store(pelvis_idx, Ordering::Release);
+        if i == 0 {
+            let pbase = st.actors[0]
+                .as_ref()
+                .and_then(|a| a.penis_bones.first())
+                .map_or(-1, |pb| pb.bone_idx);
+            SCALE_PROBE_IDX[0].store(pbase, Ordering::Release);
+            SCALE_PROBE_IDX[9].store(bone_index_from_tag(skels[0], joaat32("BM_L_Pectoralis")).unwrap_or(-1), Ordering::Release);
+            SCALE_PROBE_IDX[10].store(bone_index_from_tag(skels[0], joaat32("BM_L_DeltoidMid")).unwrap_or(-1), Ordering::Release);
+            SCALE_PROBE_IDX[11].store(bone_index_from_tag(skels[0], joaat32("BM_StomachUpper")).unwrap_or(-1), Ordering::Release);
+            SCALE_PROBE_IDX[12].store(bone_index_from_tag(skels[0], joaat32("BM_L_Thigh")).unwrap_or(-1), Ordering::Release);
+        } else {
+            SCALE_PROBE_IDX[1].store(bone_index_from_tag(skels[1], BM_L_BUTT_TAG).unwrap_or(-1), Ordering::Release);
+            SCALE_PROBE_IDX[2].store(bone_index_from_tag(skels[1], joaat32("BM_L_Thigh")).unwrap_or(-1), Ordering::Release);
+            SCALE_PROBE_IDX[3].store(bone_index_from_tag(skels[1], joaat32("BM_Stomach")).unwrap_or(-1), Ordering::Release);
+            SCALE_PROBE_IDX[4].store(bone_index_from_tag(skels[1], BM_L_BREAST_TAG).unwrap_or(-1), Ordering::Release);
+            SCALE_PROBE_IDX[5].store(bone_index_from_tag(skels[1], joaat32("RB_L_Thigh02")).unwrap_or(-1), Ordering::Release);
+            SCALE_PROBE_IDX[6].store(bone_index_from_tag(skels[1], joaat32("BM_L_Spine0")).unwrap_or(-1), Ordering::Release);
+            SCALE_PROBE_IDX[7].store(bone_index_from_tag(skels[1], SEC_L_FULL_BREAST_TAG).unwrap_or(-1), Ordering::Release);
+            SCALE_PROBE_IDX[8].store(bone_index_from_tag(skels[1], joaat32("BM_L_Pelvis")).unwrap_or(-1), Ordering::Release);
+        }
     }
     st.blend_duration = if crossfade {
         (0.35 + max_root_jump * 0.45).clamp(0.35, 0.90)
@@ -1619,12 +2033,17 @@ pub fn set_stage(
     };
     BLEND_ACTIVE.store(crossfade, Ordering::Release);
     ARM_CLEARANCE_LOG_BUDGET.store(4, Ordering::Relaxed);
+    LEG_CLEARANCE_LOG_BUDGET.store(4, Ordering::Relaxed);
+    SURFACE_CLEARANCE_LOG_BUDGET.store(4, Ordering::Relaxed);
     SMH_LOG_BUDGET[0].store(2, Ordering::Relaxed);
     SMH_LOG_BUDGET[1].store(2, Ordering::Relaxed);
 
     if !crossfade {
         ACTOR_TORSO_VALID[0].store(false, Ordering::Release);
         ACTOR_TORSO_VALID[1].store(false, Ordering::Release);
+        if let Ok(mut snaps) = PARTNER_BODY_SNAP.lock() {
+            *snaps = [None, None];
+        }
         clear_groom_tables();
         POSE_HITS[0].store(0, Ordering::Relaxed);
         POSE_HITS[1].store(0, Ordering::Relaxed);
@@ -1789,6 +2208,18 @@ static ACTOR_PELVIS_WORLD: [[AtomicU32; 3]; 2] = [
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
 ];
 
+/// Returns jitter-free sampled `.panim` pelvis world position for actor `0` or `1`.
+pub fn actor_pelvis_world(idx: usize) -> Option<Vec3> {
+    if idx >= 2 || !ACTOR_PELVIS_VALID[idx].load(Ordering::Acquire) {
+        return None;
+    }
+    Some(Vec3::new(
+        f32::from_bits(ACTOR_PELVIS_WORLD[idx][0].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[idx][1].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_PELVIS_WORLD[idx][2].load(Ordering::Relaxed)),
+    ))
+}
+
 /// Returns the jitter-free midpoint of both active actors' sampled `.panim` pelvis world positions
 /// (computed directly from `st.anchor`, immune to any `CPed` task/physics drift between frames).
 pub fn scene_look_center() -> Option<Vec3> {
@@ -1831,8 +2262,29 @@ pub fn clear() {
     ORAL_MOUTH_OPEN_BITS.store(0, Ordering::Release);
     ORAL_MOUTH_TARGET_VALID.store(false, Ordering::Release);
     ORAL_VAGINA_TARGET_VALID.store(false, Ordering::Release);
+    VAGINAL_TARGET_VALID.store(false, Ordering::Release);
     ACTOR_TORSO_VALID[0].store(false, Ordering::Release);
     ACTOR_TORSO_VALID[1].store(false, Ordering::Release);
+    MORPH_SEP_SMOOTH_BITS.store(0, Ordering::Release);
+    for s in &MORPH_SEP_WORLD_BITS {
+        s.store(0, Ordering::Release);
+    }
+    MORPH_LIFT_Z_BITS.store(0, Ordering::Release);
+    LAST_WRITTEN_PENIS_SX_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    EXT_PENIS_LEN_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    EXT_PENIS_GIRTH_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    EXT_BUTT_SCALE_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    EXT_HIP_SCALE_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    EXT_THIGH_SCALE_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    EXT_WAIST_SCALE_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    EXT_BREAST_SCALE_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    EXT_M_CHEST_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    EXT_M_ARM_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    EXT_M_WAIST_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    EXT_M_THIGH_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    for s in &SCALE_PROBE_IDX {
+        s.store(-1, Ordering::Release);
+    }
     if let Ok(mut st) = DRIVER.lock() {
         st.actors = [None, None];
         st.prev_stage_lift_z = 0.0;
@@ -1843,11 +2295,15 @@ pub fn clear() {
         st.cabin_tuck_rad = [0.0, 0.0];
         st.cabin_auto_dz = 0.0;
         st.cabin_tuck_log_budget = [0, 0];
+        st.floor_auto_dz = 0.0;
+        st.backplane_auto_push = Vec3::ZERO;
         CABIN_AUTO_DIRTY.store(false, Ordering::Release);
         st.stage_penis_bend_deg = 0.0;
         st.prev_oral_mouth_open = 0.0;
         st.oral_mouth_open = 0.0;
         st.oral_role = OralRole::None;
+        st.contact_mode = ContactMode::Vaginal;
+        st.depth_limit_m = 0.145;
         st.breast_phys.reset();
         st.butt_phys.reset();
         clear_live_base();
@@ -2248,9 +2704,158 @@ unsafe fn apply_cabin_headroom_tuck(
     }
 }
 
-/// Rebuilds `part0` base body bones, runs per-car headroom adaptation, live breast/butt jiggle
-/// physics + oral mouth tracking on actor 1, then rebuilds `part1+` attached drawable/clothing/
-/// facial/genital bones so everything moves in lockstep with zero clipping.
+/// Live closed-loop full-FK floor/mattress clearance (`floor_auto_dz`) and vertical back-plane
+/// clearance (`backplane_auto_push` for Wall, Couch/Chair backrest, Bed headboard, and CarSide).
+/// Reads real posed world bone positions after `part0` rebuild and smoothly shifts BOTH actors
+/// together so partner contact stays 100% locked while elbows, hands, calves, heads, and backs
+/// never sink into floors/mattresses or penetrate behind walls/backrests.
+unsafe fn apply_live_surface_clearance(skel: usize, idx: usize, st: &mut DriverState) {
+    if st.blend < 0.90
+        || matches!(st.car_constraint, Some(CarSceneConstraint::Cabin(_) | CarSceneConstraint::Hood(_)))
+    {
+        return;
+    }
+    let Some(actor) = st.actors.get(idx).and_then(|a| a.as_ref()) else {
+        return;
+    };
+    if actor.skel != skel {
+        return;
+    }
+    let (Some(pose_buf), Some(total_bones), Some(active_slots)) = (
+        unsafe { rd::<usize>(skel) },
+        unsafe { rd::<i32>(skel + 0x1D4) },
+        unsafe { rd::<i32>(skel + 0x1D8) },
+    ) else {
+        return;
+    };
+    if !is_valid_ptr(pose_buf) || total_bones <= 0 || active_slots <= 0 {
+        return;
+    }
+    let n = active_slots as usize;
+    let obj_base = pose_buf + n * 0x30 + 0x30;
+    let remap_base = pose_buf + n * 0x60 + 0x30;
+    let read_obj_pos = |bidx: i32| -> Option<Vec3> {
+        if bidx < 0 || bidx >= total_bones {
+            return None;
+        }
+        let s = unsafe { rd::<i16>(remap_base + (bidx as usize) * 2) }.unwrap_or(-1);
+        if s < 0 || (s as i32) >= active_slots {
+            return None;
+        }
+        let t = unsafe { rd::<[f32; 3]>(obj_base + (s as usize) * 0x30 + 0x10) }?;
+        let v = Vec3::new(t[0], t[1], t[2]);
+        (v.x.is_finite() && v.y.is_finite() && v.z.is_finite()).then_some(v)
+    };
+
+    let sblend = smoothstep(st.blend);
+    let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
+    let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
+    let morph_sep_w = actor_morph_offset_world(idx);
+    let world_pos = st
+        .effective_anchor(sblend)
+        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw))
+        .add(morph_sep_w);
+    let world_yaw = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
+
+    let rig = actor.arm_rig;
+    // 1) Full-FK floor/mattress clearance against physical floor surface (`anchor.z - 0.965 m`).
+    //    Uses real-mesh measured flesh radii per bone (`SKEL_Foot` ankle = 6.8 cm above sole,
+    //    `SKEL_Toe0` = 3.2 cm, `SKEL_Pelvis` = 10.5 cm + butt morph) so standing feet stay planted
+    //    while lying backs, glutes, elbows, knees, and heads never sink into floors/mattresses.
+    let floor_z = st.anchor.z - 0.965;
+    let (_, _, butt_s, _, _, _) = live_external_scales();
+    let butt_extra = if idx == 1 { ((butt_s - 1.0).max(0.0) * 0.025).min(0.030) } else { 0.0 };
+    let floor_probes: [(i32, f32); 14] = [
+        (rig.head_idx, 0.102),
+        (rig.spine2_idx, 0.098),
+        (rig.spine3_idx, 0.100),
+        (rig.pelvis_idx, 0.105 + butt_extra),
+        (rig.arms[0][1], 0.058), // L_Forearm
+        (rig.arms[1][1], 0.058), // R_Forearm
+        (rig.arms[0][2], 0.045), // L_Hand
+        (rig.arms[1][2], 0.045), // R_Hand
+        (rig.legs[0][1], 0.068), // L_Calf
+        (rig.legs[1][1], 0.068), // R_Calf
+        (rig.feet[0][0], 0.068), // L_Foot (ankle-to-sole)
+        (rig.feet[1][0], 0.068), // R_Foot
+        (rig.feet[0][1], 0.032), // L_Toe0
+        (rig.feet[1][1], 0.032), // R_Toe0
+    ];
+    let mut max_sink = 0.0f32;
+    for (bidx, margin) in floor_probes {
+        if let Some(p_obj) = read_obj_pos(bidx) {
+            let p_w = world_pos.add(p_obj.rotate_z(world_yaw));
+            let sink = (floor_z + margin) - p_w.z;
+            if sink > max_sink {
+                max_sink = sink;
+            }
+        }
+    }
+    if max_sink > 0.008 {
+        let new_dz = (st.floor_auto_dz + max_sink * 0.45).clamp(0.0, 0.28);
+        if (new_dz - st.floor_auto_dz).abs() > 0.002 {
+            st.floor_auto_dz = new_dz;
+            CABIN_AUTO_DIRTY.store(true, Ordering::Release);
+            if SURFACE_CLEARANCE_LOG_BUDGET
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1))
+                .is_ok()
+            {
+                tracing::info!(
+                    "intimacy[surface] actor{idx} full-FK floor lift +{new_dz:.3}m (sink={max_sink:.3}m)"
+                );
+            }
+        }
+    }
+
+    // 2) Live BackPlane (Wall / Couch / Chair backrest / Bed headboard / CarSide door) clearance.
+    if let Some(CarSceneConstraint::BackPlane(bp)) = st.car_constraint {
+        let wall_probes: [(i32, f32); 5] = [
+            (rig.head_idx, bp.margin_m),
+            (rig.spine2_idx, bp.margin_m),
+            (rig.pelvis_idx, bp.margin_m),
+            (rig.arms[0][2], (bp.margin_m * 0.45).max(0.04)),
+            (rig.arms[1][2], (bp.margin_m * 0.45).max(0.04)),
+        ];
+        let mut max_pen = 0.0f32;
+        for (bidx, margin) in wall_probes {
+            if let Some(p_obj) = read_obj_pos(bidx) {
+                let p_w = world_pos.add(p_obj.rotate_z(world_yaw));
+                let pen = compute_backplane_penetration(p_w, bp, margin);
+                if pen > max_pen {
+                    max_pen = pen;
+                }
+            }
+        }
+        if max_pen > 0.006 {
+            let cur_push = st.backplane_auto_push.x * bp.outward.x + st.backplane_auto_push.y * bp.outward.y;
+            let next_push = (cur_push + max_pen * 0.50).clamp(0.0, bp.max_push_m);
+            if (next_push - cur_push).abs() > 0.002 {
+                st.backplane_auto_push = Vec3::new(bp.outward.x * next_push, bp.outward.y * next_push, 0.0);
+                CABIN_AUTO_DIRTY.store(true, Ordering::Release);
+                if SURFACE_CLEARANCE_LOG_BUDGET
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1))
+                    .is_ok()
+                {
+                    tracing::info!(
+                        "intimacy[surface] actor{idx} back-plane push +{next_push:.3}m (pen={max_pen:.3}m)"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Pure helper returning how far `point_w` penetrates behind a `BackPlaneProfile` (meters, `>= 0`).
+#[inline]
+pub(crate) fn compute_backplane_penetration(point_w: Vec3, bp: BackPlaneProfile, margin_m: f32) -> f32 {
+    let rel = point_w.sub(bp.plane_point);
+    let signed_dist = rel.x * bp.outward.x + rel.y * bp.outward.y;
+    (margin_m - signed_dist).max(0.0)
+}
+
+/// Rebuilds `part0` base body bones, runs per-car headroom / full-FK surface adaptation, body-to-body
+/// arm/head/leg clearance, live breast/butt jiggle physics + vaginal/oral target publication, then
+/// rebuilds `part1+` attached drawable/clothing/facial/genital bones in lockstep.
 unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
     let part0 = unsafe { rd::<i32>(skel + 0x1D0) }.unwrap_or(0);
     let total = unsafe { rd::<i32>(skel + 0x1D4) }.unwrap_or(0);
@@ -2259,10 +2864,16 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
     if let Ok(mut st) = DRIVER.lock() {
         if matches!(st.car_constraint, Some(CarSceneConstraint::Cabin(_))) {
             unsafe { apply_cabin_headroom_tuck(skel, idx, &mut st, split) };
+        } else {
+            unsafe { apply_live_surface_clearance(skel, idx, &mut st) };
         }
         unsafe { publish_actor_torso_capsule(skel, idx, &st) };
-        unsafe { apply_arm_torso_clearance(skel, idx, &st, split) };
+        // Baked `.panim` clips (v2) already contain periodic C-infinity zero-spaghetti keyframe
+        // fixes for arms and legs, so skip Round 4's per-frame arm/leg flinging to match verified
+        // `BakedPlayback` 1:1 with zero runtime pose distortion or shoulder spaghetti!
+        let _ = (apply_arm_torso_clearance as unsafe fn(usize, usize, &DriverState, i32), split);
         if idx == 1 {
+            unsafe { publish_vaginal_target(skel, &st) };
             if st.oral_role.female_gives_oral() {
                 unsafe { publish_oral_mouth_target(skel, &st) };
             } else {
@@ -2290,35 +2901,42 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
     if unremapped_total > 0 {
         UNREMAPPED_PARENTS[idx].store(unremapped_total, Ordering::Relaxed);
     }
-    if idx == 0 && ORAL_MOUTH_TARGET_VALID.load(Ordering::Acquire) {
+    if idx == 0 {
         if let Ok(st) = DRIVER.lock() {
-            if st.oral_role.female_gives_oral() {
+            if st.oral_role.female_gives_oral() && ORAL_MOUTH_TARGET_VALID.load(Ordering::Acquire) {
                 unsafe { apply_oral_penis_lock(skel, &st) };
+            } else if st.contact_mode.is_pelvic_penetration() && VAGINAL_TARGET_VALID.load(Ordering::Acquire) {
+                unsafe { apply_live_vaginal_penis_lock(skel, &st) };
+            } else if matches!(st.contact_mode, ContactMode::Foreplay | ContactMode::None)
+                && ACTOR_TORSO_VALID[1].load(Ordering::Acquire)
+            {
+                unsafe { apply_foreplay_penis_tuck(skel, &st) };
             }
         }
     }
 }
 
-/// Samples one resolved bone track with optional cross-fade from `prev_clip`.
+/// Samples one resolved bone track with C1 cubic smoothing and optional cross-fade from `prev_clip`.
 fn sample_resolved_bone(
     actor: &ActorPoseSlot,
     rb: &ResolvedBone,
     f0: usize,
     f1: usize,
     alpha: f32,
+    looping: bool,
     blend: f32,
     prev_time_secs: f32,
     fps: f32,
 ) -> (Option<Quat>, Option<Vec3>) {
     let tr = &actor.clip.tracks[rb.track_idx];
-    let (mut q_tgt, mut t_tgt) = tr.sample(f0, f1, alpha);
+    let (mut q_tgt, mut t_tgt) = tr.sample_smooth(f0, f1, alpha, looping);
 
     if blend < 0.999 {
         if let Some(prev) = actor.prev_clip.as_ref() {
             if let Some(prb) = actor.prev_resolved.iter().find(|p| p.bone_idx == rb.bone_idx) {
                 let pfc = prev.tracks[prb.track_idx].rot.as_ref().map_or(1, |v| v.len() as u32);
                 let (pf0, pf1, palpha) = frame_cursor(prev_time_secs, fps, pfc, true);
-                let (pq, pt) = prev.tracks[prb.track_idx].sample(pf0, pf1, palpha);
+                let (pq, pt) = prev.tracks[prb.track_idx].sample_smooth(pf0, pf1, palpha, true);
                 if let (Some(a), Some(b)) = (pq, q_tgt) {
                     q_tgt = Some(a.slerp(b, blend));
                 }
@@ -2347,7 +2965,12 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
     let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
     let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
     let local_off = interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw);
-    let world_pos = st.effective_anchor(sblend).add(local_off);
+    let morph_sep_w = if actor_idx == 0 {
+        compute_morph_separation_world(st)
+    } else {
+        actor_morph_offset_world(actor_idx)
+    };
+    let world_pos = st.effective_anchor(sblend).add(local_off).add(morph_sep_w);
     let world_yaw = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
     unsafe { anchor_ped_matrix(actor.ped, skel, world_pos, world_yaw) };
 
@@ -2369,6 +2992,18 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
     let h_root = joaat32("SKEL_ROOT");
     let h_pelvis = joaat32("SKEL_Pelvis");
     let h_spine_root = joaat32("SKEL_Spine_Root");
+    let h_spine2 = joaat32("SKEL_Spine2");
+    let h_spine3 = joaat32("SKEL_Spine3");
+
+    // Subtle organic breathing micro-motion (~0.28 Hz, <=1.1 deg) on upper spine so slower & foreplay
+    // poses feel alive instead of stiffly frozen between keyframes.
+    let breath_amp = match st.contact_mode {
+        ContactMode::Foreplay | ContactMode::None => 0.019f32,
+        ContactMode::Oral => 0.014f32,
+        ContactMode::Vaginal | ContactMode::Anal => 0.010f32,
+    };
+    let phase_off = if actor_idx == 0 { 0.0f32 } else { 1.45f32 };
+    let breath_rad = (st.time_secs * 1.75 + phase_off).sin() * breath_amp;
 
     // Pre-extract SKEL_ROOT's relative motion so SKEL_ROOT stays at vanilla bind pose while
     // SKEL_Pelvis & SKEL_Spine_Root inherit the exact mathematically equivalent world transform.
@@ -2377,7 +3012,7 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
     let mut root_q_def = Quat::IDENTITY;
     let mut root_t_def = Vec3::ZERO;
     if let Some(root_rb) = actor.resolved.iter().find(|r| r.bone_hash == h_root) {
-        let (rq, rt) = sample_resolved_bone(actor, root_rb, f0, f1, alpha, blend, st.prev_time_secs, st.fps);
+        let (rq, rt) = sample_resolved_bone(actor, root_rb, f0, f1, alpha, st.looping, blend, st.prev_time_secs, st.fps);
         let q_anim = rq.unwrap_or(root_rb.q_def).normalize();
         let t_anim = rt.unwrap_or(root_rb.t_def);
         root_q_def = root_rb.q_def.normalize();
@@ -2394,6 +3029,7 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
         .and_then(|g| g[actor_idx].as_mut().filter(|a| a.skel == skel))
         .map(|a| &mut a.bones);
 
+    let axis_z = Vec3::new(0.0, 0.0, 1.0);
     for rb in &actor.resolved {
         if rb.bone_idx < 0 || rb.bone_idx >= total_bones {
             continue;
@@ -2403,11 +3039,11 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
             continue;
         }
 
-        let (q_final, t_final) = if rb.bone_hash == h_root {
+        let (mut q_final, t_final) = if rb.bone_hash == h_root {
             // Keep SKEL_ROOT at exact vanilla bind pose!
             (rb.q_def.normalize(), rb.t_def)
         } else {
-            let (q_tgt, t_tgt) = sample_resolved_bone(actor, rb, f0, f1, alpha, blend, st.prev_time_secs, st.fps);
+            let (q_tgt, t_tgt) = sample_resolved_bone(actor, rb, f0, f1, alpha, st.looping, blend, st.prev_time_secs, st.fps);
             let q_base = q_tgt.unwrap_or(rb.q_def).normalize();
             // Untranslated tracks keep the live (morphed) translation instead of the bind pose,
             // as long as it stays within 5 cm of bind (body-shape offsets are small).
@@ -2426,6 +3062,12 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
             }
         };
 
+        if rb.bone_hash == h_spine2 {
+            q_final = q_final.mul(Quat::from_axis_angle(axis_z, breath_rad * 0.55)).normalize();
+        } else if rb.bone_hash == h_spine3 {
+            q_final = q_final.mul(Quat::from_axis_angle(axis_z, breath_rad * 0.45)).normalize();
+        }
+
         if rb.bone_hash == h_pelvis && actor_idx < 2 {
             // `t_final` is in `SKEL_ROOT`-rotated local space; transform through `SKEL_ROOT`'s
             // bind pose `(root_q_def, root_t_def)` into actor Z-up object space first!
@@ -2439,8 +3081,15 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
             }
         }
 
-        // Keep the live (morphed) bone scale from the user's body preset (except SKEL_ROOT).
-        let s_out = if rb.bone_hash == h_root {
+        // Cleanly collapse the POV actor's own head/jaw/teeth/tongue/hair to 0.001 scale while
+        // preserving SKEL_Head's exact joint pivot and keeping torso/abs/arms/pelvis 100% visible!
+        let pov_hide_head = rb.bone_hash == SKEL_HEAD_TAG
+            && ((actor_idx == 0 && crate::camera::is_actor0_pov_active())
+                || (actor_idx == 1 && crate::camera::is_actor1_pov_active()));
+        // Keep the live (morphed) bone scale from the user's body preset (except SKEL_ROOT & POV head hide).
+        let s_out = if pov_hide_head {
+            Vec3::new(0.001, 0.001, 0.001)
+        } else if rb.bone_hash == h_root {
             rb.s_def
         } else {
             live_base_from_map(live_map.as_deref(), rb.bone_idx)
@@ -2457,12 +3106,20 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
         }
         note_written_in_map(live_map.as_deref_mut(), rb.bone_idx, t_final, s_out);
     }
-    drop(live_guard);
 
-    // Drive forearm/wrist twist roll bones (`RB_L/R_Wrist01..03`, `MH_L/R_Wrist`), toe/ankle
-    // mesh helpers (`BM_L/R_Toe`, `BM_L/R_AnkleCounter`), and reset stale vanilla footwear/heel/
-    // hand/limb helper bones to bind pose right before `rebuild_object_matrices_exact`.
-    unsafe { apply_limb_helpers(actor, pose_buf, remap_base, total_bones, active_slots) };
+    // Drive full limb corrective rigs (shoulder/thigh twist roll, elbow/knee hinge guards + volume
+    // helpers, wrist roll, foot/toe helpers) while preserving every live VICBBE/OBody morph scale!
+    unsafe {
+        apply_limb_helpers(
+            actor,
+            pose_buf,
+            remap_base,
+            total_bones,
+            active_slots,
+            live_map.as_deref_mut(),
+        );
+    }
+    drop(live_guard);
 
     // Fallback jaw/chin pose ONLY for generic peds without FaceEngine `FacialTranslation` DOFs.
     // For Mandy & hero peds, `hook_expr_process_all` (`0x14011B580`) drives Rockstar's native
@@ -2493,7 +3150,7 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
     // bind pose, rotate each shaft bone around sagittal `+Z` and apply length/girth scale.
     if from_fresh_pose && actor_idx == 0 && ERECT_ENABLED.load(Ordering::Relaxed) && !actor.penis_bones.is_empty() {
         let z_axis = Vec3::new(0.0, 0.0, 1.0);
-        for pb in &actor.penis_bones {
+        for (pi, pb) in actor.penis_bones.iter().enumerate() {
             if pb.bone_idx < 0 || pb.bone_idx >= total_bones {
                 continue;
             }
@@ -2508,12 +3165,16 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
             let total_bend = (st.stage_penis_bend_deg + st.penis_bend_deg).clamp(-45.0, 55.0);
             let deg = pb.lift_deg + if pb.takes_bend { total_bend } else { 0.0 };
             let q_erect = q_cur.mul(Quat::from_axis_angle(z_axis, deg.to_radians())).normalize();
+            let written_sx = s_cur_raw[0] * pb.scale[0];
+            if pi == 0 && written_sx.is_finite() && written_sx > 0.25 {
+                LAST_WRITTEN_PENIS_SX_BITS.store(written_sx.to_bits(), Ordering::Release);
+            }
             unsafe {
                 std::ptr::write_unaligned(dst as *mut [f32; 4], [q_erect.x, q_erect.y, q_erect.z, q_erect.w]);
                 std::ptr::write_unaligned(
                     (dst + 0x20) as *mut [f32; 4],
                     [
-                        s_cur_raw[0] * pb.scale[0],
+                        written_sx,
                         s_cur_raw[1] * pb.scale[1],
                         s_cur_raw[2] * pb.scale[2],
                         0.0,
@@ -2521,6 +3182,8 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
                 );
             }
         }
+    } else if from_fresh_pose && actor_idx == 0 {
+        LAST_WRITTEN_PENIS_SX_BITS.store(1.0f32.to_bits(), Ordering::Release);
     }
 }
 
@@ -2649,17 +3312,21 @@ pub extern "system" fn hook_expr_process_all(
     }
 }
 
-/// Drives forearm/wrist twist roll bones (`RB_L/R_Wrist03..01`, `MH_L/R_Wrist`), syncs toe/ankle
-/// mesh helpers (`BM_L/R_Toe`, `BM_L/R_AnkleCounter`), and resets stale vanilla footwear/heel/
-/// hand/limb helper bones to clean bind pose right before `rebuild_object_matrices_exact`.
+/// Drives shoulder twist distribution (`RB_L/R_Shoulder01..03`), elbow hinge volume preservation
+/// & anatomical joint-limit clamping (`SKEL_L/R_Forearm`, `MH_L/R_Elbow*`, `BM_L/R_Forearm`),
+/// thigh/hip twist (`RB_L/R_Thigh01..03`, `RB_L/R_Hip`, `RB_L/R_ThighRoll`), knee hinge helpers
+/// & anti-hyperextension (`SKEL_L/R_Calf`, `MH_L/R_Knee*`, `BM_L/R_Calf`), forearm/wrist twist
+/// (`RB_L/R_Wrist03..01`, `MH_L/R_Wrist`), toe/ankle helpers, and resets stale footwear/hand helpers
+/// — while preserving every live VICBBE / OBody bone morph scale from `live_map`.
 unsafe fn apply_limb_helpers(
     actor: &ActorPoseSlot,
     pose_buf: usize,
     remap_base: usize,
     total_bones: i32,
     active_slots: i32,
+    mut live_map: Option<&mut std::collections::HashMap<i32, LiveBase>>,
 ) {
-    let write_local = |def: BreastBoneDef, q: Quat| {
+    let mut write_local_qt = |def: BreastBoneDef, q: Quat, t_delta: Vec3| {
         if def.bone_idx < 0 || def.bone_idx >= total_bones {
             return;
         }
@@ -2667,13 +3334,36 @@ unsafe fn apply_limb_helpers(
         if slot < 0 || (slot as i32) >= active_slots {
             return;
         }
+        let (base_t, base_s) = live_base_from_map(live_map.as_deref(), def.bone_idx)
+            .map(|(t, s)| {
+                let t_ok = if t.sub(def.t_def).len_sq() < 0.0025 { t } else { def.t_def };
+                (t_ok, s)
+            })
+            .unwrap_or((def.t_def, def.s_def));
+        let t_out = base_t.add(t_delta);
+        let s_out = base_s;
         let dst = pose_buf + (slot as usize) * 0x30;
         let t_w = unsafe { rd::<f32>(dst + 0x1C) }.unwrap_or(0.0);
         let s_w = unsafe { rd::<f32>(dst + 0x2C) }.unwrap_or(0.0);
         unsafe {
             std::ptr::write_unaligned(dst as *mut [f32; 4], [q.x, q.y, q.z, q.w]);
-            std::ptr::write_unaligned((dst + 0x10) as *mut [f32; 4], [def.t_def.x, def.t_def.y, def.t_def.z, t_w]);
-            std::ptr::write_unaligned((dst + 0x20) as *mut [f32; 4], [def.s_def.x, def.s_def.y, def.s_def.z, s_w]);
+            std::ptr::write_unaligned((dst + 0x10) as *mut [f32; 4], [t_out.x, t_out.y, t_out.z, t_w]);
+            std::ptr::write_unaligned((dst + 0x20) as *mut [f32; 4], [s_out.x, s_out.y, s_out.z, s_w]);
+        }
+        note_written_in_map(live_map.as_deref_mut(), def.bone_idx, t_out, s_out);
+    };
+
+    let write_bone_q = |bone_idx: i32, q: Quat| {
+        if bone_idx < 0 || bone_idx >= total_bones {
+            return;
+        }
+        let slot = unsafe { rd::<i16>(remap_base + (bone_idx as usize) * 2) }.unwrap_or(-1);
+        if slot < 0 || (slot as i32) >= active_slots {
+            return;
+        }
+        let dst = pose_buf + (slot as usize) * 0x30;
+        unsafe {
+            std::ptr::write_unaligned(dst as *mut [f32; 4], [q.x, q.y, q.z, q.w]);
         }
     };
 
@@ -2689,43 +3379,365 @@ unsafe fn apply_limb_helpers(
         Some(Quat::new(raw[0], raw[1], raw[2], raw[3]).normalize())
     };
 
-    // 1) Reset stale vanilla footwear/heel/phone/idle helper bones to clean bind pose.
+    // 1) Reset stale vanilla footwear/heel/phone/idle helper bones to clean bind pose (preserving morph scale).
     for &def in &actor.limb_helpers.reset_helpers {
-        write_local(def, def.q_def);
+        write_local_qt(def, def.q_def, Vec3::ZERO);
     }
 
-    // 2) Distribute SKEL_L/R_Hand forearm pronation/supination twist across RB_*_Wrist03..01 & MH_*_Wrist.
     let axis_x = Vec3::new(1.0, 0.0, 0.0);
+    let axis_z = Vec3::new(0.0, 0.0, 1.0);
+
+    // 2) Upper-arm shoulder twist distribution (`RB_L/R_Shoulder01..03`).
+    for sh_opt in &actor.limb_helpers.shoulders {
+        let Some(sh) = sh_opt else { continue };
+        let Some(q_ua) = read_local_q(sh.upper_arm_idx) else { continue };
+        let dq_ua = sh.upper_arm_q_def.conj().mul(q_ua).normalize();
+        let twist_x = extract_twist_x_rad(dq_ua).clamp(-2.35, 2.35);
+        let q_tw = Quat::from_axis_angle(axis_x, twist_x);
+        let q_swing = dq_ua.mul(q_tw.conj()).normalize();
+        let q_deltoid_pre = Quat::IDENTITY.slerp(q_swing.conj(), 0.18);
+        let q_deltoid_post = q_tw.conj().mul(q_deltoid_pre).mul(q_tw).normalize();
+        if let Some(b) = sh.shoulder01 {
+            let q = b.q_def.mul(q_deltoid_post).mul(Quat::from_axis_angle(axis_x, -0.75 * twist_x)).normalize();
+            write_local_qt(b, q, Vec3::ZERO);
+        }
+        if let Some(b) = sh.shoulder02 {
+            let q = b.q_def.mul(Quat::from_axis_angle(axis_x, -0.50 * twist_x)).normalize();
+            write_local_qt(b, q, Vec3::ZERO);
+        }
+        if let Some(b) = sh.shoulder03 {
+            let q = b.q_def.mul(Quat::from_axis_angle(axis_x, -0.25 * twist_x)).normalize();
+            write_local_qt(b, q, Vec3::ZERO);
+        }
+    }
+
+    // 3) Elbow anatomical hinge guard (`SKEL_L/R_Forearm`) + half-angle volume preservation (`MH_*_Elbow*`).
+    for el_opt in &actor.limb_helpers.elbows {
+        let Some(el) = el_opt else { continue };
+        let Some(q_fa) = read_local_q(el.forearm_idx) else { continue };
+        let (q_fa_fixed, flex_z, changed) = clamp_elbow_hinge_local(el.forearm_q_def, q_fa);
+        if changed {
+            write_bone_q(el.forearm_idx, q_fa_fixed);
+        }
+        let flex_pos = (flex_z / 1.80).clamp(0.0, 1.0);
+        if let Some(b) = el.bm_forearm {
+            write_local_qt(b, b.q_def, Vec3::ZERO);
+        }
+        if let Some(b) = el.elbow_upper {
+            let q = b.q_def.mul(Quat::from_axis_angle(axis_z, 0.45 * flex_z)).normalize();
+            write_local_qt(b, q, Vec3::new(0.0, -0.006 * flex_pos, 0.0));
+        }
+        if let Some(b) = el.elbow_crease {
+            let q = b.q_def.mul(Quat::from_axis_angle(axis_z, 0.50 * flex_z)).normalize();
+            write_local_qt(b, q, Vec3::new(0.0, 0.005 * flex_pos, 0.0));
+        }
+        if let Some(b) = el.elbow_lower {
+            let q = b.q_def.mul(Quat::from_axis_angle(axis_z, -0.38 * flex_z)).normalize();
+            write_local_qt(b, q, Vec3::ZERO);
+        }
+        if let Some(b) = el.outer_elbow {
+            let q = b.q_def.mul(Quat::from_axis_angle(axis_z, -0.45 * flex_z)).normalize();
+            write_local_qt(b, q, Vec3::ZERO);
+        }
+        if let Some(b) = el.inner_elbow {
+            let q = b.q_def.mul(Quat::from_axis_angle(axis_z, -0.45 * flex_z)).normalize();
+            write_local_qt(b, q, Vec3::ZERO);
+        }
+    }
+
+    // 4) Thigh/hip axial twist distribution (`RB_L/R_Thigh01..03`, `RB_L/R_Hip`, `RB_L/R_ThighRoll`).
+    for th_opt in &actor.limb_helpers.thighs {
+        let Some(th) = th_opt else { continue };
+        let Some(q_th) = read_local_q(th.thigh_idx) else { continue };
+        let dq_th = th.thigh_q_def.conj().mul(q_th).normalize();
+        let twist_x = extract_twist_x_rad(dq_th).clamp(-1.90, 1.90);
+        let q_tw = Quat::from_axis_angle(axis_x, twist_x);
+        let q_swing = dq_th.mul(q_tw.conj()).normalize();
+        let q_hip_pre = Quat::IDENTITY.slerp(q_swing.conj(), 0.22);
+        let q_hip_post = q_tw.conj().mul(q_hip_pre).mul(q_tw).normalize();
+        if let Some(b) = th.thigh01 {
+            write_local_qt(b, b.q_def.mul(Quat::from_axis_angle(axis_x, -0.75 * twist_x)).normalize(), Vec3::ZERO);
+        }
+        if let Some(b) = th.thigh_roll {
+            write_local_qt(b, b.q_def.mul(Quat::from_axis_angle(axis_x, -0.75 * twist_x)).normalize(), Vec3::ZERO);
+        }
+        if let Some(b) = th.hip {
+            let q = b.q_def.mul(q_hip_post).mul(Quat::from_axis_angle(axis_x, -0.75 * twist_x)).normalize();
+            write_local_qt(b, q, Vec3::ZERO);
+        }
+        if let Some(b) = th.thigh02 {
+            write_local_qt(b, b.q_def.mul(Quat::from_axis_angle(axis_x, -0.50 * twist_x)).normalize(), Vec3::ZERO);
+        }
+        if let Some(b) = th.thigh03 {
+            write_local_qt(b, b.q_def.mul(Quat::from_axis_angle(axis_x, -0.25 * twist_x)).normalize(), Vec3::ZERO);
+        }
+    }
+
+    // 5) Knee anatomical hinge guard (`SKEL_L/R_Calf`) + half-angle patella/crease helpers.
+    for kn_opt in &actor.limb_helpers.knees {
+        let Some(kn) = kn_opt else { continue };
+        let Some(q_cf) = read_local_q(kn.calf_idx) else { continue };
+        let dq_cf = kn.calf_q_def.conj().mul(q_cf).normalize();
+        let raw_flex_z = extract_twist_z_rad(dq_cf);
+        let q_off = dq_cf.mul(Quat::from_axis_angle(axis_z, -raw_flex_z)).normalize();
+        let flex_z = raw_flex_z.clamp(-2.50, 0.12);
+        let q_off_clamped = clamp_quat_angle(q_off, 0.26);
+        let dq_fixed = q_off_clamped.mul(Quat::from_axis_angle(axis_z, flex_z)).normalize();
+        if (raw_flex_z - flex_z).abs() > 0.01 || q_off.w.abs() < 0.991 {
+            write_bone_q(kn.calf_idx, kn.calf_q_def.mul(dq_fixed).normalize());
+        }
+        if let Some(b) = kn.bm_calf {
+            write_local_qt(b, b.q_def, Vec3::ZERO);
+        }
+        if let Some(b) = kn.knee {
+            write_local_qt(b, b.q_def.mul(Quat::from_axis_angle(axis_z, -0.50 * flex_z)).normalize(), Vec3::ZERO);
+        }
+        if let Some(b) = kn.knee_crease {
+            write_local_qt(b, b.q_def.mul(Quat::from_axis_angle(axis_z, -0.35 * flex_z)).normalize(), Vec3::ZERO);
+        }
+        if let Some(b) = kn.knee_rear {
+            write_local_qt(b, b.q_def.mul(Quat::from_axis_angle(axis_z, 0.45 * flex_z)).normalize(), Vec3::ZERO);
+        }
+    }
+
+    // 6) Distribute SKEL_L/R_Hand forearm pronation/supination twist across RB_*_Wrist03..01 & MH_*_Wrist.
     for w_opt in &actor.limb_helpers.wrists {
         let Some(w) = w_opt else { continue };
         let Some(q_hand) = read_local_q(w.hand_idx) else { continue };
         let dq = w.hand_q_def.conj().mul(q_hand).normalize();
         let twist = extract_twist_x_rad(dq);
         if let Some(b) = w.wrist03 {
-            write_local(b, b.q_def.mul(Quat::from_axis_angle(axis_x, twist * 0.25)).normalize());
+            write_local_qt(b, b.q_def.mul(Quat::from_axis_angle(axis_x, twist * 0.25)).normalize(), Vec3::ZERO);
         }
         if let Some(b) = w.wrist02 {
-            write_local(b, b.q_def.mul(Quat::from_axis_angle(axis_x, twist * 0.50)).normalize());
+            write_local_qt(b, b.q_def.mul(Quat::from_axis_angle(axis_x, twist * 0.50)).normalize(), Vec3::ZERO);
         }
         if let Some(b) = w.wrist01 {
-            write_local(b, b.q_def.mul(Quat::from_axis_angle(axis_x, twist * 0.75)).normalize());
+            write_local_qt(b, b.q_def.mul(Quat::from_axis_angle(axis_x, twist * 0.75)).normalize(), Vec3::ZERO);
         }
         if let Some(b) = w.mh_wrist {
-            write_local(b, b.q_def.mul(Quat::IDENTITY.slerp(dq, 0.50)).normalize());
+            write_local_qt(b, b.q_def.mul(Quat::IDENTITY.slerp(dq, 0.50)).normalize(), Vec3::ZERO);
         }
     }
 
-    // 3) Sync sibling BM_L/R_Toe with SKEL_L/R_Toe0 and blend BM_L/R_AnkleCounter with SKEL_L/R_Foot.
+    // 7) Sync sibling BM_L/R_Toe with SKEL_L/R_Toe0 and blend BM_L/R_AnkleCounter with SKEL_L/R_Foot.
     for f_opt in &actor.limb_helpers.feet {
         let Some(f) = f_opt else { continue };
         if let (Some(bm_toe), Some(q_toe0)) = (f.bm_toe, read_local_q(f.toe0_idx)) {
             let dq_toe = f.toe0_q_def.conj().mul(q_toe0).normalize();
-            write_local(bm_toe, bm_toe.q_def.mul(dq_toe).normalize());
+            write_local_qt(bm_toe, bm_toe.q_def.mul(dq_toe).normalize(), Vec3::ZERO);
         }
         if let (Some(ankle_c), Some(q_foot)) = (f.ankle_counter, read_local_q(f.foot_idx)) {
             let dq_foot = f.foot_q_def.conj().mul(q_foot).normalize();
-            write_local(ankle_c, ankle_c.q_def.mul(Quat::IDENTITY.slerp(dq_foot, 0.50)).normalize());
+            write_local_qt(ankle_c, ankle_c.q_def.mul(Quat::IDENTITY.slerp(dq_foot, 0.50)).normalize(), Vec3::ZERO);
         }
+    }
+}
+
+/// Lock-free pre-`orig` probe reading post-`vi_body.dll` (VICBBE / OBody) external bone multipliers
+/// right before `crSkeleton::PoseAndUpdateFused` resets `pose_buf` for the new frame.
+unsafe fn capture_external_body_scales(skel: usize, actor_idx: usize) {
+    let (Some(pose_buf), Some(total_bones), Some(active_slots)) = (
+        unsafe { rd::<usize>(skel) },
+        unsafe { rd::<i32>(skel + 0x1D4) },
+        unsafe { rd::<i32>(skel + 0x1D8) },
+    ) else {
+        return;
+    };
+    if !is_valid_ptr(pose_buf) || total_bones <= 0 || active_slots <= 0 {
+        return;
+    }
+    let remap_base = pose_buf + (active_slots as usize) * 0x60 + 0x30;
+    let read_scale = |bone_idx: i32| -> Option<[f32; 3]> {
+        if bone_idx < 0 || bone_idx >= total_bones {
+            return None;
+        }
+        let slot = unsafe { rd::<i16>(remap_base + (bone_idx as usize) * 2) }.unwrap_or(-1);
+        if slot < 0 || (slot as i32) >= active_slots {
+            return None;
+        }
+        let s = unsafe { rd::<[f32; 3]>(pose_buf + (slot as usize) * 0x30 + 0x20)? };
+        if s.iter().all(|v| v.is_finite() && *v >= 0.20 && *v <= 5.0) {
+            Some(s)
+        } else {
+            None
+        }
+    };
+    let smooth_store = |slot: &AtomicU32, sample: f32, lo: f32, hi: f32| {
+        let clamped = sample.clamp(lo, hi);
+        let prev = f32::from_bits(slot.load(Ordering::Relaxed));
+        let next = if prev.is_finite() && prev >= lo && prev <= hi {
+            prev * 0.75 + clamped * 0.25
+        } else {
+            clamped
+        };
+        slot.store(next.to_bits(), Ordering::Relaxed);
+    };
+
+    if actor_idx == 0 {
+        let pbase = SCALE_PROBE_IDX[0].load(Ordering::Acquire);
+        if let Some(s) = read_scale(pbase) {
+            let written_sx = f32::from_bits(LAST_WRITTEN_PENIS_SX_BITS.load(Ordering::Acquire)).max(0.25);
+            let base_girth = if ERECT_ENABLED.load(Ordering::Relaxed) { 1.15 } else { 1.0 };
+            smooth_store(&EXT_PENIS_LEN_BITS, s[0] / written_sx, 0.45, 3.0);
+            smooth_store(&EXT_PENIS_GIRTH_BITS, s[1].max(s[2]) / base_girth, 0.50, 2.5);
+        }
+        if let Some(s) = read_scale(SCALE_PROBE_IDX[9].load(Ordering::Acquire)) {
+            smooth_store(&EXT_M_CHEST_BITS, s[0].max(s[1]).max(s[2]), 0.65, 2.20);
+        }
+        if let Some(s) = read_scale(SCALE_PROBE_IDX[10].load(Ordering::Acquire)) {
+            smooth_store(&EXT_M_ARM_BITS, s[0].max(s[1]).max(s[2]), 0.75, 1.80);
+        }
+        if let Some(s) = read_scale(SCALE_PROBE_IDX[11].load(Ordering::Acquire)) {
+            smooth_store(&EXT_M_WAIST_BITS, s[1].max(s[2]), 0.65, 2.20);
+        }
+        if let Some(s) = read_scale(SCALE_PROBE_IDX[12].load(Ordering::Acquire)) {
+            smooth_store(&EXT_M_THIGH_BITS, s[1].max(s[2]), 0.65, 2.20);
+        }
+    } else if actor_idx == 1 {
+        // Read radial/max axes (`max(s[1], s[2])` / `max(s[0], s[1], s[2])`) so GTA 6 `RIG0`
+        // presets (`CBBE Curvy`, `Bombshell`, `Thick`, etc.) are captured accurately even when
+        // `s[0]` stays ~1.0 or shrinks on `BM_L_Thigh`!
+        if let Some(s) = read_scale(SCALE_PROBE_IDX[1].load(Ordering::Acquire)) {
+            smooth_store(&EXT_BUTT_SCALE_BITS, s[0].max(s[1]).max(s[2]), 0.60, 2.50);
+        }
+        let th_a = read_scale(SCALE_PROBE_IDX[2].load(Ordering::Acquire)).map(|s| s[1].max(s[2]));
+        let th_b = read_scale(SCALE_PROBE_IDX[5].load(Ordering::Acquire)).map(|s| s[1].max(s[2]));
+        if let Some(th) = match (th_a, th_b) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        } {
+            smooth_store(&EXT_THIGH_SCALE_BITS, th, 0.60, 2.50);
+        }
+        let w_a = read_scale(SCALE_PROBE_IDX[3].load(Ordering::Acquire)).map(|s| s[1].max(s[2]));
+        let w_b = read_scale(SCALE_PROBE_IDX[6].load(Ordering::Acquire)).map(|s| s[1].max(s[2]));
+        if let Some(w) = match (w_a, w_b) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        } {
+            smooth_store(&EXT_WAIST_SCALE_BITS, w, 0.60, 2.50);
+        }
+        let br_a = read_scale(SCALE_PROBE_IDX[4].load(Ordering::Acquire)).map(|s| s[0].max(s[1]).max(s[2]));
+        let br_b = read_scale(SCALE_PROBE_IDX[7].load(Ordering::Acquire)).map(|s| s[0].max(s[1]).max(s[2]));
+        if let Some(br) = match (br_a, br_b) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        } {
+            smooth_store(&EXT_BREAST_SCALE_BITS, br, 0.60, 2.50);
+        }
+        if let Some(s) = read_scale(SCALE_PROBE_IDX[8].load(Ordering::Acquire)) {
+            smooth_store(&EXT_HIP_SCALE_BITS, s[1].max(s[2]), 0.60, 2.50);
+        }
+    }
+}
+
+/// Live `RIG0` + `vi_body` extended scales `(hip_f, m_chest, m_arm, m_waist, m_thigh)`.
+#[inline]
+fn live_extended_body_scales() -> (f32, f32, f32, f32, f32) {
+    (
+        f32::from_bits(EXT_HIP_SCALE_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(EXT_M_CHEST_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(EXT_M_ARM_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(EXT_M_WAIST_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(EXT_M_THIGH_BITS.load(Ordering::Relaxed)),
+    )
+}
+
+/// Computes a smooth world-space clearance separation applied to `actor0` (and straddling vertical
+/// lift on `actor1`) when GTA 6 `RIG0` or `vi_body` enlarges either actor's chest/breasts, hips,
+/// glutes, thighs, waist, or penis — active across ALL modes including Foreplay (prevents chest-in-chest
+/// squishing on Standing Kiss / Standing Face-to-Face and thigh sinking on Cowgirl!).
+fn compute_morph_separation_world(st: &DriverState) -> Vec3 {
+    if !AUTO_SIZE_ALIGN_ENABLED.load(Ordering::Relaxed) {
+        MORPH_SEP_SMOOTH_BITS.store(0, Ordering::Relaxed);
+        MORPH_LIFT_Z_BITS.store(0, Ordering::Relaxed);
+        for s in &MORPH_SEP_WORLD_BITS {
+            s.store(0, Ordering::Relaxed);
+        }
+        return Vec3::ZERO;
+    }
+    let (Some(p0), Some(p1)) = (actor_pelvis_world(0), actor_pelvis_world(1)) else {
+        return Vec3::ZERO;
+    };
+    let (penis_len, _girth, butt, thigh, waist, breast) = live_external_scales();
+    let (hip_f, m_chest, _m_arm, m_waist, m_thigh) = live_extended_body_scales();
+    let in_cabin = matches!(st.car_constraint, Some(CarSceneConstraint::Cabin(_)));
+
+    let raw_sep = if matches!(st.contact_mode, ContactMode::Foreplay | ContactMode::None) {
+        (breast - 1.0).max(0.0) * 0.026
+            + (m_chest - 1.0).max(0.0) * 0.020
+            + (waist - 1.0).max(0.0) * 0.012
+    } else if st.oral_role.female_gives_oral() || st.contact_mode == ContactMode::Oral {
+        (breast - 1.0).max(0.0) * 0.008 + (penis_len - 1.0).max(0.0) * 0.008
+    } else {
+        (butt - 1.0).max(0.0) * 0.018
+            + (thigh - 1.0).max(0.0) * 0.014
+            + (waist - 1.0).max(0.0) * 0.010
+            + (penis_len - 1.0).max(0.0) * 0.008
+    };
+    let cap = if in_cabin {
+        0.020
+    } else if st.oral_role.female_gives_oral() || st.contact_mode == ContactMode::Oral {
+        0.012
+    } else if matches!(st.contact_mode, ContactMode::Foreplay | ContactMode::None) {
+        0.040
+    } else {
+        0.032
+    };
+    let target_sep = raw_sep.clamp(0.0, cap);
+
+    // Smooth vertical straddling lift on Actor 1 when riding on top of Actor 0 (`p1.z > p0.z + 0.04`,
+    // e.g. Cowgirl / Reverse Cowgirl) matching `BakedPlayback` so thicker thighs/glutes rest ON TOP
+    // of his lap without detaching pelvic contact!
+    let _ = (hip_f, m_waist, m_thigh);
+    let d_xy_sq = (p0.x - p1.x).powi(2) + (p0.y - p1.y).powi(2);
+    let target_lift_z = if !in_cabin && (p1.z - p0.z) > 0.04 && d_xy_sq < 0.09 {
+        ((butt - 1.0).max(0.0) * 0.016 + (thigh - 1.0).max(0.0) * 0.016).clamp(0.0, 0.028)
+    } else {
+        0.0
+    };
+    let prev_lz = f32::from_bits(MORPH_LIFT_Z_BITS.load(Ordering::Relaxed));
+    let lift_z = if prev_lz.is_finite() { prev_lz * 0.85 + target_lift_z * 0.15 } else { target_lift_z };
+    MORPH_LIFT_Z_BITS.store(lift_z.to_bits(), Ordering::Relaxed);
+
+    let prev = f32::from_bits(MORPH_SEP_SMOOTH_BITS.load(Ordering::Relaxed));
+    let sep = if prev.is_finite() { prev * 0.85 + target_sep * 0.15 } else { target_sep };
+    MORPH_SEP_SMOOTH_BITS.store(sep.to_bits(), Ordering::Relaxed);
+    if sep < 0.0015 {
+        for s in &MORPH_SEP_WORLD_BITS {
+            s.store(0, Ordering::Relaxed);
+        }
+        return Vec3::ZERO;
+    }
+
+    let mut dir = Vec3::new(p0.x - p1.x, p0.y - p1.y, 0.0);
+    let len_sq = dir.len_sq();
+    if len_sq < 0.000225 {
+        return Vec3::ZERO;
+    }
+    dir = dir.scale(sep / len_sq.sqrt());
+    MORPH_SEP_WORLD_BITS[0].store(dir.x.to_bits(), Ordering::Relaxed);
+    MORPH_SEP_WORLD_BITS[1].store(dir.y.to_bits(), Ordering::Relaxed);
+    MORPH_SEP_WORLD_BITS[2].store(dir.z.to_bits(), Ordering::Relaxed);
+    dir
+}
+
+#[inline]
+fn cached_morph_separation_world() -> Vec3 {
+    Vec3::new(
+        f32::from_bits(MORPH_SEP_WORLD_BITS[0].load(Ordering::Relaxed)),
+        f32::from_bits(MORPH_SEP_WORLD_BITS[1].load(Ordering::Relaxed)),
+        f32::from_bits(MORPH_SEP_WORLD_BITS[2].load(Ordering::Relaxed)),
+    )
+}
+
+#[inline]
+fn actor_morph_offset_world(actor_idx: usize) -> Vec3 {
+    if actor_idx == 0 {
+        cached_morph_separation_world()
+    } else {
+        let lz = f32::from_bits(MORPH_LIFT_Z_BITS.load(Ordering::Relaxed));
+        Vec3::new(0.0, 0.0, if lz.is_finite() { lz } else { 0.0 })
     }
 }
 
@@ -2948,6 +3960,29 @@ unsafe fn apply_butt_physics(skel: usize, st: &mut DriverState) {
     let remap_base = pose_buf + n * 0x60 + 0x30;
     let dt = st.last_dt_secs.clamp(0.004, 0.05);
     let sim_frame = st.sim_frame;
+    let now_ms = crate::now_ms();
+
+    // Detect hip-to-butt bottom-out impact on penetrative stages so BOTH glutes receive a crisp
+    // elastic shockwave impulse even when actor 1's torso is braced still on a bed/table.
+    let mut impact_strength = 0.0f32;
+    if st.contact_mode.is_pelvic_penetration() {
+        if let (Some(p0), Some(p1)) = (actor_pelvis_world(0), actor_pelvis_world(1)) {
+            let d = p0.sub(p1).len_sq().sqrt();
+            if let Some(s) = st.butt_phys.thrust.step(d, dt, sim_frame, now_ms) {
+                impact_strength = s;
+                LAST_THRUST_IMPACT_STRENGTH_BITS.store(s.to_bits(), Ordering::Relaxed);
+                LAST_THRUST_IMPACT_MS.store(now_ms, Ordering::Release);
+            }
+        }
+    }
+    let since_impact_ms = now_ms.saturating_sub(LAST_THRUST_IMPACT_MS.load(Ordering::Acquire));
+    let impact_squash = if since_impact_ms < 220 {
+        let t = (since_impact_ms as f32) * 0.001;
+        let s = f32::from_bits(LAST_THRUST_IMPACT_STRENGTH_BITS.load(Ordering::Relaxed));
+        (-t * 14.0).exp() * (t * 28.0).sin() * 0.045 * s
+    } else {
+        0.0
+    };
 
     // Slight natural L/R asymmetry (~2.1-2.2 Hz resonant bounce for glutes).
     let params = [(13.4f32, 0.24f32), (14.1f32, 0.23f32)];
@@ -3018,10 +4053,12 @@ unsafe fn apply_butt_physics(skel: usize, st: &mut DriverState) {
             // Add subtle outward lateral spread on forward/backward thrust slap (`a_inert_local.y`).
             let spread_sign = if side_idx == 0 { -1.0f32 } else { 1.0f32 }; // Left cheek = -Z, Right cheek = +Z
             let slap_spread = spread_sign * a_inert_local.y * 0.28;
+            let impact_push_y = -impact_strength * 20.0;
+            let impact_spread_z = spread_sign * impact_strength * 9.5;
             let drive_local = Vec3::new(
                 a_inert_local.x * 1.85 + dg_local.x * 0.16,
-                a_inert_local.y * 1.85 + dg_local.y * 0.16,
-                a_inert_local.z * 1.70 + dg_local.z * 0.14 + slap_spread,
+                a_inert_local.y * 1.85 + dg_local.y * 0.16 + impact_push_y,
+                a_inert_local.z * 1.70 + dg_local.z * 0.14 + slap_spread + impact_spread_z,
             );
             let (w, z) = params[side_idx];
             spring.step(drive_local, dt, w, z);
@@ -3043,7 +4080,11 @@ unsafe fn apply_butt_physics(skel: usize, st: &mut DriverState) {
         let (base_t, base_s) =
             live_base_from_map(live_map.as_deref(), rig.mh.bone_idx).unwrap_or((rig.mh.t_def, rig.mh.s_def));
         let lt = base_t.add(Vec3::new(d.x * 0.65, d.y * 0.70, d.z * 0.55));
-        let ls = base_s;
+        let ls = Vec3::new(
+            base_s.x * (1.0 + impact_squash * 0.45),
+            base_s.y * (1.0 - impact_squash * 0.85),
+            base_s.z * (1.0 + impact_squash * 0.70),
+        );
         note_written_in_map(live_map.as_deref_mut(), rig.mh.bone_idx, lt, ls);
 
         let local_ptr = pose_buf + (mh_slot as usize) * 0x30;
@@ -3169,13 +4210,16 @@ unsafe fn publish_oral_mouth_target(skel: usize, st: &DriverState) {
     let ht_r = unsafe { rd::<[f32; 3]>(hp + 0x10) }.unwrap_or([0.0; 3]);
     let hq = Quat::new(hq_r[0], hq_r[1], hq_r[2], hq_r[3]).normalize();
     let ht = Vec3::new(ht_r[0], ht_r[1], ht_r[2]);
-    // Exact open-mouth center between upper incisors (X=-0.0043) and open lower teeth (X~-0.044) at lips plane Y=+0.088.
-    let mouth_obj = ht.add(hq.rotate_vec(Vec3::new(-0.022, 0.088, 0.0)));
+    // Exact real GTA 6 `sixng-core` lip midpoint (`FB_Retargeting_C_LipUpper` + `LipLower` in `SKEL_Head`).
+    let mouth_obj = ht.add(hq.rotate_vec(Vec3::new(-0.019, 0.098, 0.0)));
 
     let sblend = smoothstep(st.blend);
     let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
     let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
-    let world_pos = st.effective_anchor(sblend).add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
+    let world_pos = st
+        .effective_anchor(sblend)
+        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw))
+        .add(actor_morph_offset_world(1));
     let world_yaw = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
     let mouth_w = world_pos.add(mouth_obj.rotate_z(world_yaw));
     if mouth_w.x.is_finite() && mouth_w.y.is_finite() && mouth_w.z.is_finite() {
@@ -3243,7 +4287,10 @@ unsafe fn apply_oral_penis_lock(skel: usize, st: &DriverState) {
     let sblend = smoothstep(st.blend);
     let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
     let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
-    let world_pos0 = st.effective_anchor(sblend).add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
+    let world_pos0 = st
+        .effective_anchor(sblend)
+        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw))
+        .add(cached_morph_separation_world());
     let world_yaw0 = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
 
     let mouth_w = Vec3::new(
@@ -3259,11 +4306,20 @@ unsafe fn apply_oral_penis_lock(skel: usize, st: &DriverState) {
         return;
     }
 
+    let dist = dist_sq.sqrt();
+    let shaft_visf_len = shaft_obj.len_sq().sqrt();
+    let (ext_penis_len, _, _, _, _, _) = live_external_scales();
+    let (p1_scale_x, distal_scale_x) = compute_penis_canal_scales(
+        shaft_visf_len * ext_penis_len,
+        dist + st.depth_limit_m.min(0.072),
+        AUTO_SIZE_ALIGN_ENABLED.load(Ordering::Relaxed),
+    );
+
     let target_obj = target_w.rotate_z(-world_yaw0).normalize();
     let cur_dir_obj = shaft_obj.normalize();
     let w_blend = open.clamp(0.0, 1.0);
     let dq_obj = Quat::IDENTITY.slerp(
-        quat_from_to_clamped(cur_dir_obj, target_obj, 28.0f32.to_radians()),
+        quat_from_to_clamped(cur_dir_obj, target_obj, 30.0f32.to_radians()),
         w_blend,
     );
 
@@ -3297,12 +4353,20 @@ unsafe fn apply_oral_penis_lock(skel: usize, st: &DriverState) {
     let mut cur_pq = pq;
     let mut cur_pt = pt;
     let mut cur_ps = ps;
-    for pb in &actor.penis_bones {
+    for (pi, pb) in actor.penis_bones.iter().enumerate() {
         let Some(sl) = slot_of(pb.bone_idx) else { break };
         let lp = pose_buf + sl * 0x30;
         let lq_r = unsafe { rd::<[f32; 4]>(lp) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
         let lt_r = unsafe { rd::<[f32; 3]>(lp + 0x10) }.unwrap_or([0.0; 3]);
-        let ls_r = unsafe { rd::<[f32; 3]>(lp + 0x20) }.unwrap_or([1.0; 3]);
+        let mut ls_r = unsafe { rd::<[f32; 4]>(lp + 0x20) }.unwrap_or([1.0, 1.0, 1.0, 0.0]);
+        if pi == 1 && p1_scale_x < 0.999 {
+            ls_r[0] *= p1_scale_x;
+            unsafe { std::ptr::write_unaligned((lp + 0x20) as *mut [f32; 4], ls_r) };
+        }
+        if pi == 2 && distal_scale_x < 0.999 {
+            ls_r[0] *= distal_scale_x;
+            unsafe { std::ptr::write_unaligned((lp + 0x20) as *mut [f32; 4], ls_r) };
+        }
         let lq = Quat::new(lq_r[0], lq_r[1], lq_r[2], lq_r[3]).normalize();
         let lt = Vec3::new(lt_r[0], lt_r[1], lt_r[2]);
         let ls = Vec3::new(ls_r[0], ls_r[1], ls_r[2]);
@@ -3328,11 +4392,444 @@ unsafe fn apply_oral_penis_lock(skel: usize, st: &DriverState) {
     if should_log {
         let corr_deg = 2.0 * dq_obj.w.abs().min(1.0).acos().to_degrees();
         tracing::info!(
-            "intimacy[oral_lock] locked shaft -> mouth (dist={:.3}m, corr={:.1}deg, open={:.2})",
-            dist_sq.sqrt(),
+            "intimacy[oral_lock] locked shaft -> mouth (dist={:.3}m, corr={:.1}deg, ext_len={:.2}x, distal={:.2}, open={:.2})",
+            dist,
             corr_deg,
+            ext_penis_len,
+            distal_scale_x,
             open
         );
+    }
+}
+
+/// Pure helper computing buried distal segment X-scale (`Penis02..Tip`) so enlarged shafts never
+/// protrude out the partner's belly, lower back, or skull while keeping exposed shaft 100% full scale.
+#[inline]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn compute_distal_penis_scale_x(true_len: f32, max_allowed_len: f32, enabled: bool) -> f32 {
+    if !enabled || true_len <= max_allowed_len + 0.004 || true_len <= 0.02 {
+        return 1.0;
+    }
+    let l_prox = 0.45 * true_len;
+    let l_dist = (0.55 * true_len).max(0.01);
+    ((max_allowed_len - l_prox).max(0.18 * l_dist) / l_dist).clamp(0.22, 1.0)
+}
+
+/// Round 3 progressive anti-belly/skull-protrusion shaft scales `(penis01_sx, penis02_sx)`.
+/// Compresses distal `Penis02..Tip` down to `0.16` first, then mildly eases `Penis01` (`0.45..0.92`)
+/// when an enlarged (`1.35x..2.0x`) shaft would otherwise poke straight out her lower abdomen!
+#[inline]
+pub(crate) fn compute_penis_canal_scales(true_len: f32, max_allowed_len: f32, enabled: bool) -> (f32, f32) {
+    if !enabled || true_len <= max_allowed_len + 0.004 || true_len <= 0.02 {
+        return (1.0, 1.0);
+    }
+    let l_prox = 0.42 * true_len;
+    let l_dist = (0.58 * true_len).max(0.01);
+    let needed_dist = (max_allowed_len - l_prox) / l_dist;
+    if needed_dist < 0.16 {
+        let p1_s = (max_allowed_len / true_len).clamp(0.45, 0.92);
+        (p1_s, 0.18)
+    } else {
+        (1.0, needed_dist.clamp(0.16, 1.0))
+    }
+}
+
+/// Publishes actor 1's live world-space vaginal entrance (`VAGINAL_ENTRY_W`) and deep canal point
+/// (`VAGINAL_DEEP_W`) from `obj[SKEL_Pelvis]` (adjusted gently for live `vi_body` glute scale)
+/// so actor 0's penis shaft aims cleanly and clamps buried over-penetration on any body size.
+unsafe fn publish_vaginal_target(skel: usize, st: &DriverState) {
+    let Some(actor) = st.actors[1].as_ref() else { return };
+    if actor.skel != skel {
+        return;
+    }
+    let pelvis_idx = ACTOR_PELVIS_IDX[1].load(Ordering::Relaxed);
+    if pelvis_idx < 0 {
+        VAGINAL_TARGET_VALID.store(false, Ordering::Release);
+        return;
+    }
+    let (Some(pose_buf), Some(total_bones), Some(active_slots)) = (
+        unsafe { rd::<usize>(skel) },
+        unsafe { rd::<i32>(skel + 0x1D4) },
+        unsafe { rd::<i32>(skel + 0x1D8) },
+    ) else {
+        return;
+    };
+    if !is_valid_ptr(pose_buf) || pelvis_idx >= total_bones || active_slots <= 0 {
+        return;
+    }
+    let n = active_slots as usize;
+    let obj_base = pose_buf + n * 0x30 + 0x30;
+    let remap_base = pose_buf + n * 0x60 + 0x30;
+    let slot = unsafe { rd::<i16>(remap_base + (pelvis_idx as usize) * 2) }.unwrap_or(-1);
+    if slot < 0 || (slot as i32) >= active_slots {
+        return;
+    }
+    let pp = obj_base + (slot as usize) * 0x30;
+    let pq_r = unsafe { rd::<[f32; 4]>(pp) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+    let pt_r = unsafe { rd::<[f32; 3]>(pp + 0x10) }.unwrap_or([0.0; 3]);
+    let pq = Quat::new(pq_r[0], pq_r[1], pq_r[2], pq_r[3]).normalize();
+    let pt = Vec3::new(pt_r[0], pt_r[1], pt_r[2]);
+
+    let (_, _, butt_scale, _, _, _) = live_external_scales();
+    let butt_shift_y = -((butt_scale - 1.0).max(0.0) * 0.014).min(0.018);
+    let entry_base = if st.contact_mode == ContactMode::Anal {
+        FR1_ANAL_IN_PELVIS
+    } else {
+        FR1_VAGINA_IN_PELVIS
+    };
+    let entry_local = entry_base.add(Vec3::new(0.0, butt_shift_y, 0.0));
+    let entry_obj = pt.add(pq.rotate_vec(entry_local));
+    let deep_obj = pt.add(pq.rotate_vec(FR1_CANAL_DEEP_IN_PELVIS));
+
+    let sblend = smoothstep(st.blend);
+    let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
+    let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
+    let world_pos = st
+        .effective_anchor(sblend)
+        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw))
+        .add(actor_morph_offset_world(1));
+    let world_yaw = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
+    let entry_w = world_pos.add(entry_obj.rotate_z(world_yaw));
+    let deep_w = world_pos.add(deep_obj.rotate_z(world_yaw));
+    if entry_w.x.is_finite() && entry_w.y.is_finite() && entry_w.z.is_finite() && deep_w.x.is_finite() {
+        VAGINAL_ENTRY_W[0].store(entry_w.x.to_bits(), Ordering::Relaxed);
+        VAGINAL_ENTRY_W[1].store(entry_w.y.to_bits(), Ordering::Relaxed);
+        VAGINAL_ENTRY_W[2].store(entry_w.z.to_bits(), Ordering::Relaxed);
+        VAGINAL_DEEP_W[0].store(deep_w.x.to_bits(), Ordering::Relaxed);
+        VAGINAL_DEEP_W[1].store(deep_w.y.to_bits(), Ordering::Relaxed);
+        VAGINAL_DEEP_W[2].store(deep_w.z.to_bits(), Ordering::Relaxed);
+        VAGINAL_TARGET_VALID.store(true, Ordering::Release);
+    }
+}
+
+/// Live size- & morph-aware vaginal/anal penetration aiming + anti-belly/back-protrusion guard.
+/// Smoothly aims `MH_C_PenisBase` along actor 1's real pelvic canal regardless of NPC height or
+/// VICBBE/OBody presets, and softly compresses ONLY the buried distal segments (`Penis02..Tip`)
+/// when an enlarged shaft would otherwise protrude out her abdomen or lower back.
+unsafe fn apply_live_vaginal_penis_lock(skel: usize, st: &DriverState) {
+    if !ERECT_ENABLED.load(Ordering::Relaxed)
+        || !AUTO_SIZE_ALIGN_ENABLED.load(Ordering::Relaxed)
+        || !VAGINAL_TARGET_VALID.load(Ordering::Acquire)
+    {
+        return;
+    }
+    let Some(actor) = st.actors[0].as_ref() else { return };
+    if actor.skel != skel || actor.penis_bones.len() < 3 {
+        return;
+    }
+    let (Some(pose_buf), Some(total_bones), Some(active_slots)) = (
+        unsafe { rd::<usize>(skel) },
+        unsafe { rd::<i32>(skel + 0x1D4) },
+        unsafe { rd::<i32>(skel + 0x1D8) },
+    ) else {
+        return;
+    };
+    if !is_valid_ptr(pose_buf) || total_bones <= 0 || active_slots <= 0 {
+        return;
+    }
+    let n = active_slots as usize;
+    let obj_base = pose_buf + n * 0x30 + 0x30;
+    let remap_base = pose_buf + n * 0x60 + 0x30;
+    let slot_of = |bidx: i32| -> Option<usize> {
+        if bidx < 0 || bidx >= total_bones {
+            return None;
+        }
+        let s = unsafe { rd::<i16>(remap_base + (bidx as usize) * 2) }.unwrap_or(-1);
+        if s >= 0 && (s as i32) < active_slots { Some(s as usize) } else { None }
+    };
+
+    let base_pb = actor.penis_bones[0];
+    let tip_pb = *actor.penis_bones.last().unwrap();
+    let (Some(base_slot), Some(tip_slot)) = (slot_of(base_pb.bone_idx), slot_of(tip_pb.bone_idx)) else {
+        return;
+    };
+
+    let base_obj_ptr = obj_base + base_slot * 0x30;
+    let tip_obj_ptr = obj_base + tip_slot * 0x30;
+    let b_t_r = unsafe { rd::<[f32; 3]>(base_obj_ptr + 0x10) }.unwrap_or([0.0; 3]);
+    let t_t_r = unsafe { rd::<[f32; 3]>(tip_obj_ptr + 0x10) }.unwrap_or([0.0; 3]);
+    let base_obj = Vec3::new(b_t_r[0], b_t_r[1], b_t_r[2]);
+    let tip_obj = Vec3::new(t_t_r[0], t_t_r[1], t_t_r[2]);
+    let shaft_obj = tip_obj.sub(base_obj);
+    let shaft_len = shaft_obj.len_sq().sqrt();
+    if shaft_len < 0.02 {
+        return;
+    }
+
+    let sblend = smoothstep(st.blend);
+    let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
+    let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
+    let world_pos0 = st
+        .effective_anchor(sblend)
+        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw))
+        .add(cached_morph_separation_world());
+    let world_yaw0 = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
+
+    let entry_w = Vec3::new(
+        f32::from_bits(VAGINAL_ENTRY_W[0].load(Ordering::Relaxed)),
+        f32::from_bits(VAGINAL_ENTRY_W[1].load(Ordering::Relaxed)),
+        f32::from_bits(VAGINAL_ENTRY_W[2].load(Ordering::Relaxed)),
+    );
+    let deep_w = Vec3::new(
+        f32::from_bits(VAGINAL_DEEP_W[0].load(Ordering::Relaxed)),
+        f32::from_bits(VAGINAL_DEEP_W[1].load(Ordering::Relaxed)),
+        f32::from_bits(VAGINAL_DEEP_W[2].load(Ordering::Relaxed)),
+    );
+    let base_w = world_pos0.add(base_obj.rotate_z(world_yaw0));
+    let to_entry = entry_w.sub(base_w);
+    let entry_dist = to_entry.len_sq().sqrt();
+    // Only engage within real pelvic penetration range (1.0 cm .. 34 cm).
+    if !(0.010..=0.34).contains(&entry_dist) {
+        return;
+    }
+    let aim_point_w = entry_w.lerp(deep_w, 0.55);
+    let target_w = aim_point_w.sub(base_w);
+    if target_w.len_sq() < 1e-4 {
+        return;
+    }
+
+    let (ext_penis_len, _, _, _, _, _) = live_external_scales();
+    let (p1_scale_x, distal_scale_x) = compute_penis_canal_scales(
+        shaft_len * ext_penis_len,
+        entry_dist + st.depth_limit_m.min(0.068),
+        true,
+    );
+
+    let target_obj = target_w.rotate_z(-world_yaw0).normalize();
+    let cur_dir_obj = shaft_obj.normalize();
+    let dq_obj = quat_from_to_clamped(cur_dir_obj, target_obj, 44.0f32.to_radians());
+
+    let part0_count = unsafe { rd::<i32>(skel + 0x1D0) }.unwrap_or(0);
+    let sd0 = unsafe { rd::<usize>(skel + 0x18) }.unwrap_or(0);
+    let part0_parents = if is_valid_ptr(sd0) { unsafe { rd::<usize>(sd0 + 0x40) }.unwrap_or(0) } else { 0 };
+    let extra_parents = unsafe { rd::<usize>(skel + 0x198) }.unwrap_or(0);
+    let parent_idx = unsafe { get_bone_parent(base_pb.bone_idx, part0_count, part0_parents, extra_parents) };
+    let (pq, pt, ps) = if let Some(pslot) = slot_of(parent_idx) {
+        let pp = obj_base + pslot * 0x30;
+        let q = unsafe { rd::<[f32; 4]>(pp) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+        let t = unsafe { rd::<[f32; 3]>(pp + 0x10) }.unwrap_or([0.0; 3]);
+        let s = unsafe { rd::<[f32; 3]>(pp + 0x20) }.unwrap_or([1.0; 3]);
+        (Quat::new(q[0], q[1], q[2], q[3]).normalize(), Vec3::new(t[0], t[1], t[2]), Vec3::new(s[0], s[1], s[2]))
+    } else {
+        return;
+    };
+
+    let base_loc_ptr = pose_buf + base_slot * 0x30;
+    let blq_r = unsafe { rd::<[f32; 4]>(base_loc_ptr) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+    let blq_old = Quat::new(blq_r[0], blq_r[1], blq_r[2], blq_r[3]).normalize();
+    let dq_parent = pq.conj().mul(dq_obj).mul(pq).normalize();
+    let blq_new = dq_parent.mul(blq_old).normalize();
+    unsafe {
+        std::ptr::write_unaligned(base_loc_ptr as *mut [f32; 4], [blq_new.x, blq_new.y, blq_new.z, blq_new.w]);
+    }
+
+    let mut cur_pq = pq;
+    let mut cur_pt = pt;
+    let mut cur_ps = ps;
+    for (pi, pb) in actor.penis_bones.iter().enumerate() {
+        let Some(sl) = slot_of(pb.bone_idx) else { break };
+        let lp = pose_buf + sl * 0x30;
+        let lq_r = unsafe { rd::<[f32; 4]>(lp) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+        let lt_r = unsafe { rd::<[f32; 3]>(lp + 0x10) }.unwrap_or([0.0; 3]);
+        let mut ls_r = unsafe { rd::<[f32; 4]>(lp + 0x20) }.unwrap_or([1.0, 1.0, 1.0, 0.0]);
+        if pi == 1 && p1_scale_x < 0.999 {
+            ls_r[0] *= p1_scale_x;
+            unsafe { std::ptr::write_unaligned((lp + 0x20) as *mut [f32; 4], ls_r) };
+        }
+        if pi == 2 && distal_scale_x < 0.999 {
+            ls_r[0] *= distal_scale_x;
+            unsafe { std::ptr::write_unaligned((lp + 0x20) as *mut [f32; 4], ls_r) };
+        }
+        let lq = Quat::new(lq_r[0], lq_r[1], lq_r[2], lq_r[3]).normalize();
+        let lt = Vec3::new(lt_r[0], lt_r[1], lt_r[2]);
+        let ls = Vec3::new(ls_r[0], ls_r[1], ls_r[2]);
+
+        let oq = cur_pq.mul(lq).normalize();
+        let scaled_lt = Vec3::new(cur_ps.x * lt.x, cur_ps.y * lt.y, cur_ps.z * lt.z);
+        let ot = cur_pt.add(cur_pq.rotate_vec(scaled_lt));
+        let os = Vec3::new(cur_ps.x * ls.x, cur_ps.y * ls.y, cur_ps.z * ls.z);
+        let dst = obj_base + sl * 0x30;
+        unsafe {
+            std::ptr::write_unaligned(dst as *mut [f32; 4], [oq.x, oq.y, oq.z, oq.w]);
+            std::ptr::write_unaligned((dst + 0x10) as *mut [f32; 4], [ot.x, ot.y, ot.z, 0.0]);
+            std::ptr::write_unaligned((dst + 0x20) as *mut [f32; 4], [os.x, os.y, os.z, 0.0]);
+        }
+        cur_pq = oq;
+        cur_pt = ot;
+        cur_ps = os;
+    }
+
+    let should_log = VAGINAL_LOCK_LOG_BUDGET
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1))
+        .is_ok();
+    if should_log {
+        let corr_deg = 2.0 * dq_obj.w.abs().min(1.0).acos().to_degrees();
+        tracing::info!(
+            "intimacy[vaginal_lock] aimed shaft -> canal (dist={:.3}m, corr={:.1}deg, ext_len={:.2}x, p1={:.2}, distal={:.2})",
+            entry_dist,
+            corr_deg,
+            ext_penis_len,
+            p1_scale_x,
+            distal_scale_x,
+        );
+    }
+}
+
+/// Pure helper deciding whether an erect penis during `ContactMode::Foreplay` / `None`
+/// (standing kiss, cuddle, caress) would impale the partner's pelvis/abdomen/thighs.
+#[inline]
+pub(crate) fn should_tuck_foreplay_penis(base_w: Vec3, tip_w: Vec3, p_pel: Vec3, p_s3: Vec3) -> bool {
+    let ab = p_s3.sub(p_pel);
+    let ab_len_sq = ab.len_sq().max(1e-6);
+    let mut best_d_sq = f32::MAX;
+    for step in 0..=6 {
+        let t = (step as f32) / 6.0;
+        let p = base_w.lerp(tip_w, t);
+        let u = (p.sub(p_pel).dot(ab) / ab_len_sq).clamp(-0.35, 0.85);
+        let ps = p_pel.add(ab.scale(u));
+        let d_sq = p.sub(ps).len_sq();
+        if d_sq < best_d_sq {
+            best_d_sq = d_sq;
+        }
+    }
+    best_d_sq < 0.28 * 0.28
+}
+
+/// Prevents actor 0's erect penis from impaling actor 1's stomach/pubis/thighs during standing
+/// kisses, cuddles, or non-penetrative foreplay by smoothly tucking `MH_C_PenisBase` upward
+/// along actor 0's own abdomen (`+48 deg` local `+Z`) and easing distal length slightly.
+unsafe fn apply_foreplay_penis_tuck(skel: usize, st: &DriverState) {
+    if !ERECT_ENABLED.load(Ordering::Relaxed) || !AUTO_SIZE_ALIGN_ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(actor) = st.actors[0].as_ref() else { return };
+    if actor.skel != skel || actor.penis_bones.len() < 3 {
+        return;
+    }
+    let (Some(pose_buf), Some(total_bones), Some(active_slots)) = (
+        unsafe { rd::<usize>(skel) },
+        unsafe { rd::<i32>(skel + 0x1D4) },
+        unsafe { rd::<i32>(skel + 0x1D8) },
+    ) else {
+        return;
+    };
+    if !is_valid_ptr(pose_buf) || total_bones <= 0 || active_slots <= 0 {
+        return;
+    }
+    let n = active_slots as usize;
+    let obj_base = pose_buf + n * 0x30 + 0x30;
+    let remap_base = pose_buf + n * 0x60 + 0x30;
+    let slot_of = |bidx: i32| -> Option<usize> {
+        if bidx < 0 || bidx >= total_bones {
+            return None;
+        }
+        let s = unsafe { rd::<i16>(remap_base + (bidx as usize) * 2) }.unwrap_or(-1);
+        if s >= 0 && (s as i32) < active_slots { Some(s as usize) } else { None }
+    };
+
+    let base_pb = actor.penis_bones[0];
+    let tip_pb = *actor.penis_bones.last().unwrap();
+    let (Some(base_slot), Some(tip_slot)) = (slot_of(base_pb.bone_idx), slot_of(tip_pb.bone_idx)) else {
+        return;
+    };
+    let b_t_r = unsafe { rd::<[f32; 3]>(obj_base + base_slot * 0x30 + 0x10) }.unwrap_or([0.0; 3]);
+    let t_t_r = unsafe { rd::<[f32; 3]>(obj_base + tip_slot * 0x30 + 0x10) }.unwrap_or([0.0; 3]);
+    let base_obj = Vec3::new(b_t_r[0], b_t_r[1], b_t_r[2]);
+    let tip_obj = Vec3::new(t_t_r[0], t_t_r[1], t_t_r[2]);
+
+    let sblend = smoothstep(st.blend);
+    let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
+    let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
+    let world_pos0 = st
+        .effective_anchor(sblend)
+        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw))
+        .add(actor_morph_offset_world(0));
+    let world_yaw0 = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
+    let base_w = world_pos0.add(base_obj.rotate_z(world_yaw0));
+    let tip_w = world_pos0.add(tip_obj.rotate_z(world_yaw0));
+
+    let p1_pel = Vec3::new(
+        f32::from_bits(ACTOR_TORSO_A_W[1][0].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_TORSO_A_W[1][1].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_TORSO_A_W[1][2].load(Ordering::Relaxed)),
+    );
+    let p1_s3 = Vec3::new(
+        f32::from_bits(ACTOR_TORSO_B_W[1][0].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_TORSO_B_W[1][1].load(Ordering::Relaxed)),
+        f32::from_bits(ACTOR_TORSO_B_W[1][2].load(Ordering::Relaxed)),
+    );
+    if !should_tuck_foreplay_penis(base_w, tip_w, p1_pel, p1_s3) {
+        return;
+    }
+
+    let part0_count = unsafe { rd::<i32>(skel + 0x1D0) }.unwrap_or(0);
+    let sd0 = unsafe { rd::<usize>(skel + 0x18) }.unwrap_or(0);
+    let part0_parents = if is_valid_ptr(sd0) { unsafe { rd::<usize>(sd0 + 0x40) }.unwrap_or(0) } else { 0 };
+    let extra_parents = unsafe { rd::<usize>(skel + 0x198) }.unwrap_or(0);
+    let parent_idx = unsafe { get_bone_parent(base_pb.bone_idx, part0_count, part0_parents, extra_parents) };
+    let Some(pslot) = slot_of(parent_idx) else { return };
+    let pp = obj_base + pslot * 0x30;
+    let pq_r = unsafe { rd::<[f32; 4]>(pp) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+    let pt_r = unsafe { rd::<[f32; 3]>(pp + 0x10) }.unwrap_or([0.0; 3]);
+    let ps_r = unsafe { rd::<[f32; 3]>(pp + 0x20) }.unwrap_or([1.0; 3]);
+    let mut cur_pq = Quat::new(pq_r[0], pq_r[1], pq_r[2], pq_r[3]).normalize();
+    let mut cur_pt = Vec3::new(pt_r[0], pt_r[1], pt_r[2]);
+    let mut cur_ps = Vec3::new(ps_r[0], ps_r[1], ps_r[2]);
+
+    // Dynamically pick +58 deg vs -58 deg local +Z so the tip ALWAYS tucks UPWARD toward
+    // actor 0's own belly (`SKEL_Spine2`) regardless of pelvis pitch!
+    let sp2_obj = slot_of(actor.arm_rig.spine2_idx)
+        .and_then(|s| unsafe { rd::<[f32; 3]>(obj_base + s * 0x30 + 0x10) })
+        .map(|t| Vec3::new(t[0], t[1], t[2]))
+        .unwrap_or_else(|| base_obj.add(Vec3::new(0.0, 0.0, 0.35)));
+    let base_loc_ptr = pose_buf + base_slot * 0x30;
+    let blq_r = unsafe { rd::<[f32; 4]>(base_loc_ptr) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+    let blq_old = Quat::new(blq_r[0], blq_r[1], blq_r[2], blq_r[3]).normalize();
+    let shaft_local_dir = cur_pq.mul(blq_old).conj().rotate_vec(tip_obj.sub(base_obj));
+    let mut best_deg = 58.0f32;
+    let mut best_d_sq = f32::MAX;
+    for deg in [58.0f32, -58.0f32] {
+        let q_test = cur_pq.mul(blq_old.mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), deg.to_radians())).normalize());
+        let tip_est = base_obj.add(q_test.rotate_vec(shaft_local_dir));
+        let d_sq = tip_est.sub(sp2_obj).len_sq();
+        if d_sq < best_d_sq {
+            best_d_sq = d_sq;
+            best_deg = deg;
+        }
+    }
+    let blq_new = blq_old
+        .mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), best_deg.to_radians()))
+        .normalize();
+    unsafe {
+        std::ptr::write_unaligned(base_loc_ptr as *mut [f32; 4], [blq_new.x, blq_new.y, blq_new.z, blq_new.w]);
+    }
+
+    for (pi, pb) in actor.penis_bones.iter().enumerate() {
+        let Some(sl) = slot_of(pb.bone_idx) else { break };
+        let lp = pose_buf + sl * 0x30;
+        let lq_r = unsafe { rd::<[f32; 4]>(lp) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
+        let lt_r = unsafe { rd::<[f32; 3]>(lp + 0x10) }.unwrap_or([0.0; 3]);
+        let mut ls_r = unsafe { rd::<[f32; 4]>(lp + 0x20) }.unwrap_or([1.0, 1.0, 1.0, 0.0]);
+        if pi == 2 {
+            ls_r[0] *= 0.62;
+            unsafe { std::ptr::write_unaligned((lp + 0x20) as *mut [f32; 4], ls_r) };
+        }
+        let lq = Quat::new(lq_r[0], lq_r[1], lq_r[2], lq_r[3]).normalize();
+        let lt = Vec3::new(lt_r[0], lt_r[1], lt_r[2]);
+        let ls = Vec3::new(ls_r[0], ls_r[1], ls_r[2]);
+        let oq = cur_pq.mul(lq).normalize();
+        let scaled_lt = Vec3::new(cur_ps.x * lt.x, cur_ps.y * lt.y, cur_ps.z * lt.z);
+        let ot = cur_pt.add(cur_pq.rotate_vec(scaled_lt));
+        let os = Vec3::new(cur_ps.x * ls.x, cur_ps.y * ls.y, cur_ps.z * ls.z);
+        let dst = obj_base + sl * 0x30;
+        unsafe {
+            std::ptr::write_unaligned(dst as *mut [f32; 4], [oq.x, oq.y, oq.z, oq.w]);
+            std::ptr::write_unaligned((dst + 0x10) as *mut [f32; 4], [ot.x, ot.y, ot.z, 0.0]);
+            std::ptr::write_unaligned((dst + 0x20) as *mut [f32; 4], [os.x, os.y, os.z, 0.0]);
+        }
+        cur_pq = oq;
+        cur_pt = ot;
+        cur_ps = os;
     }
 }
 
@@ -3380,7 +4877,10 @@ unsafe fn publish_oral_vagina_target(skel: usize, st: &DriverState) {
     let sblend = smoothstep(st.blend);
     let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
     let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
-    let world_pos = st.effective_anchor(sblend).add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
+    let world_pos = st
+        .effective_anchor(sblend)
+        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw))
+        .add(actor_morph_offset_world(1));
     let world_yaw = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
     let vag_w = world_pos.add(vag_obj.rotate_z(world_yaw));
     if vag_w.x.is_finite() && vag_w.y.is_finite() && vag_w.z.is_finite() {
@@ -3508,24 +5008,148 @@ unsafe fn apply_male_oral_head_track(skel: usize, st: &DriverState, part0_split:
 /// (`SKEL_{L,R}_UpperArm`, `SKEL_{L,R}_Forearm`, `SKEL_{L,R}_Hand`) for runtime arm clearance.
 fn resolve_arm_clearance_rig(skel: usize) -> ArmClearanceRig {
     let idx = |name: &str| bone_index_from_tag(skel, joaat32(name)).unwrap_or(-1);
+    let idx_or = |a: &str, b: &str| {
+        bone_index_from_tag(skel, joaat32(a))
+            .or_else(|| bone_index_from_tag(skel, joaat32(b)))
+            .unwrap_or(-1)
+    };
     ArmClearanceRig {
         pelvis_idx: idx("SKEL_Pelvis"),
+        spine2_idx: idx("SKEL_Spine2"),
         spine3_idx: idx("SKEL_Spine3"),
+        neck0_idx: idx("SKEL_Neck0"),
+        head_idx: idx("SKEL_Head"),
+        butt: [idx("BM_L_Butt"), idx("BM_R_Butt")],
+        hip_side: [idx("MH_L_HipSide"), idx("MH_R_HipSide")],
+        breast_full: [
+            idx_or("SEC_L_Full_Breast", "BM_L_Breast"),
+            idx_or("SEC_R_Full_Breast", "BM_R_Breast"),
+        ],
+        breast_mid: [idx("SEC_L_Mid_Breast"), idx("SEC_R_Mid_Breast")],
         arms: [
             [idx("SKEL_L_UpperArm"), idx("SKEL_L_Forearm"), idx("SKEL_L_Hand")],
             [idx("SKEL_R_UpperArm"), idx("SKEL_R_Forearm"), idx("SKEL_R_Hand")],
         ],
+        finger20: [idx("SKEL_L_Finger20"), idx("SKEL_R_Finger20")],
+        finger02: [idx("SKEL_L_Finger02"), idx("SKEL_R_Finger02")],
+        legs: [
+            [idx("SKEL_L_Thigh"), idx("SKEL_L_Calf")],
+            [idx("SKEL_R_Thigh"), idx("SKEL_R_Calf")],
+        ],
+        feet: [
+            [idx("SKEL_L_Foot"), idx("SKEL_L_Toe0")],
+            [idx("SKEL_R_Foot"), idx("SKEL_R_Toe0")],
+        ],
     }
 }
 
-/// Partner torso cylinder radius (meters) around the `SKEL_Pelvis..SKEL_Spine3` axis used by the
-/// runtime arm-around-torso clearance solver (covers ribcage, bust, and clothing/dresses).
+/// Base partner torso cylinder radius (meters) around `SKEL_Pelvis..SKEL_Spine3`, dynamically
+/// scaled up by live VICBBE / OBody breast & waist morphs in `morph_scaled_torso_radius`.
+#[cfg(test)]
 const ARM_TORSO_CLEARANCE_RADIUS_M: f32 = 0.148;
+#[cfg(test)]
+const ARM_HEAD_CLEARANCE_RADIUS_M: f32 = 0.122;
+#[cfg(test)]
+const LEG_TORSO_CLEARANCE_RADIUS_M: f32 = 0.140;
+
+#[cfg(test)]
+#[inline]
+pub(crate) fn morph_scaled_torso_radius(partner_idx: usize, waist_scale: f32, breast_scale: f32) -> f32 {
+    if partner_idx == 1 {
+        let extra = (breast_scale - 1.0).max(0.0) * 0.032 + (waist_scale - 1.0).max(0.0) * 0.025;
+        (ARM_TORSO_CLEARANCE_RADIUS_M + extra).clamp(ARM_TORSO_CLEARANCE_RADIUS_M, 0.195)
+    } else {
+        ARM_TORSO_CLEARANCE_RADIUS_M
+    }
+}
+
+/// Pure analytical forearm/hand clearance against the partner's head sphere `(head_pos, head_radius)`.
+#[cfg(test)]
+pub(crate) fn solve_arm_head_clearance_obj(
+    ua: Vec3,
+    fa: Vec3,
+    hd: Vec3,
+    head_pos: Vec3,
+    head_radius: f32,
+) -> Option<Quat> {
+    let seg = hd.sub(fa);
+    let seg_len_sq = seg.len_sq();
+    let ua_vec = fa.sub(ua);
+    if seg_len_sq < 0.005 || ua_vec.len_sq() < 0.01 {
+        return None;
+    }
+    let t = (head_pos.sub(fa).dot(seg) / seg_len_sq).clamp(0.0, 1.0);
+    let closest = fa.add(seg.scale(t));
+    let delta = closest.sub(head_pos);
+    let dist = delta.len_sq().sqrt();
+    if dist >= head_radius {
+        return None;
+    }
+    let mut out_dir = if dist > 1e-4 {
+        delta.scale(1.0 / dist)
+    } else {
+        fa.sub(head_pos).normalize()
+    };
+    if out_dir.len_sq() < 1e-4 {
+        return None;
+    }
+    out_dir = out_dir.normalize();
+    let pen = head_radius - dist;
+    let ua_dir = ua_vec.normalize();
+    let perp = out_dir.sub(ua_dir.scale(out_dir.dot(ua_dir)));
+    let plen = perp.len_sq().sqrt();
+    if plen < 0.12 {
+        return None;
+    }
+    let fa_target = fa.add(perp.scale((pen * 1.25) / plen.max(0.45)));
+    Some(quat_from_to_clamped(ua_dir, fa_target.sub(ua).normalize(), 32.0f32.to_radians()))
+}
+
+/// Pure analytical thigh/knee clearance against partner upper torso (`torso_a -> torso_b`).
+/// Gently abducts `SKEL_L/R_Thigh` outward (<= 30 deg) when a thigh/knee stabs through the partner's chest/belly.
+#[cfg(test)]
+pub(crate) fn solve_thigh_torso_clearance_obj(
+    thg: Vec3,
+    clf: Vec3,
+    torso_a: Vec3,
+    torso_b: Vec3,
+    torso_radius: f32,
+) -> Option<Quat> {
+    let ab = torso_b.sub(torso_a);
+    let leg_vec = clf.sub(thg);
+    if ab.len_sq() < 0.02 || leg_vec.len_sq() < 0.02 {
+        return None;
+    }
+    let (d_min, p_leg, p_spine) = closest_arm_to_torso_axis(thg.lerp(clf, 0.35), clf, torso_a, torso_b);
+    if d_min >= torso_radius {
+        return None;
+    }
+    let spine_axis = ab.normalize();
+    let proj_perp = |v: Vec3| -> Vec3 { v.sub(spine_axis.scale(v.dot(spine_axis))) };
+    let mut out_dir = proj_perp(p_leg.sub(p_spine));
+    if out_dir.len_sq() < 1e-4 {
+        out_dir = proj_perp(thg.sub(p_spine));
+    }
+    if out_dir.len_sq() < 1e-4 {
+        return None;
+    }
+    out_dir = out_dir.normalize();
+    let leg_dir = leg_vec.normalize();
+    let perp = out_dir.sub(leg_dir.scale(out_dir.dot(leg_dir)));
+    let plen = perp.len_sq().sqrt();
+    if plen < 0.15 {
+        return None;
+    }
+    let pen = torso_radius - d_min;
+    let clf_target = clf.add(perp.scale((pen * 1.25) / plen.max(0.45)));
+    Some(quat_from_to_clamped(leg_dir, clf_target.sub(thg).normalize(), 30.0f32.to_radians()))
+}
 
 /// Computes the closest distance and contact points `(min_dist, p_seg, p_spine)` between an arm
 /// segment `(p0 -> p1)` and the partner's torso spine segment `(torso_a -> torso_b)`, restricted
 /// to `u in [0.15, 1.05]` along `torso_a -> torso_b` (waist through upper chest, preserving lower
 /// pelvic/hip/thigh contact).
+#[cfg(test)]
 #[inline]
 fn closest_arm_to_torso_axis(p0: Vec3, p1: Vec3, torso_a: Vec3, torso_b: Vec3) -> (f32, Vec3, Vec3) {
     let ab = torso_b.sub(torso_a);
@@ -3553,6 +5177,7 @@ fn closest_arm_to_torso_axis(p0: Vec3, p1: Vec3, torso_a: Vec3, torso_b: Vec3) -
 /// the partner's torso cylinder `(torso_a -> torso_b, radius = torso_radius)`. Smoothly abducts
 /// the elbow outward around the natural shoulder-side of the ribcage and optionally adjusts the
 /// forearm so arms/hands wrap around the outside of the body instead of stabbing through it.
+#[cfg(test)]
 pub(crate) fn solve_arm_torso_clearance_obj(
     ua: Vec3,
     fa: Vec3,
@@ -3652,8 +5277,1139 @@ pub(crate) fn solve_arm_torso_clearance_obj(
     Some((dq_ua, dq_fa))
 }
 
-/// Publishes actor `idx`'s live world-space torso spine endpoints (`SKEL_Pelvis`, `SKEL_Spine3`)
-/// for the partner's arm-around-torso clearance solver.
+/// Tapered anatomical collision capsule in actor object space (`u in [u_min..u_max]`, radius
+/// linearly interpolated from `r_a` to `r_b`). Used by the Round 2 multi-capsule arm/hand/finger
+/// & leg/calf clearance solver so hands wrap cleanly around hips, buttocks, thighs, waist, chest,
+/// shoulders, neck, and head without stalling on head-on pokes or fighting neighboring capsules.
+#[derive(Clone, Copy)]
+pub(crate) struct CapsuleCol {
+    pub(crate) a: Vec3,
+    pub(crate) b: Vec3,
+    pub(crate) r_a: f32,
+    pub(crate) r_b: f32,
+    pub(crate) u_min: f32,
+    pub(crate) u_max: f32,
+    pub(crate) check_ua: bool,
+    pub(crate) is_self: bool,
+}
+
+impl CapsuleCol {
+    #[inline]
+    pub(crate) fn sphere(c: Vec3, r: f32) -> Self {
+        Self { a: c, b: c, r_a: r, r_b: r, u_min: 0.0, u_max: 1.0, check_ua: true, is_self: false }
+    }
+
+    #[inline]
+    pub(crate) fn tapered(a: Vec3, b: Vec3, r_a: f32, r_b: f32, u_min: f32, u_max: f32) -> Self {
+        Self { a, b, r_a, r_b, u_min, u_max, check_ua: true, is_self: false }
+    }
+
+    #[inline]
+    pub(crate) fn self_sphere(c: Vec3, r: f32, check_ua: bool) -> Self {
+        Self { a: c, b: c, r_a: r, r_b: r, u_min: 0.0, u_max: 1.0, check_ua, is_self: true }
+    }
+
+    #[inline]
+    pub(crate) fn self_tapered(
+        a: Vec3,
+        b: Vec3,
+        r_a: f32,
+        r_b: f32,
+        u_min: f32,
+        u_max: f32,
+        check_ua: bool,
+    ) -> Self {
+        Self { a, b, r_a, r_b, u_min, u_max, check_ua, is_self: true }
+    }
+
+    fn segment_penetration_r(&self, p0: Vec3, p1: Vec3, limb_r: f32) -> Option<(f32, Vec3, f32)> {
+        let ab = self.b.sub(self.a);
+        let ab_len_sq = ab.len_sq();
+        let mut best_pen = 0.0f32;
+        let mut best_dir = Vec3::ZERO;
+        let mut best_t = 0.5f32;
+        for step in 0..=8 {
+            let t = (step as f32) * 0.125;
+            let pa = p0.lerp(p1, t);
+            let (u, ps) = if ab_len_sq > 1e-6 {
+                let u = (pa.sub(self.a).dot(ab) / ab_len_sq).clamp(self.u_min, self.u_max);
+                (u, self.a.add(ab.scale(u)))
+            } else {
+                (0.0, self.a)
+            };
+            let u_norm = if (self.u_max - self.u_min).abs() > 1e-4 {
+                ((u - self.u_min) / (self.u_max - self.u_min)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let rad = self.r_a + (self.r_b - self.r_a) * u_norm + limb_r;
+            let diff = pa.sub(ps);
+            let dist = diff.len_sq().sqrt();
+            let pen = rad - dist;
+            if pen > best_pen {
+                best_pen = pen;
+                best_t = t;
+                best_dir = if dist > 1e-4 {
+                    diff.scale(1.0 / dist)
+                } else if ab_len_sq > 1e-6 {
+                    let ax = ab.normalize();
+                    let ref_v = if ax.z.abs() < 0.9 { Vec3::new(0.0, 0.0, 1.0) } else { Vec3::new(1.0, 0.0, 0.0) };
+                    ax.cross(ref_v).normalize()
+                } else {
+                    Vec3::new(0.0, 1.0, 0.0)
+                };
+            }
+        }
+        if best_pen > 0.002 && best_dir.len_sq() > 0.1 {
+            Some((best_pen, best_dir.normalize(), best_t))
+        } else {
+            None
+        }
+    }
+
+    #[cfg(test)]
+    fn segment_penetration(&self, p0: Vec3, p1: Vec3) -> Option<(f32, Vec3, f32)> {
+        self.segment_penetration_r(p0, p1, 0.0)
+    }
+}
+
+/// Round 4 Unified Partner + Self-Body Surface-Hugging Arm Solver.
+/// 1. Evaluates BOTH partner capsules (`!is_self`) AND actor's own non-adjacent body capsules (`is_self`:
+///    own thighs, calves, buttocks, hips, breasts, torso, head) simultaneously so clearing partner clipping
+///    can NEVER drive forearms/hands into the actor's own thighs/calves/breasts (fixes `03_missionary_slow`).
+/// 2. Damped zero-overshoot step + elbow-hinge-first priority keep hands flush on skin instead of hovering
+///    in mid-air (`06_cowgirl`, `08_doggystyle_slow`), while conjugating `dq_fa` into the post-shoulder frame
+///    so it remains 100% pure local `+Z` hinge rotation that survives `clamp_elbow_hinge_local` live!
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn solve_arm_multi_capsule_r4(
+    ua: Vec3,
+    fa: Vec3,
+    hd: Vec3,
+    hand_tip: Vec3,
+    thumb_tip: Option<Vec3>,
+    elbow_z_obj: Vec3,
+    arm_thick: f32,
+    capsules: &[CapsuleCol],
+    torso_axis: Vec3,
+    torso_center: Vec3,
+    max_ua_deg: f32,
+    max_fa_deg: f32,
+) -> Option<(Quat, Quat)> {
+    let ua_vec = fa.sub(ua);
+    let fa_vec = hd.sub(fa);
+    if ua_vec.len_sq() < 0.01 || fa_vec.len_sq() < 0.01 {
+        return None;
+    }
+    let ua_dir = ua_vec.normalize();
+    let r_ua = (0.042 * arm_thick).clamp(0.036, 0.058);
+    let r_fa = (0.034 * arm_thick).clamp(0.029, 0.048);
+    let r_hd = 0.020f32;
+    let r_th = 0.016f32;
+
+    let sh_rel = ua.sub(torso_center);
+    let sh_perp = if torso_axis.len_sq() > 0.5 {
+        sh_rel.sub(torso_axis.scale(sh_rel.dot(torso_axis)))
+    } else {
+        sh_rel
+    };
+
+    let dir_for_cap = |cap: &CapsuleCol, raw_dir: Vec3, bone_dir: Vec3| -> Vec3 {
+        if cap.is_self {
+            if cap.check_ua && raw_dir.dot(bone_dir).abs() > 0.45 {
+                let ab_raw = cap.b.sub(cap.a);
+                if ab_raw.len_sq() > 0.0025 {
+                    let ab = ab_raw.normalize();
+                    let mut lat = ab.cross(bone_dir);
+                    if lat.len_sq() > 0.01 {
+                        lat = lat.normalize();
+                        let sh_side = ua.sub(cap.a.lerp(cap.b, 0.4));
+                        if sh_side.dot(lat) < 0.0 {
+                            lat = lat.scale(-1.0);
+                        }
+                        let align = raw_dir.dot(bone_dir).abs();
+                        let w = ((align - 0.45) / 0.55).clamp(0.0, 1.0) * 0.85;
+                        return raw_dir.scale(1.0 - w).add(lat.scale(w)).normalize();
+                    }
+                }
+            }
+            return raw_dir;
+        }
+        if raw_dir.dot(bone_dir).abs() <= 0.50 || torso_axis.len_sq() < 0.5 {
+            return raw_dir;
+        }
+        let mut tang = torso_axis.cross(bone_dir);
+        if tang.len_sq() < 0.01 {
+            tang = torso_axis.cross(raw_dir);
+        }
+        if tang.len_sq() > 0.01 {
+            tang = tang.normalize();
+            let side_ref = sh_perp.add(fa.sub(torso_center).scale(0.4));
+            if side_ref.dot(tang) < 0.0 {
+                tang = tang.scale(-1.0);
+            }
+            let align = raw_dir.dot(bone_dir).abs();
+            let w = ((align - 0.50) / 0.50).clamp(0.0, 1.0) * 0.78;
+            return raw_dir.scale(1.0 - w).add(tang.scale(w)).normalize();
+        }
+        raw_dir
+    };
+
+    // Step A: Upper-arm penetration + gentle proximal forearm pull (`dq_ua_a`).
+    let mut elbow_push = Vec3::ZERO;
+    let mut elbow_max_pen = 0.0f32;
+    let mut any_pen = 0.0f32;
+
+    for cap in capsules {
+        if cap.check_ua {
+            if let Some((pen, dir, _)) = cap.segment_penetration_r(ua.lerp(fa, 0.30), fa, r_ua) {
+                let d = dir_for_cap(cap, dir, ua_dir);
+                elbow_push = elbow_push.add(d.scale(pen));
+                elbow_max_pen = elbow_max_pen.max(pen);
+                any_pen = any_pen.max(pen);
+            }
+        }
+        if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(fa, hd, r_fa) {
+            let d = dir_for_cap(cap, dir, ua_dir);
+            let w = (0.55 * (1.0 - seg_t * 0.55)).clamp(0.22, 0.55);
+            elbow_push = elbow_push.add(d.scale(pen * w));
+            elbow_max_pen = elbow_max_pen.max(pen * w);
+            any_pen = any_pen.max(pen);
+        }
+        if hand_tip.sub(hd).len_sq() > 0.0004 {
+            if let Some((pen, _, _)) = cap.segment_penetration_r(hd, hand_tip, r_hd) {
+                any_pen = any_pen.max(pen);
+            }
+        }
+        if let Some(th) = thumb_tip {
+            if th.sub(hd).len_sq() > 0.0003 {
+                if let Some((pen, _, _)) = cap.segment_penetration_r(hd, th, r_th) {
+                    any_pen = any_pen.max(pen);
+                }
+            }
+        }
+    }
+
+    if any_pen < 0.003 {
+        return None;
+    }
+
+    let dq_ua_a = if elbow_push.len_sq() > 1e-6 && elbow_max_pen >= 0.003 {
+        let out_dir = elbow_push.normalize();
+        let t_ua = out_dir.sub(ua_dir.scale(out_dir.dot(ua_dir)));
+        let t_len = t_ua.len_sq().sqrt();
+        if t_len > 0.10 {
+            let push_dir = t_ua.scale(1.0 / t_len);
+            let mag = (elbow_max_pen * 0.90) / t_len.max(0.55);
+            let fa_target = fa.add(push_dir.scale(mag));
+            quat_from_to_clamped(ua_dir, fa_target.sub(ua).normalize(), (max_ua_deg * 0.75).to_radians())
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    // Step B: Pure `+Z` elbow hinge first on forearm/palm/thumb (natural skin-hugging clearance!).
+    let fa1 = ua.add(dq_ua_a.rotate_vec(ua_vec));
+    let hd1 = ua.add(dq_ua_a.rotate_vec(hd.sub(ua)));
+    let tip1 = ua.add(dq_ua_a.rotate_vec(hand_tip.sub(ua)));
+    let th1 = thumb_tip.map(|th| ua.add(dq_ua_a.rotate_vec(th.sub(ua))));
+    let fa_dir1 = hd1.sub(fa1).normalize();
+    let elbow_axis1 = dq_ua_a.rotate_vec(elbow_z_obj).normalize();
+
+    let mut hinge_push = Vec3::ZERO;
+    let mut hinge_max_pen = 0.0f32;
+    let mut hinge_pt1 = tip1;
+    for cap in capsules {
+        if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(fa1, hd1, r_fa) {
+            let d = dir_for_cap(cap, dir, fa_dir1);
+            hinge_push = hinge_push.add(d.scale(pen));
+            if pen > hinge_max_pen {
+                hinge_max_pen = pen;
+                hinge_pt1 = fa1.lerp(hd1, seg_t);
+            }
+        }
+        if tip1.sub(hd1).len_sq() > 0.0004 {
+            if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(hd1, tip1, r_hd) {
+                let d = dir_for_cap(cap, dir, fa_dir1);
+                hinge_push = hinge_push.add(d.scale(pen));
+                if pen > hinge_max_pen {
+                    hinge_max_pen = pen;
+                    hinge_pt1 = hd1.lerp(tip1, seg_t);
+                }
+            }
+        }
+        if let Some(th) = th1 {
+            if th.sub(hd1).len_sq() > 0.0003 {
+                if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(hd1, th, r_th) {
+                    let d = dir_for_cap(cap, dir, fa_dir1);
+                    hinge_push = hinge_push.add(d.scale(pen));
+                    if pen > hinge_max_pen {
+                        hinge_max_pen = pen;
+                        hinge_pt1 = hd1.lerp(th, seg_t);
+                    }
+                }
+            }
+        }
+    }
+
+    let dq_fa_1 = if hinge_max_pen >= 0.003 && hinge_push.len_sq() > 1e-6 && elbow_axis1.len_sq() > 0.5 {
+        let r_vec = hinge_pt1.sub(fa1);
+        let tang = elbow_axis1.cross(r_vec);
+        let tsq = tang.len_sq();
+        if tsq > 0.002 {
+            let tlen = tsq.sqrt();
+            let out_dir = hinge_push.normalize();
+            let align = out_dir.dot(tang.scale(1.0 / tlen));
+            if align.abs() > 0.25 {
+                let dtheta = ((hinge_max_pen * 0.90) * align.signum() / (tlen * align.abs().max(0.45)))
+                    .clamp(-max_fa_deg.to_radians(), max_fa_deg.to_radians());
+                Quat::from_axis_angle(elbow_axis1, dtheta).normalize()
+            } else {
+                Quat::IDENTITY
+            }
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    // Step C: Residual lateral/self-thigh clearance via damped 3-DOF shoulder ball-and-socket rotation!
+    let hd2 = fa1.add(dq_fa_1.rotate_vec(hd1.sub(fa1)));
+    let tip2 = fa1.add(dq_fa_1.rotate_vec(tip1.sub(fa1)));
+    let th2 = th1.map(|th| fa1.add(dq_fa_1.rotate_vec(th.sub(fa1))));
+    let fa_dir2 = hd2.sub(fa1).normalize();
+
+    let mut res_push = Vec3::ZERO;
+    let mut res_max_pen = 0.0f32;
+    let mut worst_pt2 = hd2;
+    for cap in capsules {
+        if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(fa1, hd2, r_fa) {
+            let d = dir_for_cap(cap, dir, fa_dir2);
+            res_push = res_push.add(d.scale(pen));
+            if pen > res_max_pen {
+                res_max_pen = pen;
+                worst_pt2 = fa1.lerp(hd2, seg_t);
+            }
+        }
+        if tip2.sub(hd2).len_sq() > 0.0004 {
+            if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(hd2, tip2, r_hd) {
+                let d = dir_for_cap(cap, dir, fa_dir2);
+                res_push = res_push.add(d.scale(pen));
+                if pen > res_max_pen {
+                    res_max_pen = pen;
+                    worst_pt2 = hd2.lerp(tip2, seg_t);
+                }
+            }
+        }
+        if let Some(th) = th2 {
+            if th.sub(hd2).len_sq() > 0.0003 {
+                if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(hd2, th, r_th) {
+                    let d = dir_for_cap(cap, dir, fa_dir2);
+                    res_push = res_push.add(d.scale(pen));
+                    if pen > res_max_pen {
+                        res_max_pen = pen;
+                        worst_pt2 = hd2.lerp(th, seg_t);
+                    }
+                }
+            }
+        }
+    }
+
+    let dq_ua_b = if res_max_pen >= 0.003 && res_push.len_sq() > 1e-6 {
+        let arm_lever = worst_pt2.sub(ua);
+        if arm_lever.len_sq() > 0.015 {
+            let lever_dir = arm_lever.normalize();
+            let out_dir = res_push.normalize();
+            let perp = out_dir.sub(lever_dir.scale(out_dir.dot(lever_dir)));
+            let plen = perp.len_sq().sqrt();
+            if plen > 0.08 {
+                let target_pt = worst_pt2.add(perp.scale((res_max_pen * 0.92) / (plen * plen.max(0.55))));
+                quat_from_to_clamped(lever_dir, target_pt.sub(ua).normalize(), (max_ua_deg * 0.82).to_radians())
+            } else {
+                Quat::IDENTITY
+            }
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    let dq_ua_total = clamp_quat_angle(dq_ua_b.mul(dq_ua_a).normalize(), max_ua_deg.to_radians());
+    // Conjugate `dq_fa_1` into post-`dq_ua_b` object frame so it stays 100% pure local `+Z`!
+    let dq_fa_obj = dq_ua_b.mul(dq_fa_1).mul(dq_ua_b.conj()).normalize();
+
+    if dq_ua_total.w.abs() > 0.99999 && dq_fa_obj.w.abs() > 0.99999 {
+        None
+    } else {
+        Some((dq_ua_total, dq_fa_obj))
+    }
+}
+
+/// Round 4 Damped Zero-Overshoot Leg + Calf + Foot Clearance Solver.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn solve_leg_multi_capsule_r4(
+    thg: Vec3,
+    clf: Vec3,
+    foot: Vec3,
+    toe: Option<Vec3>,
+    knee_z_obj: Vec3,
+    thigh_thick: f32,
+    capsules: &[CapsuleCol],
+    max_thg_deg: f32,
+    max_clf_deg: f32,
+) -> Option<(Quat, Quat)> {
+    let leg_vec = clf.sub(thg);
+    if leg_vec.len_sq() < 0.02 {
+        return None;
+    }
+    let leg_dir = leg_vec.normalize();
+    let r_thg = (0.050 * thigh_thick).clamp(0.044, 0.074);
+    let r_clf = 0.032f32;
+    let r_ft = 0.024f32;
+
+    let mut push = Vec3::ZERO;
+    let mut max_pen = 0.0f32;
+    for cap in capsules {
+        if let Some((pen, dir, _)) = cap.segment_penetration_r(thg.lerp(clf, 0.25), clf, r_thg) {
+            push = push.add(dir.scale(pen));
+            max_pen = max_pen.max(pen);
+        }
+        if foot.sub(clf).len_sq() > 0.02 {
+            if let Some((pen, dir, _)) = cap.segment_penetration_r(clf, foot, r_clf) {
+                push = push.add(dir.scale(pen * 0.55));
+                max_pen = max_pen.max(pen * 0.55);
+            }
+        }
+        if let Some(tp) = toe {
+            if tp.sub(foot).len_sq() > 0.002 {
+                if let Some((pen, dir, _)) = cap.segment_penetration_r(foot, tp, r_ft) {
+                    push = push.add(dir.scale(pen * 0.45));
+                    max_pen = max_pen.max(pen * 0.45);
+                }
+            }
+        }
+    }
+    let dq_thg_a = if max_pen >= 0.004 && push.len_sq() > 1e-6 {
+        let out_dir = push.normalize();
+        let perp = out_dir.sub(leg_dir.scale(out_dir.dot(leg_dir)));
+        let plen = perp.len_sq().sqrt();
+        if plen > 0.12 {
+            let clf_target = clf.add(perp.scale((max_pen * 0.85) / (plen * plen.max(0.58))));
+            quat_from_to_clamped(leg_dir, clf_target.sub(thg).normalize(), (max_thg_deg * 0.72).to_radians())
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    let clf1 = thg.add(dq_thg_a.rotate_vec(leg_vec));
+    let foot1 = thg.add(dq_thg_a.rotate_vec(foot.sub(thg)));
+    let toe1 = toe.map(|tp| thg.add(dq_thg_a.rotate_vec(tp.sub(thg))));
+    let knee_axis1 = dq_thg_a.rotate_vec(knee_z_obj).normalize();
+    let mut cpush = Vec3::ZERO;
+    let mut cmax = 0.0f32;
+    let mut cpt1 = foot1;
+    for cap in capsules {
+        if foot1.sub(clf1).len_sq() > 0.02 {
+            if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(clf1, foot1, r_clf) {
+                cpush = cpush.add(dir.scale(pen));
+                if pen > cmax {
+                    cmax = pen;
+                    cpt1 = clf1.lerp(foot1, seg_t);
+                }
+            }
+        }
+        if let Some(tp) = toe1 {
+            if tp.sub(foot1).len_sq() > 0.002 {
+                if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(foot1, tp, r_ft) {
+                    cpush = cpush.add(dir.scale(pen));
+                    if pen > cmax {
+                        cmax = pen;
+                        cpt1 = foot1.lerp(tp, seg_t);
+                    }
+                }
+            }
+        }
+    }
+    let dq_clf = if cmax >= 0.004 && cpush.len_sq() > 1e-6 && knee_axis1.len_sq() > 0.5 {
+        let r_vec = cpt1.sub(clf1);
+        let tang = knee_axis1.cross(r_vec);
+        let tsq = tang.len_sq();
+        if tsq > 0.004 {
+            let tlen = tsq.sqrt();
+            let out_dir = cpush.normalize();
+            let align = out_dir.dot(tang.scale(1.0 / tlen));
+            if align.abs() > 0.18 {
+                let dtheta = ((cmax * 0.85) * align.signum() / (tlen * align.abs().max(0.50)))
+                    .clamp(-max_clf_deg.to_radians(), max_clf_deg.to_radians());
+                Quat::from_axis_angle(knee_axis1, dtheta).normalize()
+            } else {
+                Quat::IDENTITY
+            }
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    if dq_thg_a.w.abs() > 0.99999 && dq_clf.w.abs() > 0.99999 {
+        None
+    } else {
+        Some((dq_thg_a, dq_clf))
+    }
+}
+
+/// Round 3 Anatomically Exact 3-DOF Shoulder-Swing + Humeral-Twist + Pure-`+Z`-Elbow Arm Solver (retained for tests).
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn solve_arm_multi_capsule_r3(
+    ua: Vec3,
+    fa: Vec3,
+    hd: Vec3,
+    hand_tip: Vec3,
+    thumb_tip: Option<Vec3>,
+    elbow_z_obj: Vec3,
+    arm_thick: f32,
+    capsules: &[CapsuleCol],
+    torso_axis: Vec3,
+    torso_center: Vec3,
+    max_ua_deg: f32,
+    max_fa_deg: f32,
+) -> Option<(Quat, Quat)> {
+    let ua_vec = fa.sub(ua);
+    let fa_vec = hd.sub(fa);
+    if ua_vec.len_sq() < 0.01 || fa_vec.len_sq() < 0.01 {
+        return None;
+    }
+    let ua_dir = ua_vec.normalize();
+    let r_ua = (0.044 * arm_thick).clamp(0.038, 0.062);
+    let r_fa = (0.036 * arm_thick).clamp(0.030, 0.050);
+    let r_hd = 0.022f32;
+    let r_th = 0.018f32;
+
+    let sh_rel = ua.sub(torso_center);
+    let sh_perp = if torso_axis.len_sq() > 0.5 {
+        sh_rel.sub(torso_axis.scale(sh_rel.dot(torso_axis)))
+    } else {
+        sh_rel
+    };
+
+    let wrap_dir = |raw_dir: Vec3, bone_dir: Vec3| -> Vec3 {
+        if raw_dir.dot(bone_dir).abs() <= 0.48 || torso_axis.len_sq() < 0.5 {
+            return raw_dir;
+        }
+        let mut tang = torso_axis.cross(bone_dir);
+        if tang.len_sq() < 0.01 {
+            tang = torso_axis.cross(raw_dir);
+        }
+        if tang.len_sq() > 0.01 {
+            tang = tang.normalize();
+            let side_ref = sh_perp.add(fa.sub(torso_center).scale(0.4));
+            if side_ref.dot(tang) < 0.0 {
+                tang = tang.scale(-1.0);
+            }
+            let align = raw_dir.dot(bone_dir).abs();
+            let w = ((align - 0.48) / 0.52).clamp(0.0, 1.0) * 0.80;
+            return raw_dir.scale(1.0 - w).add(tang.scale(w)).normalize();
+        }
+        raw_dir
+    };
+
+    let mut elbow_push = Vec3::ZERO;
+    let mut elbow_max_pen = 0.0f32;
+    let mut any_pen = 0.0f32;
+
+    for cap in capsules {
+        if let Some((pen, dir, _)) = cap.segment_penetration_r(ua.lerp(fa, 0.30), fa, r_ua) {
+            let d = wrap_dir(dir, ua_dir);
+            elbow_push = elbow_push.add(d.scale(pen));
+            elbow_max_pen = elbow_max_pen.max(pen);
+            any_pen = any_pen.max(pen);
+        }
+        if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(fa, hd, r_fa) {
+            let d = wrap_dir(dir, ua_dir);
+            let w = (1.0 - seg_t * 0.40).clamp(0.60, 1.0);
+            elbow_push = elbow_push.add(d.scale(pen * w));
+            elbow_max_pen = elbow_max_pen.max(pen * w);
+            any_pen = any_pen.max(pen);
+        }
+        if hand_tip.sub(hd).len_sq() > 0.0004 {
+            if let Some((pen, dir, _)) = cap.segment_penetration_r(hd, hand_tip, r_hd) {
+                let d = wrap_dir(dir, ua_dir);
+                elbow_push = elbow_push.add(d.scale(pen * 0.55));
+                elbow_max_pen = elbow_max_pen.max(pen * 0.55);
+                any_pen = any_pen.max(pen);
+            }
+        }
+        if let Some(th) = thumb_tip {
+            if th.sub(hd).len_sq() > 0.0003 {
+                if let Some((pen, dir, _)) = cap.segment_penetration_r(hd, th, r_th) {
+                    let d = wrap_dir(dir, ua_dir);
+                    elbow_push = elbow_push.add(d.scale(pen * 0.55));
+                    elbow_max_pen = elbow_max_pen.max(pen * 0.55);
+                    any_pen = any_pen.max(pen);
+                }
+            }
+        }
+    }
+
+    if any_pen < 0.003 {
+        return None;
+    }
+
+    let dq_ua_a = if elbow_push.len_sq() > 1e-6 && elbow_max_pen >= 0.003 {
+        let out_dir = elbow_push.normalize();
+        let t_ua = out_dir.sub(ua_dir.scale(out_dir.dot(ua_dir)));
+        let t_len = t_ua.len_sq().sqrt();
+        if t_len > 0.08 {
+            let push_dir = t_ua.scale(1.0 / t_len);
+            let mag = (elbow_max_pen * 1.15) / t_len.max(0.42);
+            let fa_target = fa.add(push_dir.scale(mag));
+            quat_from_to_clamped(ua_dir, fa_target.sub(ua).normalize(), (max_ua_deg * 0.72).to_radians())
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    // Step B: 3-DOF shoulder-pivot rotation (abduction + humeral axial twist around `ua`) for
+    // residual forearm/hand/thumb clearance — swings bent forearms cleanly sideways without elbow twist!
+    let fa1 = ua.add(dq_ua_a.rotate_vec(ua_vec));
+    let hd1 = ua.add(dq_ua_a.rotate_vec(hd.sub(ua)));
+    let tip1 = ua.add(dq_ua_a.rotate_vec(hand_tip.sub(ua)));
+    let th1 = thumb_tip.map(|th| ua.add(dq_ua_a.rotate_vec(th.sub(ua))));
+    let fa_dir1 = hd1.sub(fa1).normalize();
+
+    let mut res_push = Vec3::ZERO;
+    let mut res_max_pen = 0.0f32;
+    let mut worst_pt1 = hd1;
+    for cap in capsules {
+        if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(fa1, hd1, r_fa) {
+            let d = wrap_dir(dir, fa_dir1);
+            res_push = res_push.add(d.scale(pen));
+            if pen > res_max_pen {
+                res_max_pen = pen;
+                worst_pt1 = fa1.lerp(hd1, seg_t);
+            }
+        }
+        if tip1.sub(hd1).len_sq() > 0.0004 {
+            if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(hd1, tip1, r_hd) {
+                let d = wrap_dir(dir, fa_dir1);
+                res_push = res_push.add(d.scale(pen));
+                if pen > res_max_pen {
+                    res_max_pen = pen;
+                    worst_pt1 = hd1.lerp(tip1, seg_t);
+                }
+            }
+        }
+        if let Some(th) = th1 {
+            if th.sub(hd1).len_sq() > 0.0003 {
+                if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(hd1, th, r_th) {
+                    let d = wrap_dir(dir, fa_dir1);
+                    res_push = res_push.add(d.scale(pen));
+                    if pen > res_max_pen {
+                        res_max_pen = pen;
+                        worst_pt1 = hd1.lerp(th, seg_t);
+                    }
+                }
+            }
+        }
+    }
+
+    let dq_ua_b = if res_max_pen >= 0.003 && res_push.len_sq() > 1e-6 {
+        let arm_lever = worst_pt1.sub(ua);
+        if arm_lever.len_sq() > 0.015 {
+            let lever_dir = arm_lever.normalize();
+            let out_dir = res_push.normalize();
+            let perp = out_dir.sub(lever_dir.scale(out_dir.dot(lever_dir)));
+            let plen = perp.len_sq().sqrt();
+            if plen > 0.08 {
+                let target_pt = worst_pt1.add(perp.scale((res_max_pen * 1.15) / (plen * plen.max(0.45))));
+                quat_from_to_clamped(lever_dir, target_pt.sub(ua).normalize(), (max_ua_deg * 0.72).to_radians())
+            } else {
+                Quat::IDENTITY
+            }
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    let dq_ua_total = clamp_quat_angle(dq_ua_b.mul(dq_ua_a).normalize(), max_ua_deg.to_radians());
+
+    // Step C: Pure `+Z` elbow hinge flexion/extension around `elbow_axis` (never rejected by elbow clamp!).
+    let fa2 = ua.add(dq_ua_total.rotate_vec(ua_vec));
+    let hd2 = ua.add(dq_ua_total.rotate_vec(hd.sub(ua)));
+    let tip2 = ua.add(dq_ua_total.rotate_vec(hand_tip.sub(ua)));
+    let th2 = thumb_tip.map(|th| ua.add(dq_ua_total.rotate_vec(th.sub(ua))));
+    let fa_dir2 = hd2.sub(fa2).normalize();
+    let elbow_axis = dq_ua_total.rotate_vec(elbow_z_obj).normalize();
+
+    let mut hinge_push = Vec3::ZERO;
+    let mut hinge_max_pen = 0.0f32;
+    let mut hinge_pt2 = tip2;
+    for cap in capsules {
+        if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(fa2, hd2, r_fa) {
+            let d = wrap_dir(dir, fa_dir2);
+            hinge_push = hinge_push.add(d.scale(pen));
+            if pen > hinge_max_pen {
+                hinge_max_pen = pen;
+                hinge_pt2 = fa2.lerp(hd2, seg_t);
+            }
+        }
+        if tip2.sub(hd2).len_sq() > 0.0004 {
+            if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(hd2, tip2, r_hd) {
+                let d = wrap_dir(dir, fa_dir2);
+                hinge_push = hinge_push.add(d.scale(pen));
+                if pen > hinge_max_pen {
+                    hinge_max_pen = pen;
+                    hinge_pt2 = hd2.lerp(tip2, seg_t);
+                }
+            }
+        }
+        if let Some(th) = th2 {
+            if th.sub(hd2).len_sq() > 0.0003 {
+                if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(hd2, th, r_th) {
+                    let d = wrap_dir(dir, fa_dir2);
+                    hinge_push = hinge_push.add(d.scale(pen));
+                    if pen > hinge_max_pen {
+                        hinge_max_pen = pen;
+                        hinge_pt2 = hd2.lerp(th, seg_t);
+                    }
+                }
+            }
+        }
+    }
+
+    let dq_fa = if hinge_max_pen >= 0.003 && hinge_push.len_sq() > 1e-6 && elbow_axis.len_sq() > 0.5 {
+        let r_vec = hinge_pt2.sub(fa2);
+        let tang = elbow_axis.cross(r_vec);
+        let tsq = tang.len_sq();
+        if tsq > 0.002 {
+            let tlen = tsq.sqrt();
+            let out_dir = hinge_push.normalize();
+            let align = out_dir.dot(tang.scale(1.0 / tlen));
+            if align.abs() > 0.12 {
+                let dtheta = ((hinge_max_pen * 1.15) * align.signum() / (tlen * align.abs().max(0.35)))
+                    .clamp(-max_fa_deg.to_radians(), max_fa_deg.to_radians());
+                Quat::from_axis_angle(elbow_axis, dtheta).normalize()
+            } else {
+                Quat::IDENTITY
+            }
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    if dq_ua_total.w.abs() > 0.99999 && dq_fa.w.abs() > 0.99999 {
+        None
+    } else {
+        Some((dq_ua_total, dq_fa))
+    }
+}
+
+/// Round 3 Multi-Capsule Leg + Calf + Foot Clearance Solver with true limb flesh radii,
+/// 3-DOF hip swing + femoral axial twist, and pure `+Z` knee hinge flexion on `SKEL_Calf`.
+#[cfg(test)]
+#[allow(dead_code, clippy::too_many_arguments)]
+pub(crate) fn solve_leg_multi_capsule_r3(
+    thg: Vec3,
+    clf: Vec3,
+    foot: Vec3,
+    toe: Option<Vec3>,
+    knee_z_obj: Vec3,
+    thigh_thick: f32,
+    capsules: &[CapsuleCol],
+    max_thg_deg: f32,
+    max_clf_deg: f32,
+) -> Option<(Quat, Quat)> {
+    let leg_vec = clf.sub(thg);
+    if leg_vec.len_sq() < 0.02 {
+        return None;
+    }
+    let leg_dir = leg_vec.normalize();
+    let r_thg = (0.056 * thigh_thick).clamp(0.048, 0.082);
+    let r_clf = 0.036f32;
+    let r_ft = 0.028f32;
+
+    let mut push = Vec3::ZERO;
+    let mut max_pen = 0.0f32;
+    for cap in capsules {
+        if let Some((pen, dir, _)) = cap.segment_penetration_r(thg.lerp(clf, 0.22), clf, r_thg) {
+            push = push.add(dir.scale(pen));
+            max_pen = max_pen.max(pen);
+        }
+        if foot.sub(clf).len_sq() > 0.02 {
+            if let Some((pen, dir, _)) = cap.segment_penetration_r(clf, foot, r_clf) {
+                push = push.add(dir.scale(pen * 0.65));
+                max_pen = max_pen.max(pen * 0.65);
+            }
+        }
+        if let Some(tp) = toe {
+            if tp.sub(foot).len_sq() > 0.002 {
+                if let Some((pen, dir, _)) = cap.segment_penetration_r(foot, tp, r_ft) {
+                    push = push.add(dir.scale(pen * 0.55));
+                    max_pen = max_pen.max(pen * 0.55);
+                }
+            }
+        }
+    }
+    let dq_thg_a = if max_pen >= 0.004 && push.len_sq() > 1e-6 {
+        let out_dir = push.normalize();
+        let perp = out_dir.sub(leg_dir.scale(out_dir.dot(leg_dir)));
+        let plen = perp.len_sq().sqrt();
+        if plen > 0.10 {
+            let clf_target = clf.add(perp.scale((max_pen * 1.15) / (plen * plen.max(0.45))));
+            quat_from_to_clamped(leg_dir, clf_target.sub(thg).normalize(), (max_thg_deg * 0.75).to_radians())
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    let clf1 = thg.add(dq_thg_a.rotate_vec(leg_vec));
+    let foot1 = thg.add(dq_thg_a.rotate_vec(foot.sub(thg)));
+    let toe1 = toe.map(|tp| thg.add(dq_thg_a.rotate_vec(tp.sub(thg))));
+    let mut res_push = Vec3::ZERO;
+    let mut res_max = 0.0f32;
+    let mut worst_pt1 = foot1;
+    for cap in capsules {
+        if foot1.sub(clf1).len_sq() > 0.02 {
+            if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(clf1, foot1, r_clf) {
+                res_push = res_push.add(dir.scale(pen));
+                if pen > res_max {
+                    res_max = pen;
+                    worst_pt1 = clf1.lerp(foot1, seg_t);
+                }
+            }
+        }
+        if let Some(tp) = toe1 {
+            if tp.sub(foot1).len_sq() > 0.002 {
+                if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(foot1, tp, r_ft) {
+                    res_push = res_push.add(dir.scale(pen));
+                    if pen > res_max {
+                        res_max = pen;
+                        worst_pt1 = foot1.lerp(tp, seg_t);
+                    }
+                }
+            }
+        }
+    }
+    let dq_thg_b = if res_max >= 0.004 && res_push.len_sq() > 1e-6 {
+        let lever = worst_pt1.sub(thg);
+        if lever.len_sq() > 0.04 {
+            let ldir = lever.normalize();
+            let out_dir = res_push.normalize();
+            let perp = out_dir.sub(ldir.scale(out_dir.dot(ldir)));
+            let plen = perp.len_sq().sqrt();
+            if plen > 0.08 {
+                let target_pt = worst_pt1.add(perp.scale((res_max * 1.15) / (plen * plen.max(0.45))));
+                quat_from_to_clamped(ldir, target_pt.sub(thg).normalize(), (max_thg_deg * 0.70).to_radians())
+            } else {
+                Quat::IDENTITY
+            }
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+    let dq_thg = clamp_quat_angle(dq_thg_b.mul(dq_thg_a).normalize(), max_thg_deg.to_radians());
+
+    let clf2 = thg.add(dq_thg.rotate_vec(leg_vec));
+    let foot2 = thg.add(dq_thg.rotate_vec(foot.sub(thg)));
+    let toe2 = toe.map(|tp| thg.add(dq_thg.rotate_vec(tp.sub(thg))));
+    let knee_axis = dq_thg.rotate_vec(knee_z_obj).normalize();
+    let mut cpush = Vec3::ZERO;
+    let mut cmax = 0.0f32;
+    let mut cpt2 = foot2;
+    for cap in capsules {
+        if foot2.sub(clf2).len_sq() > 0.02 {
+            if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(clf2, foot2, r_clf) {
+                cpush = cpush.add(dir.scale(pen));
+                if pen > cmax {
+                    cmax = pen;
+                    cpt2 = clf2.lerp(foot2, seg_t);
+                }
+            }
+        }
+        if let Some(tp) = toe2 {
+            if tp.sub(foot2).len_sq() > 0.002 {
+                if let Some((pen, dir, seg_t)) = cap.segment_penetration_r(foot2, tp, r_ft) {
+                    cpush = cpush.add(dir.scale(pen));
+                    if pen > cmax {
+                        cmax = pen;
+                        cpt2 = foot2.lerp(tp, seg_t);
+                    }
+                }
+            }
+        }
+    }
+    let dq_clf = if cmax >= 0.004 && cpush.len_sq() > 1e-6 && knee_axis.len_sq() > 0.5 {
+        let r_vec = cpt2.sub(clf2);
+        let tang = knee_axis.cross(r_vec);
+        let tsq = tang.len_sq();
+        if tsq > 0.004 {
+            let tlen = tsq.sqrt();
+            let out_dir = cpush.normalize();
+            let align = out_dir.dot(tang.scale(1.0 / tlen));
+            if align.abs() > 0.12 {
+                let dtheta = ((cmax * 1.15) * align.signum() / (tlen * align.abs().max(0.35)))
+                    .clamp(-max_clf_deg.to_radians(), max_clf_deg.to_radians());
+                Quat::from_axis_angle(knee_axis, dtheta).normalize()
+            } else {
+                Quat::IDENTITY
+            }
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    if dq_thg.w.abs() > 0.99999 && dq_clf.w.abs() > 0.99999 {
+        None
+    } else {
+        Some((dq_thg, dq_clf))
+    }
+}
+
+/// Pure analytical multi-capsule arm + forearm + real fingertip clearance step (Round 2, retained for unit tests).
+#[cfg(test)]
+pub(crate) fn solve_arm_multi_capsule_step_obj(
+    ua: Vec3,
+    fa: Vec3,
+    hd: Vec3,
+    hand_tip: Vec3,
+    capsules: &[CapsuleCol],
+    torso_axis: Vec3,
+    torso_center: Vec3,
+    max_ua_deg: f32,
+    max_fa_deg: f32,
+) -> Option<(Quat, Quat)> {
+    let ua_vec = fa.sub(ua);
+    let fa_vec = hd.sub(fa);
+    if ua_vec.len_sq() < 0.01 || fa_vec.len_sq() < 0.01 {
+        return None;
+    }
+    let ua_dir = ua_vec.normalize();
+    let sh_rel = ua.sub(torso_center);
+    let sh_perp = if torso_axis.len_sq() > 0.5 {
+        sh_rel.sub(torso_axis.scale(sh_rel.dot(torso_axis)))
+    } else {
+        sh_rel
+    };
+
+    let wrap_dir = |raw_dir: Vec3, bone_dir: Vec3| -> Vec3 {
+        if raw_dir.dot(bone_dir).abs() <= 0.50 || torso_axis.len_sq() < 0.5 {
+            return raw_dir;
+        }
+        let mut tang = torso_axis.cross(bone_dir);
+        if tang.len_sq() < 0.01 {
+            tang = torso_axis.cross(raw_dir);
+        }
+        if tang.len_sq() > 0.01 {
+            tang = tang.normalize();
+            let side_ref = sh_perp.add(fa.sub(torso_center).scale(0.4));
+            if side_ref.dot(tang) < 0.0 {
+                tang = tang.scale(-1.0);
+            }
+            let align = raw_dir.dot(bone_dir).abs();
+            let w = ((align - 0.50) / 0.50).clamp(0.0, 1.0) * 0.78;
+            return raw_dir.scale(1.0 - w).add(tang.scale(w)).normalize();
+        }
+        raw_dir
+    };
+
+    let mut elbow_push = Vec3::ZERO;
+    let mut elbow_max_pen = 0.0f32;
+    let mut hand_max_pen = 0.0f32;
+
+    for cap in capsules {
+        if let Some((pen, dir, _)) = cap.segment_penetration(ua.lerp(fa, 0.35), fa) {
+            let d = wrap_dir(dir, ua_dir);
+            elbow_push = elbow_push.add(d.scale(pen));
+            elbow_max_pen = elbow_max_pen.max(pen);
+        }
+        if let Some((pen, dir, seg_t)) = cap.segment_penetration(fa, hd) {
+            let d_sh = wrap_dir(dir, ua_dir);
+            let sh_w = (1.0 - seg_t * 0.45).clamp(0.55, 1.0);
+            elbow_push = elbow_push.add(d_sh.scale(pen * sh_w));
+            elbow_max_pen = elbow_max_pen.max(pen * sh_w);
+            hand_max_pen = hand_max_pen.max(pen);
+        }
+        if hand_tip.sub(hd).len_sq() > 0.0004 {
+            if let Some((pen, dir, _)) = cap.segment_penetration(hd, hand_tip) {
+                let d_sh = wrap_dir(dir, ua_dir);
+                elbow_push = elbow_push.add(d_sh.scale(pen * 0.65));
+                elbow_max_pen = elbow_max_pen.max(pen * 0.65);
+                hand_max_pen = hand_max_pen.max(pen);
+            }
+        }
+    }
+
+    if elbow_max_pen < 0.003 && hand_max_pen < 0.003 {
+        return None;
+    }
+
+    let dq_ua = if elbow_push.len_sq() > 1e-6 {
+        let out_dir = elbow_push.normalize();
+        let t_ua = out_dir.sub(ua_dir.scale(out_dir.dot(ua_dir)));
+        let t_len = t_ua.len_sq().sqrt();
+        if t_len > 0.08 {
+            let push_dir = t_ua.scale(1.0 / t_len);
+            let mag = (elbow_max_pen * 1.18) / t_len.max(0.40);
+            let fa_target = fa.add(push_dir.scale(mag));
+            quat_from_to_clamped(ua_dir, fa_target.sub(ua).normalize(), max_ua_deg.to_radians())
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    let fa1 = ua.add(dq_ua.rotate_vec(ua_vec));
+    let hd1 = ua.add(dq_ua.rotate_vec(hd.sub(ua)));
+    let tip1 = ua.add(dq_ua.rotate_vec(hand_tip.sub(ua)));
+    let fa_dir1 = hd1.sub(fa1).normalize();
+    let tip_vec1 = tip1.sub(fa1);
+
+    let mut res_push = Vec3::ZERO;
+    let mut res_max_pen = 0.0f32;
+    for cap in capsules {
+        if let Some((pen, dir, _)) = cap.segment_penetration(fa1, hd1) {
+            let d = wrap_dir(dir, fa_dir1);
+            res_push = res_push.add(d.scale(pen));
+            res_max_pen = res_max_pen.max(pen);
+        }
+        if tip1.sub(hd1).len_sq() > 0.0004 {
+            if let Some((pen, dir, _)) = cap.segment_penetration(hd1, tip1) {
+                let d = wrap_dir(dir, fa_dir1);
+                res_push = res_push.add(d.scale(pen));
+                res_max_pen = res_max_pen.max(pen);
+            }
+        }
+    }
+
+    let dq_fa = if res_max_pen > 0.003 && res_push.len_sq() > 1e-6 && tip_vec1.len_sq() > 0.01 {
+        let out_dir = res_push.normalize();
+        let tip_dir1 = tip_vec1.normalize();
+        let t_fa = out_dir.sub(tip_dir1.scale(out_dir.dot(tip_dir1)));
+        let t_len = t_fa.len_sq().sqrt();
+        if t_len > 0.08 {
+            let push_dir = t_fa.scale(1.0 / t_len);
+            let mag = (res_max_pen * 1.18) / t_len.max(0.40);
+            let tip_target = tip1.add(push_dir.scale(mag));
+            quat_from_to_clamped(tip_dir1, tip_target.sub(fa1).normalize(), max_fa_deg.to_radians())
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    if dq_ua.w.abs() > 0.99999 && dq_fa.w.abs() > 0.99999 {
+        None
+    } else {
+        Some((dq_ua, dq_fa))
+    }
+}
+
+/// Pure analytical multi-capsule thigh + calf/ankle clearance step (Round 2).
+/// Gently abducts `SKEL_L/R_Thigh` and adjusts `SKEL_L/R_Calf` (subsequently guarded by the
+/// anatomical knee hinge in `apply_limb_helpers`) when legs/ankles clip partner torso or thighs.
+#[cfg(test)]
+pub(crate) fn solve_leg_multi_capsule_obj(
+    thg: Vec3,
+    clf: Vec3,
+    foot: Vec3,
+    capsules: &[CapsuleCol],
+    max_thg_deg: f32,
+    max_clf_deg: f32,
+) -> Option<(Quat, Quat)> {
+    let leg_vec = clf.sub(thg);
+    if leg_vec.len_sq() < 0.02 {
+        return None;
+    }
+    let leg_dir = leg_vec.normalize();
+    let mut push = Vec3::ZERO;
+    let mut max_pen = 0.0f32;
+    for cap in capsules {
+        if let Some((pen, dir, _)) = cap.segment_penetration(thg.lerp(clf, 0.22), clf) {
+            push = push.add(dir.scale(pen));
+            max_pen = max_pen.max(pen);
+        }
+        if foot.sub(clf).len_sq() > 0.02 {
+            if let Some((pen, dir, _)) = cap.segment_penetration(clf, foot) {
+                push = push.add(dir.scale(pen * 0.55));
+                max_pen = max_pen.max(pen * 0.55);
+            }
+        }
+    }
+    let dq_thg = if max_pen >= 0.004 && push.len_sq() > 1e-6 {
+        let out_dir = push.normalize();
+        let perp = out_dir.sub(leg_dir.scale(out_dir.dot(leg_dir)));
+        let plen = perp.len_sq().sqrt();
+        if plen > 0.10 {
+            let clf_target = clf.add(perp.scale((max_pen * 1.15) / (plen * plen.max(0.45))));
+            quat_from_to_clamped(leg_dir, clf_target.sub(thg).normalize(), max_thg_deg.to_radians())
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    let clf1 = thg.add(dq_thg.rotate_vec(leg_vec));
+    let foot1 = thg.add(dq_thg.rotate_vec(foot.sub(thg)));
+    let shin_vec1 = foot1.sub(clf1);
+    let dq_clf = if shin_vec1.len_sq() > 0.02 {
+        let shin_dir1 = shin_vec1.normalize();
+        let mut cpush = Vec3::ZERO;
+        let mut cmax = 0.0f32;
+        for cap in capsules {
+            if let Some((pen, dir, _)) = cap.segment_penetration(clf1, foot1) {
+                cpush = cpush.add(dir.scale(pen));
+                cmax = cmax.max(pen);
+            }
+        }
+        if cmax >= 0.004 && cpush.len_sq() > 1e-6 {
+            let out_dir = cpush.normalize();
+            let perp = out_dir.sub(shin_dir1.scale(out_dir.dot(shin_dir1)));
+            let plen = perp.len_sq().sqrt();
+            if plen > 0.10 {
+                let ft_target = foot1.add(perp.scale((cmax * 1.15) / (plen * plen.max(0.45))));
+                quat_from_to_clamped(shin_dir1, ft_target.sub(clf1).normalize(), max_clf_deg.to_radians())
+            } else {
+                Quat::IDENTITY
+            }
+        } else {
+            Quat::IDENTITY
+        }
+    } else {
+        Quat::IDENTITY
+    };
+
+    if dq_thg.w.abs() > 0.99999 && dq_clf.w.abs() > 0.99999 {
+        None
+    } else {
+        Some((dq_thg, dq_clf))
+    }
+}
+
+/// Publishes actor `idx`'s live world-space torso & full anatomical body capsule landmarks
+/// (pelvis, spine3, neck0, head, L/R buttocks, thighs, calves, feet, upper arms, forearms)
+/// for the partner's Round 2 elliptical multi-capsule clearance solver.
 unsafe fn publish_actor_torso_capsule(skel: usize, idx: usize, st: &DriverState) {
     if idx >= 2 {
         return;
@@ -3693,27 +6449,62 @@ unsafe fn publish_actor_torso_capsule(skel: usize, idx: usize, st: &DriverState)
     ) else {
         return;
     };
+    let head_o = read_obj_pos(actor.arm_rig.head_idx).unwrap_or(s3_o);
+    let neck0_o = read_obj_pos(actor.arm_rig.neck0_idx).unwrap_or(s3_o);
     let sblend = smoothstep(st.blend);
     let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
     let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
+    let morph_sep_w = actor_morph_offset_world(idx);
     let world_pos = st
         .effective_anchor(sblend)
-        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
+        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw))
+        .add(morph_sep_w);
     let world_yaw = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
+    let to_w = |o: Vec3| -> Vec3 { world_pos.add(o.rotate_z(world_yaw)) };
+    let opt_w = |bidx: i32| -> Option<Vec3> { read_obj_pos(bidx).map(to_w) };
 
-    let a_w = world_pos.add(pel_o.rotate_z(world_yaw));
-    let b_w = world_pos.add(s3_o.rotate_z(world_yaw));
+    let a_w = to_w(pel_o);
+    let b_w = to_w(s3_o);
+    let h_w = to_w(head_o);
+    let n0_w = to_w(neck0_o);
     ACTOR_TORSO_A_W[idx][0].store(a_w.x.to_bits(), Ordering::Relaxed);
     ACTOR_TORSO_A_W[idx][1].store(a_w.y.to_bits(), Ordering::Relaxed);
     ACTOR_TORSO_A_W[idx][2].store(a_w.z.to_bits(), Ordering::Relaxed);
     ACTOR_TORSO_B_W[idx][0].store(b_w.x.to_bits(), Ordering::Relaxed);
     ACTOR_TORSO_B_W[idx][1].store(b_w.y.to_bits(), Ordering::Relaxed);
     ACTOR_TORSO_B_W[idx][2].store(b_w.z.to_bits(), Ordering::Relaxed);
+    ACTOR_HEAD_W[idx][0].store(h_w.x.to_bits(), Ordering::Relaxed);
+    ACTOR_HEAD_W[idx][1].store(h_w.y.to_bits(), Ordering::Relaxed);
+    ACTOR_HEAD_W[idx][2].store(h_w.z.to_bits(), Ordering::Relaxed);
+
+    let rig = actor.arm_rig;
+    let snap = PartnerBodySnapshot {
+        pelvis: a_w,
+        spine3: b_w,
+        neck0: n0_w,
+        head: h_w,
+        butt: [opt_w(rig.butt[0]), opt_w(rig.butt[1])],
+        hip_side: [opt_w(rig.hip_side[0]), opt_w(rig.hip_side[1])],
+        breast_full: [opt_w(rig.breast_full[0]), opt_w(rig.breast_full[1])],
+        breast_mid: [opt_w(rig.breast_mid[0]), opt_w(rig.breast_mid[1])],
+        thigh: [opt_w(rig.legs[0][0]), opt_w(rig.legs[1][0])],
+        calf: [opt_w(rig.legs[0][1]), opt_w(rig.legs[1][1])],
+        foot: [opt_w(rig.feet[0][0]), opt_w(rig.feet[1][0])],
+        upper_arm: [opt_w(rig.arms[0][0]), opt_w(rig.arms[1][0])],
+        forearm: [opt_w(rig.arms[0][1]), opt_w(rig.arms[1][1])],
+        hand: [opt_w(rig.arms[0][2]), opt_w(rig.arms[1][2])],
+    };
+    if let Ok(mut snaps) = PARTNER_BODY_SNAP.lock() {
+        snaps[idx] = Some(snap);
+    }
     ACTOR_TORSO_VALID[idx].store(true, Ordering::Release);
 }
 
-/// Prevents either actor's arms/forearms from stabbing through the partner's ribcage/chest by
-/// smoothly abducting the shoulder & elbow around the outside of the partner's live torso capsule.
+/// Prevents either actor's arms, hands/fingers, thighs, or calves from stabbing through the
+/// partner's torso, hips, buttocks, thighs, calves, neck, clavicles, shoulders, or head.
+/// Runs 4 smooth Gauss-Seidel passes over elliptical morph-scaled partner capsules, uses real
+/// `SKEL_L/R_Finger20` fingertip direction, enforces anatomical elbow & knee hinge limits, and
+/// re-syncs all corrective skinning helper bones whenever a limb adjusts.
 unsafe fn apply_arm_torso_clearance(skel: usize, idx: usize, st: &DriverState, part0_split: i32) {
     if idx >= 2 {
         return;
@@ -3722,6 +6513,8 @@ unsafe fn apply_arm_torso_clearance(skel: usize, idx: usize, st: &DriverState, p
     if !ACTOR_TORSO_VALID[partner].load(Ordering::Acquire) {
         return;
     }
+    let snap_opt = PARTNER_BODY_SNAP.lock().ok().and_then(|g| g[partner]);
+    let Some(snap) = snap_opt else { return };
     let Some(actor) = st.actors[idx].as_ref() else { return };
     if actor.skel != skel {
         return;
@@ -3750,34 +6543,204 @@ unsafe fn apply_arm_torso_clearance(skel: usize, idx: usize, st: &DriverState, p
         let t = unsafe { rd::<[f32; 3]>(obj_base + slot * 0x30 + 0x10) }?;
         Some(Vec3::new(t[0], t[1], t[2]))
     };
+    let read_obj_quat = |slot: usize| -> Option<Quat> {
+        let q = unsafe { rd::<[f32; 4]>(obj_base + slot * 0x30) }?;
+        Some(Quat::new(q[0], q[1], q[2], q[3]).normalize())
+    };
 
     let sblend = smoothstep(st.blend);
     let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
     let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
+    let morph_sep_w = actor_morph_offset_world(idx);
     let world_pos = st
         .effective_anchor(sblend)
-        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw));
+        .add(interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw))
+        .add(morph_sep_w);
     let world_yaw = st.anchor_yaw + interp_yaw + actor.nudge_yaw;
+    let to_obj = |w: Vec3| -> Vec3 { w.sub(world_pos).rotate_z(-world_yaw) };
 
-    let partner_a_w = Vec3::new(
-        f32::from_bits(ACTOR_TORSO_A_W[partner][0].load(Ordering::Relaxed)),
-        f32::from_bits(ACTOR_TORSO_A_W[partner][1].load(Ordering::Relaxed)),
-        f32::from_bits(ACTOR_TORSO_A_W[partner][2].load(Ordering::Relaxed)),
-    );
-    let partner_b_w = Vec3::new(
-        f32::from_bits(ACTOR_TORSO_B_W[partner][0].load(Ordering::Relaxed)),
-        f32::from_bits(ACTOR_TORSO_B_W[partner][1].load(Ordering::Relaxed)),
-        f32::from_bits(ACTOR_TORSO_B_W[partner][2].load(Ordering::Relaxed)),
-    );
-    let torso_a_obj = partner_a_w.sub(world_pos).rotate_z(-world_yaw);
-    let torso_b_obj = partner_b_w.sub(world_pos).rotate_z(-world_yaw);
+    let torso_a = to_obj(snap.pelvis);
+    let torso_b = to_obj(snap.spine3);
+    let neck0_o = to_obj(snap.neck0);
+    let head_o = to_obj(snap.head);
+    let torso_axis = if torso_b.sub(torso_a).len_sq() > 0.01 {
+        torso_b.sub(torso_a).normalize()
+    } else {
+        Vec3::new(0.0, 0.0, 1.0)
+    };
+    let torso_center = torso_a.lerp(torso_b, 0.5);
+
+    let (_, _, butt_f, thigh_f, waist_f, breast_f) = live_external_scales();
+    let (hip_f, m_chest, m_arm, m_waist, m_thigh) = live_extended_body_scales();
+    let auto_sz = AUTO_SIZE_ALIGN_ENABLED.load(Ordering::Relaxed);
+    let is_f = partner == 1;
+    let (bs, hs, ts, ws, brs, arm_s) = if !auto_sz {
+        (1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+    } else if is_f {
+        (butt_f, hip_f, thigh_f, waist_f, breast_f, 1.0)
+    } else {
+        (1.0, 1.0, m_thigh, m_waist, m_chest, m_arm)
+    };
+    let self_arm_thick = if auto_sz && idx == 0 { m_arm.clamp(0.85, 1.60) } else { 1.0 };
+    let self_thigh_thick = if !auto_sz {
+        1.0
+    } else if idx == 0 {
+        m_thigh.clamp(0.85, 1.60)
+    } else {
+        thigh_f.clamp(0.85, 1.60)
+    };
+    let self_is_f = idx == 1;
+    let (s_butt, s_hip, s_thigh, s_waist, s_breast_chest) = if !auto_sz {
+        (1.0, 1.0, 1.0, 1.0, 1.0)
+    } else if self_is_f {
+        (butt_f, hip_f, thigh_f, waist_f, breast_f)
+    } else {
+        (1.0, 1.0, m_thigh, m_waist, m_chest)
+    };
+
+    // Round 4 skin-exact partner radii (true bone-center-to-outer-skin; acting limb flesh radius added in solver!).
+    let pel_r = if is_f {
+        (0.128 + (ws - 1.0).max(0.0) * 0.022 + (bs - 1.0).max(0.0) * 0.020).clamp(0.120, 0.178)
+    } else {
+        (0.135 + (ws - 1.0).max(0.0) * 0.024).clamp(0.126, 0.182)
+    };
+    let chest_r = if is_f {
+        (0.124 + (ws - 1.0).max(0.0) * 0.020 + (brs - 1.0).max(0.0) * 0.018).clamp(0.116, 0.168)
+    } else {
+        (0.148 + (brs - 1.0).max(0.0) * 0.028 + (ws - 1.0).max(0.0) * 0.020).clamp(0.140, 0.206)
+    };
+    let butt_r = if is_f {
+        (0.098 + (bs - 1.0).max(0.0) * 0.038).clamp(0.090, 0.158)
+    } else {
+        (0.092 + (bs - 1.0).max(0.0) * 0.022).clamp(0.086, 0.132)
+    };
+    let hip_crest_r = if is_f {
+        (0.084 + (hs - 1.0).max(0.0) * 0.024 + (ts - 1.0).max(0.0) * 0.018).clamp(0.078, 0.136)
+    } else {
+        (0.086 + (ws - 1.0).max(0.0) * 0.016).clamp(0.080, 0.124)
+    };
+    let flank_r = if is_f {
+        (0.082 + (ws - 1.0).max(0.0) * 0.020).clamp(0.074, 0.122)
+    } else {
+        (0.100 + (brs - 1.0).max(0.0) * 0.020 + (ws - 1.0).max(0.0) * 0.018).clamp(0.092, 0.144)
+    };
+    let breast_base_r = if is_f {
+        (0.070 + (brs - 1.0).max(0.0) * 0.030).clamp(0.060, 0.114)
+    } else {
+        (0.068 + (brs - 1.0).max(0.0) * 0.024).clamp(0.062, 0.104)
+    };
+    let breast_mid_r = if is_f {
+        (0.058 + (brs - 1.0).max(0.0) * 0.032).clamp(0.048, 0.108)
+    } else {
+        breast_base_r * 0.85
+    };
+    let thigh_r = if is_f {
+        (0.092 + (ts - 1.0).max(0.0) * 0.036).clamp(0.082, 0.150)
+    } else {
+        (0.098 + (ts - 1.0).max(0.0) * 0.030).clamp(0.088, 0.148)
+    };
+    let calf_r = 0.056;
+    let neck_r = if is_f { 0.063 } else { 0.075 };
+    let sh_r = if is_f {
+        0.072
+    } else {
+        (0.088 + (arm_s - 1.0).max(0.0) * 0.022).clamp(0.082, 0.122)
+    };
+    let ua_r = if is_f { 0.050 } else { (0.058 * arm_s).clamp(0.052, 0.084) };
+    let fa_r = if is_f { 0.038 } else { (0.044 * arm_s).clamp(0.038, 0.066) };
+
+    // Build full stack-allocated unified Partner + Self capsule list (zero heap allocations on hot worker!).
+    let mut arm_caps = [CapsuleCol::sphere(Vec3::ZERO, 0.0); 56];
+    let mut n_arm_caps = 0usize;
+    let mut push_arm = |c: CapsuleCol| {
+        if n_arm_caps < arm_caps.len() {
+            arm_caps[n_arm_caps] = c;
+            n_arm_caps += 1;
+        }
+    };
+    let mut leg_caps = [CapsuleCol::sphere(Vec3::ZERO, 0.0); 18];
+    let mut n_leg_caps = 0usize;
+    let mut push_leg = |c: CapsuleCol| {
+        if n_leg_caps < leg_caps.len() {
+            leg_caps[n_leg_caps] = c;
+            n_leg_caps += 1;
+        }
+    };
+
+    push_arm(CapsuleCol::tapered(torso_a, torso_b, pel_r, chest_r, -0.04, 1.04));
+    push_leg(CapsuleCol::tapered(torso_a, torso_b, pel_r * 0.92, chest_r * 0.92, 0.05, 1.04));
+    push_arm(CapsuleCol::sphere(head_o, 0.120));
+    push_arm(CapsuleCol::tapered(torso_b, head_o, neck_r, neck_r * 0.90, 0.0, 1.0));
+    for bw_opt in snap.butt {
+        if let Some(bw) = bw_opt {
+            let bo = to_obj(bw);
+            push_arm(CapsuleCol::sphere(bo, butt_r));
+            push_leg(CapsuleCol::sphere(bo, butt_r * 0.92));
+        }
+    }
+    for side in 0..2 {
+        match (snap.breast_full[side].map(to_obj), snap.breast_mid[side].map(to_obj)) {
+            (Some(a), Some(b)) => push_arm(CapsuleCol::tapered(a, b, breast_base_r, breast_mid_r, 0.0, 1.0)),
+            (Some(a), None) => push_arm(CapsuleCol::sphere(a, breast_base_r)),
+            (None, Some(b)) => push_arm(CapsuleCol::sphere(b, breast_mid_r)),
+            (None, None) => {}
+        }
+    }
+    for side in 0..2 {
+        let thg = snap.thigh[side].map(to_obj);
+        let clf = snap.calf[side].map(to_obj);
+        let ft = snap.foot[side].map(to_obj);
+        let uap = snap.upper_arm[side].map(to_obj);
+        let fap = snap.forearm[side].map(to_obj);
+        let hdp = snap.hand[side].map(to_obj);
+        let hip_s = snap.hip_side[side].map(to_obj);
+        if let Some(a) = thg {
+            let hip_crest = hip_s
+                .map(|hs_p| hs_p.lerp(torso_a, 0.32))
+                .unwrap_or_else(|| a.add(torso_axis.scale(0.040)));
+            push_arm(CapsuleCol::sphere(hip_crest, hip_crest_r));
+            push_leg(CapsuleCol::sphere(hip_crest, hip_crest_r * 0.88));
+            if let Some(u) = uap {
+                let rib_top = torso_b.lerp(u, 0.58);
+                push_arm(CapsuleCol::tapered(hip_crest, rib_top, hip_crest_r * 0.86, flank_r, 0.0, 1.0));
+            }
+            if let Some(b) = clf {
+                push_arm(CapsuleCol::tapered(a, b, thigh_r, thigh_r * 0.72, 0.0, 0.95));
+                push_leg(CapsuleCol::tapered(a, b, thigh_r * 0.90, thigh_r * 0.66, 0.08, 0.95));
+            }
+        }
+        if let (Some(b), Some(c)) = (clf, ft) {
+            push_arm(CapsuleCol::tapered(b, c, calf_r, calf_r * 0.75, 0.0, 0.90));
+            push_leg(CapsuleCol::tapered(b, c, calf_r * 0.90, calf_r * 0.70, 0.0, 0.90));
+        }
+        if let Some(u) = uap {
+            push_arm(CapsuleCol::tapered(neck0_o, u, sh_r, sh_r * 0.95, 0.0, 1.0));
+            push_arm(CapsuleCol::tapered(torso_b, u, sh_r * 0.95, sh_r * 0.90, 0.0, 1.0));
+            if let Some(f) = fap {
+                push_arm(CapsuleCol::tapered(u, f, ua_r, ua_r * 0.85, 0.0, 0.95));
+                push_leg(CapsuleCol::tapered(u, f, ua_r, ua_r * 0.85, 0.0, 0.95));
+                if let Some(h) = hdp {
+                    push_arm(CapsuleCol::tapered(f, h, fa_r, fa_r * 0.82, 0.0, 0.95));
+                    push_leg(CapsuleCol::tapered(f, h, fa_r, fa_r * 0.82, 0.0, 0.95));
+                }
+            }
+        }
+    }
 
     let part0_count = unsafe { rd::<i32>(skel + 0x1D0) }.unwrap_or(0);
     let sd0 = unsafe { rd::<usize>(skel + 0x18) }.unwrap_or(0);
     let part0_parents = if is_valid_ptr(sd0) { unsafe { rd::<usize>(sd0 + 0x40) }.unwrap_or(0) } else { 0 };
     let extra_parents = unsafe { rd::<usize>(skel + 0x198) }.unwrap_or(0);
 
-    let apply_bone_obj_delta = |bone_idx: i32, dq_obj: Quat| {
+    let read_local_q = |slot: usize| -> Option<Quat> {
+        let q = unsafe { rd::<[f32; 4]>(pose_buf + slot * 0x30) }?;
+        Some(Quat::new(q[0], q[1], q[2], q[3]).normalize())
+    };
+
+    let apply_bone_obj_delta = |bone_idx: i32,
+                                dq_obj: Quat,
+                                elbow_q_def: Option<Quat>,
+                                cum_cap: Option<(Quat, f32)>| {
         let Some(bslot) = slot_of(bone_idx) else { return };
         let parent_idx = unsafe { get_bone_parent(bone_idx, part0_count, part0_parents, extra_parents) };
         let Some(pslot) = slot_of(parent_idx) else { return };
@@ -3788,7 +6751,15 @@ unsafe fn apply_arm_torso_clearance(skel: usize, idx: usize, st: &DriverState, p
         let lq_r = unsafe { rd::<[f32; 4]>(loc_ptr) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
         let lq_old = Quat::new(lq_r[0], lq_r[1], lq_r[2], lq_r[3]).normalize();
         let dq_parent = pq.conj().mul(dq_obj).mul(pq).normalize();
-        let lq_new = dq_parent.mul(lq_old).normalize();
+        let mut lq_new = dq_parent.mul(lq_old).normalize();
+        if let Some((q_orig, max_rad)) = cum_cap {
+            let dq_cum = q_orig.conj().mul(lq_new).normalize();
+            lq_new = q_orig.mul(clamp_quat_angle(dq_cum, max_rad)).normalize();
+        }
+        if let Some(q_def) = elbow_q_def {
+            let (clamped, _, _) = clamp_elbow_hinge_local(q_def, lq_new);
+            lq_new = clamped;
+        }
         let oq_new = pq.mul(lq_new).normalize();
         let bp = obj_base + bslot * 0x30;
         unsafe {
@@ -3800,44 +6771,241 @@ unsafe fn apply_arm_torso_clearance(skel: usize, idx: usize, st: &DriverState, p
         }
     };
 
+    let mut any_limb_adjusted = false;
+
+    // 1) Round 4: Solve BOTH legs FIRST (4 damped passes, max 22 deg hip cap) so self-thigh &
+    //    self-calf capsules built right below reflect the FINAL cleared leg pose!
+    for side in 0..2 {
+        let [thg_idx, clf_idx] = actor.arm_rig.legs[side];
+        let [ft_idx, toe_idx] = actor.arm_rig.feet[side];
+        if let (Some(thg_s), Some(clf_s)) = (slot_of(thg_idx), slot_of(clf_idx)) {
+            let ft_s = slot_of(ft_idx);
+            let toe_s = slot_of(toe_idx);
+            let t_q_orig = read_local_q(thg_s);
+            let mut total_leg_deg = 0.0f32;
+            for _iter in 0..4 {
+                let (Some(thg_p), Some(clf_p)) = (read_obj_pos(thg_s), read_obj_pos(clf_s)) else {
+                    break;
+                };
+                let ft_p = ft_s.and_then(read_obj_pos).unwrap_or(clf_p);
+                let toe_p = toe_s.and_then(read_obj_pos);
+                let knee_z_obj = read_obj_quat(clf_s)
+                    .map(|q| q.rotate_vec(Vec3::new(0.0, 0.0, 1.0)).normalize())
+                    .unwrap_or(Vec3::new(0.0, 0.0, 1.0));
+                let Some((dq_thg, dq_clf)) = solve_leg_multi_capsule_r4(
+                    thg_p,
+                    clf_p,
+                    ft_p,
+                    toe_p,
+                    knee_z_obj,
+                    self_thigh_thick,
+                    &leg_caps[..n_leg_caps],
+                    10.0,
+                    14.0,
+                ) else {
+                    break;
+                };
+                let t_deg = 2.0 * dq_thg.w.abs().min(1.0).acos().to_degrees();
+                let c_deg = 2.0 * dq_clf.w.abs().min(1.0).acos().to_degrees();
+                let mut iter_moved = false;
+                if t_deg > 0.25 {
+                    apply_bone_obj_delta(thg_idx, dq_thg, None, t_q_orig.map(|q| (q, 22.0f32.to_radians())));
+                    total_leg_deg += t_deg;
+                    any_limb_adjusted = true;
+                    iter_moved = true;
+                }
+                if c_deg > 0.25 {
+                    apply_bone_obj_delta(clf_idx, dq_clf, None, None);
+                    total_leg_deg += c_deg;
+                    any_limb_adjusted = true;
+                    iter_moved = true;
+                }
+                if !iter_moved {
+                    break;
+                }
+            }
+            if total_leg_deg > 2.5
+                && LEG_CLEARANCE_LOG_BUDGET
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1))
+                    .is_ok()
+            {
+                tracing::info!(
+                    "intimacy[leg_clear] actor{idx} {} leg cleared partner capsules (r4, deg={total_leg_deg:.1})",
+                    if side == 0 { "L" } else { "R" }
+                );
+            }
+        }
+    }
+
+    // 2) Round 4: Append actor `idx`'s OWN non-adjacent body capsules in object space so clearing
+    //    partner capsules NEVER drives hands/forearms into own thighs, calves, buttocks, hips, breasts, or torso!
+    let read_self_bone = |bidx: i32| -> Option<Vec3> { slot_of(bidx).and_then(read_obj_pos) };
+    let self_thigh_r = if self_is_f {
+        (0.092 + (s_thigh - 1.0).max(0.0) * 0.036).clamp(0.082, 0.148)
+    } else {
+        (0.096 + (s_thigh - 1.0).max(0.0) * 0.028).clamp(0.088, 0.145)
+    };
+    let self_calf_r = 0.056f32;
+    let self_butt_r = if self_is_f {
+        (0.094 + (s_butt - 1.0).max(0.0) * 0.036).clamp(0.086, 0.150)
+    } else {
+        (0.088 + (s_butt - 1.0).max(0.0) * 0.020).clamp(0.082, 0.124)
+    };
+    let self_hip_r = if self_is_f {
+        (0.080 + (s_hip - 1.0).max(0.0) * 0.022 + (s_thigh - 1.0).max(0.0) * 0.016).clamp(0.074, 0.128)
+    } else {
+        0.082
+    };
+    let self_pel = read_self_bone(actor.arm_rig.pelvis_idx);
+    let self_s3 = read_self_bone(actor.arm_rig.spine3_idx).or_else(|| read_self_bone(actor.arm_rig.spine2_idx));
+    if let (Some(pa), Some(pb)) = (self_pel, self_s3) {
+        let pr = if self_is_f {
+            (0.114 + (s_waist - 1.0).max(0.0) * 0.020).clamp(0.106, 0.158)
+        } else {
+            (0.122 + (s_waist - 1.0).max(0.0) * 0.022).clamp(0.114, 0.165)
+        };
+        let cr = if self_is_f {
+            (0.110 + (s_waist - 1.0).max(0.0) * 0.016 + (s_breast_chest - 1.0).max(0.0) * 0.012).clamp(0.102, 0.154)
+        } else {
+            (0.136 + (s_breast_chest - 1.0).max(0.0) * 0.024).clamp(0.128, 0.188)
+        };
+        push_arm(CapsuleCol::self_tapered(pa, pb, pr, cr, 0.0, 0.95, false));
+    }
+    if let Some(ho) = read_self_bone(actor.arm_rig.head_idx) {
+        push_arm(CapsuleCol::self_sphere(ho, 0.102, false));
+    }
+    for side in 0..2 {
+        if let Some(bo) = read_self_bone(actor.arm_rig.butt[side]) {
+            push_arm(CapsuleCol::self_sphere(bo, self_butt_r, true));
+        }
+        if self_is_f {
+            let br_a = (0.060 + (s_breast_chest - 1.0).max(0.0) * 0.026).clamp(0.052, 0.100);
+            let br_b = (0.050 + (s_breast_chest - 1.0).max(0.0) * 0.028).clamp(0.042, 0.096);
+            match (
+                read_self_bone(actor.arm_rig.breast_full[side]),
+                read_self_bone(actor.arm_rig.breast_mid[side]),
+            ) {
+                (Some(a), Some(b)) => push_arm(CapsuleCol::self_tapered(a, b, br_a, br_b, 0.0, 1.0, false)),
+                (Some(a), None) => push_arm(CapsuleCol::self_sphere(a, br_a, false)),
+                (None, Some(b)) => push_arm(CapsuleCol::self_sphere(b, br_b, false)),
+                (None, None) => {}
+            }
+        }
+        if let (Some(hs_p), Some(pa)) = (read_self_bone(actor.arm_rig.hip_side[side]), self_pel) {
+            push_arm(CapsuleCol::self_sphere(hs_p.lerp(pa, 0.32), self_hip_r, false));
+        }
+        let thg = read_self_bone(actor.arm_rig.legs[side][0]);
+        let clf = read_self_bone(actor.arm_rig.legs[side][1]);
+        let ft = read_self_bone(actor.arm_rig.feet[side][0]);
+        if let (Some(a), Some(b)) = (thg, clf) {
+            push_arm(CapsuleCol::self_tapered(a, b, self_thigh_r, self_thigh_r * 0.72, 0.06, 0.96, true));
+        }
+        if let (Some(b), Some(c)) = (clf, ft) {
+            push_arm(CapsuleCol::self_tapered(b, c, self_calf_r, self_calf_r * 0.75, 0.0, 0.90, true));
+        }
+    }
+
+    // 3) Round 4: Solve BOTH arms against unified Partner + Self capsules (6 smooth damped micro-passes,
+    //    elbow-hinge-first, capped at 44 deg cumulative shoulder deviation).
     for side in 0..2 {
         let [ua_idx, fa_idx, hd_idx] = actor.arm_rig.arms[side];
-        let (Some(ua_s), Some(fa_s), Some(hd_s)) = (slot_of(ua_idx), slot_of(fa_idx), slot_of(hd_idx)) else {
-            continue;
-        };
-        let (Some(ua_p), Some(fa_p), Some(hd_p)) = (read_obj_pos(ua_s), read_obj_pos(fa_s), read_obj_pos(hd_s)) else {
-            continue;
-        };
-        let Some((dq_ua, dq_fa)) = solve_arm_torso_clearance_obj(
-            ua_p,
-            fa_p,
-            hd_p,
-            torso_a_obj,
-            torso_b_obj,
-            ARM_TORSO_CLEARANCE_RADIUS_M,
-        ) else {
-            continue;
-        };
+        let f20_slot = slot_of(actor.arm_rig.finger20[side]);
+        let f02_slot = slot_of(actor.arm_rig.finger02[side]);
+        if let (Some(ua_s), Some(fa_s), Some(hd_s)) = (slot_of(ua_idx), slot_of(fa_idx), slot_of(hd_idx)) {
+            let ua_q_orig = read_local_q(ua_s);
+            let mut total_ua_deg = 0.0f32;
+            let mut total_fa_deg = 0.0f32;
+            for _iter in 0..6 {
+                let (Some(ua_p), Some(fa_p), Some(hd_p)) = (read_obj_pos(ua_s), read_obj_pos(fa_s), read_obj_pos(hd_s)) else {
+                    break;
+                };
+                let hand_dir = f20_slot
+                    .and_then(read_obj_pos)
+                    .map(|fp| fp.sub(hd_p))
+                    .filter(|v| v.len_sq() > 0.0004)
+                    .map(|v| v.normalize())
+                    .unwrap_or_else(|| hd_p.sub(fa_p).normalize());
+                let hand_tip = hd_p.add(hand_dir.scale(0.120));
+                let thumb_tip = f02_slot.and_then(read_obj_pos).map(|tp| {
+                    let td = tp.sub(hd_p);
+                    if td.len_sq() > 0.0004 {
+                        tp.add(td.normalize().scale(0.022))
+                    } else {
+                        tp
+                    }
+                });
+                let elbow_z_obj = read_obj_quat(fa_s)
+                    .map(|q| q.rotate_vec(Vec3::new(0.0, 0.0, 1.0)).normalize())
+                    .unwrap_or(Vec3::new(0.0, 0.0, 1.0));
 
-        let ua_deg = 2.0 * dq_ua.w.abs().min(1.0).acos().to_degrees();
-        let fa_deg = 2.0 * dq_fa.w.abs().min(1.0).acos().to_degrees();
-        if ua_deg > 0.25 {
-            apply_bone_obj_delta(ua_idx, dq_ua);
+                let Some((dq_ua, dq_fa)) = solve_arm_multi_capsule_r4(
+                    ua_p,
+                    fa_p,
+                    hd_p,
+                    hand_tip,
+                    thumb_tip,
+                    elbow_z_obj,
+                    self_arm_thick,
+                    &arm_caps[..n_arm_caps],
+                    torso_axis,
+                    torso_center,
+                    13.0,
+                    13.0,
+                ) else {
+                    break;
+                };
+                let ua_deg = 2.0 * dq_ua.w.abs().min(1.0).acos().to_degrees();
+                let fa_deg = 2.0 * dq_fa.w.abs().min(1.0).acos().to_degrees();
+                let mut iter_moved = false;
+                if ua_deg > 0.25 {
+                    apply_bone_obj_delta(ua_idx, dq_ua, None, ua_q_orig.map(|q| (q, 44.0f32.to_radians())));
+                    total_ua_deg += ua_deg;
+                    any_limb_adjusted = true;
+                    iter_moved = true;
+                }
+                if fa_deg > 0.25 {
+                    let el_def = actor.limb_helpers.elbows[side].map(|e| e.forearm_q_def);
+                    apply_bone_obj_delta(fa_idx, dq_fa, el_def, None);
+                    total_fa_deg += fa_deg;
+                    any_limb_adjusted = true;
+                    iter_moved = true;
+                }
+                if !iter_moved {
+                    break;
+                }
+            }
+            if (total_ua_deg > 2.5 || total_fa_deg > 2.5)
+                && ARM_CLEARANCE_LOG_BUDGET
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1))
+                    .is_ok()
+            {
+                tracing::info!(
+                    "intimacy[arm_clear] actor{idx} {} arm cleared {n_arm_caps} partner+self capsules (r4, ua={total_ua_deg:.1}deg, fa={total_fa_deg:.1}deg, f_rig=[b={butt_f:.2},h={hip_f:.2},t={thigh_f:.2},br={breast_f:.2}], m_rig=[c={m_chest:.2},a={m_arm:.2}])",
+                    if side == 0 { "L" } else { "R" },
+                );
+            }
         }
-        if fa_deg > 0.25 {
-            apply_bone_obj_delta(fa_idx, dq_fa);
-        }
+    }
 
-        if (ua_deg > 2.0 || fa_deg > 2.0)
-            && ARM_CLEARANCE_LOG_BUDGET
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1))
-                .is_ok()
-        {
-            tracing::info!(
-                "intimacy[arm_clear] actor{idx} {} arm cleared partner torso (ua={ua_deg:.1}deg, fa={fa_deg:.1}deg)",
-                if side == 0 { "L" } else { "R" }
+    if any_limb_adjusted {
+        let preserve_morphs = PRESERVE_BODY_MORPHS.load(Ordering::Relaxed) && idx < 2;
+        let mut live_guard = if preserve_morphs { LIVE_BASE.lock().ok() } else { None };
+        let mut live_map = live_guard
+            .as_mut()
+            .and_then(|g| g[idx].as_mut().filter(|a| a.skel == skel))
+            .map(|a| &mut a.bones);
+        unsafe {
+            apply_limb_helpers(
+                actor,
+                pose_buf,
+                remap_base,
+                total_bones,
+                active_slots,
+                live_map.as_deref_mut(),
             );
         }
+        drop(live_guard);
+        let _ = unsafe { rebuild_object_matrices_range(skel, 0, part0_split) };
     }
 }
 
@@ -3847,6 +7015,14 @@ unsafe fn apply_arm_torso_clearance(skel: usize, idx: usize, st: &DriverState, p
 /// bind poses), overrides our 60 body tracks + 6 penis bones in local space, runs our exact
 /// `0x144DA5740`-matching object-matrix rebuild pass, and applies real-time spring-damper breast physics.
 pub extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usize) {
+    if ACTIVE.load(Ordering::Acquire) {
+        let a0 = ACTOR_SKEL[0].load(Ordering::Relaxed);
+        let a1 = ACTOR_SKEL[1].load(Ordering::Relaxed);
+        if skel == a0 || skel == a1 {
+            unsafe { capture_external_body_scales(skel, usize::from(skel == a1)) };
+        }
+    }
+
     let orig_pose = ORIG_POSE_UPDATE.load(Ordering::Acquire);
     if orig_pose != 0 {
         let f: extern "system" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig_pose) };
@@ -4621,5 +7797,219 @@ mod tests {
                 .is_none(),
             "clean arm outside clearance radius must remain untouched"
         );
+    }
+
+    #[test]
+    fn elbow_hinge_guard_blocks_hyperextension_and_off_axis_snap() {
+        let q_def = Quat::IDENTITY;
+        // Normal +60 deg elbow flexion stays untouched
+        let q_ok = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 60.0f32.to_radians());
+        let (_, fz_ok, ch_ok) = clamp_elbow_hinge_local(q_def, q_ok);
+        assert!(!ch_ok && (fz_ok.to_degrees() - 60.0).abs() < 0.5);
+
+        // Backward hyperextension (-70 deg) + lateral sideways bend (45 deg around Y) gets clamped cleanly
+        let q_bad = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), 45.0f32.to_radians())
+            .mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), -70.0f32.to_radians()))
+            .normalize();
+        let (q_fix, fz_fix, ch_bad) = clamp_elbow_hinge_local(q_def, q_bad);
+        assert!(ch_bad);
+        assert!(fz_fix >= -0.49 && fz_fix <= 2.16, "fz_fix={fz_fix}");
+        let dq = q_def.conj().mul(q_fix).normalize();
+        let q_off = dq.mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), -fz_fix)).normalize();
+        let off_deg = 2.0 * q_off.w.abs().min(1.0).acos().to_degrees();
+        assert!(off_deg <= 21.0, "off_deg={off_deg}");
+    }
+
+    #[test]
+    fn morph_radius_head_leg_depth_and_backplane_solvers_prevent_clipping() {
+        // 1) Morph-scaled torso radius expands smoothly for voluptuous VICBBE presets on actor 1
+        assert!((morph_scaled_torso_radius(0, 1.4, 1.5) - ARM_TORSO_CLEARANCE_RADIUS_M).abs() < 1e-4);
+        assert!(morph_scaled_torso_radius(1, 1.25, 1.55) > 0.168);
+        assert!(morph_scaled_torso_radius(1, 2.5, 2.5) <= 0.196);
+
+        // 2) Arm-vs-head clearance clears a hand stabbing 5.6cm from partner's skull center
+        let sh = Vec3::new(0.20, 0.0, 1.35);
+        let el = Vec3::new(0.14, 0.18, 1.44);
+        let hd = Vec3::new(0.02, 0.34, 1.50);
+        let partner_head = Vec3::new(0.0, 0.32, 1.48);
+        let dq_h = solve_arm_head_clearance_obj(sh, el, hd, partner_head, ARM_HEAD_CLEARANCE_RADIUS_M)
+            .expect("hand inside partner skull must produce clearance rotation");
+        let hd_new = sh.add(dq_h.rotate_vec(hd.sub(sh)));
+        assert!(hd_new.dist(partner_head) > hd.dist(partner_head) + 0.05);
+
+        // 3) Thigh-vs-torso clearance abducts a knee penetrating deep into partner's torso
+        let thg = Vec3::new(0.12, 0.0, 0.88);
+        let clf = Vec3::new(0.03, 0.32, 0.96);
+        let ta = Vec3::new(0.0, 0.34, 0.72);
+        let tb = Vec3::new(0.0, 0.34, 1.25);
+        let dq_l = solve_thigh_torso_clearance_obj(thg, clf, ta, tb, LEG_TORSO_CLEARANCE_RADIUS_M)
+            .expect("penetrating thigh must clear partner torso");
+        let clf_new = thg.add(dq_l.rotate_vec(clf.sub(thg)));
+        let (d_before, _, _) = closest_arm_to_torso_axis(thg.lerp(clf, 0.35), clf, ta, tb);
+        let (d_after, _, _) = closest_arm_to_torso_axis(thg.lerp(clf_new, 0.35), clf_new, ta, tb);
+        assert!(d_after > d_before + 0.05, "before={d_before:.3} after={d_after:.3}");
+
+        // 4) Distal penis depth clamp prevents enlarged 1.35x shaft from protruding out belly/skull
+        assert!((compute_distal_penis_scale_x(0.18, 0.22, true) - 1.0).abs() < 1e-4);
+        let clamped = compute_distal_penis_scale_x(0.28, 0.20, true);
+        assert!(clamped < 0.70 && clamped >= 0.22, "clamped={clamped}");
+
+        // 5) BackPlane clearance catches head behind wall/backrest and ignores points safely in front
+        let bp = BackPlaneProfile {
+            plane_point: Vec3::new(0.0, 1.0, 0.0),
+            outward: Vec3::new(0.0, -1.0, 0.0),
+            margin_m: 0.12,
+            max_push_m: 0.45,
+        };
+        assert!((compute_backplane_penetration(Vec3::new(0.0, 0.96, 1.4), bp, 0.12) - 0.08).abs() < 1e-4);
+        assert_eq!(compute_backplane_penetration(Vec3::new(0.0, 0.70, 1.4), bp, 0.12), 0.0);
+    }
+
+    #[test]
+    fn round2_multi_capsule_clears_buttocks_neck_head_on_waist_calves_and_foreplay_penis() {
+        // 1) Hand/fingers plunging into partner buttock/hip sphere get swept cleanly outside
+        let sh = Vec3::new(0.24, 0.0, 1.28);
+        let el = Vec3::new(0.22, 0.18, 1.05);
+        let hd = Vec3::new(0.14, 0.34, 0.94);
+        let tip = hd.add(hd.sub(el).normalize().scale(0.125));
+        let caps = [
+            CapsuleCol::sphere(Vec3::new(0.09, 0.38, 0.92), 0.155), // BM_R_Butt + curvy hip crest
+        ];
+        let (dq_ua, dq_fa) = solve_arm_multi_capsule_step_obj(
+            sh, el, hd, tip, &caps, Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.38, 1.1), 24.0, 20.0
+        ).expect("hand plunging into curvy glute must produce clearance");
+        let el1 = sh.add(dq_ua.rotate_vec(el.sub(sh)));
+        let tip1 = el1.add(dq_fa.rotate_vec(dq_ua.rotate_vec(tip.sub(el))));
+        assert!(tip1.dist(caps[0].a) > tip.dist(caps[0].a) + 0.03);
+
+        // 2) Hand slicing through partner neck/clavicle bridge during standing kiss gets cleared
+        let neck_caps = [
+            CapsuleCol::tapered(Vec3::new(0.0, 0.32, 1.32), Vec3::new(0.0, 0.32, 1.52), 0.095, 0.090, 0.0, 1.0),
+            CapsuleCol::tapered(Vec3::new(0.0, 0.32, 1.38), Vec3::new(0.17, 0.32, 1.35), 0.100, 0.095, 0.0, 1.0),
+        ];
+        let k_sh = Vec3::new(0.22, 0.0, 1.35);
+        let k_el = Vec3::new(0.16, 0.20, 1.36);
+        let k_hd = Vec3::new(0.06, 0.33, 1.39);
+        let k_tip = k_hd.add(Vec3::new(-0.10, 0.02, 0.04));
+        assert!(
+            solve_arm_multi_capsule_step_obj(
+                k_sh, k_el, k_hd, k_tip, &neck_caps, Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.32, 1.1), 24.0, 20.0
+            ).is_some(),
+            "hand slicing through partner neck/clavicle must clear"
+        );
+
+        // 3) Wrapped calf/ankle clipping partner thigh gets pushed outside cleanly
+        let leg_caps = [
+            CapsuleCol::tapered(Vec3::new(0.11, 0.30, 0.88), Vec3::new(0.12, 0.30, 0.44), 0.125, 0.085, 0.0, 0.95),
+        ];
+        let thg = Vec3::new(0.16, 0.02, 0.92);
+        let clf = Vec3::new(0.26, 0.24, 0.72);
+        let ft = Vec3::new(0.13, 0.31, 0.56);
+        let (dq_t, dq_c) = solve_leg_multi_capsule_obj(thg, clf, ft, &leg_caps, 18.0, 18.0)
+            .expect("calf/foot clipping partner thigh must clear");
+        assert!(dq_t.w.abs() < 0.9999 || dq_c.w.abs() < 0.9999);
+
+        // 4) Foreplay penis tuck fires when shaft pokes partner abdomen/pubis and ignores distant partners
+        assert!(should_tuck_foreplay_penis(
+            Vec3::new(0.0, 0.06, 0.92),
+            Vec3::new(0.0, 0.24, 0.94),
+            Vec3::new(0.0, 0.30, 0.90),
+            Vec3::new(0.0, 0.30, 1.38),
+        ));
+        assert!(!should_tuck_foreplay_penis(
+            Vec3::new(0.0, 0.06, 0.92),
+            Vec3::new(0.0, 0.22, 0.94),
+            Vec3::new(0.0, 0.75, 0.90),
+            Vec3::new(0.0, 0.75, 1.38),
+        ));
+    }
+
+    #[test]
+    fn round3_shoulder_pivot_clears_without_elbow_clamp_loss_and_blocks_belly_protrusion() {
+        // 1) Bent forearm + thumb grazing a curvy buttock clears via 3-DOF shoulder rotation
+        //    (including humeral axial twist) AND pure +Z elbow hinge — surviving `clamp_elbow_hinge_local`!
+        let sh = Vec3::new(0.24, 0.0, 1.28);
+        let el = Vec3::new(0.22, 0.18, 1.04);
+        let hd = Vec3::new(0.14, 0.35, 0.96);
+        let tip = hd.add(hd.sub(el).normalize().scale(0.125));
+        let thumb = Some(hd.add(Vec3::new(-0.04, 0.04, 0.03)));
+        let elbow_z = Vec3::new(1.0, 0.0, 0.0);
+        let caps = [CapsuleCol::sphere(Vec3::new(0.09, 0.38, 0.94), 0.135)];
+        let (dq_ua, dq_fa) = solve_arm_multi_capsule_r3(
+            sh,
+            el,
+            hd,
+            tip,
+            thumb,
+            elbow_z,
+            1.30, // muscular Jason a.json arm
+            &caps,
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(0.0, 0.38, 1.1),
+            15.0,
+            14.0,
+        )
+        .expect("arm with +R_limb flesh radius must clear curvy glute");
+        let ua_deg = 2.0 * dq_ua.w.abs().min(1.0).acos().to_degrees();
+        assert!(ua_deg > 3.0, "shoulder pivot must absorb lateral clearance (ua_deg={ua_deg:.1})");
+        let fa_deg = 2.0 * dq_fa.w.abs().min(1.0).acos().to_degrees();
+        if fa_deg > 0.5 {
+            let axis_after = dq_ua.rotate_vec(elbow_z).normalize();
+            let fa_axis = Vec3::new(dq_fa.x, dq_fa.y, dq_fa.z).normalize();
+            assert!(fa_axis.dot(axis_after).abs() > 0.98, "dq_fa must stay pure +Z hinge");
+        }
+
+        // 2) Enlarged 1.35x shaft (`true_len = 0.28 m`) at `max_allowed_len = 0.13 m` compresses
+        //    both Penis02 (0.18) and Penis01 (<=0.70) so glans never pokes out her lower abdomen!
+        let (p1_s, p2_s) = compute_penis_canal_scales(0.28, 0.13, true);
+        assert!(p1_s < 0.70 && p1_s >= 0.45, "p1_s={p1_s}");
+        assert!(p2_s <= 0.20, "p2_s={p2_s}");
+        let (p1_ok, p2_ok) = compute_penis_canal_scales(0.16, 0.20, true);
+        assert!((p1_ok - 1.0).abs() < 1e-4 && (p2_ok - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn round4_self_thigh_and_elbow_first_clearance_preserves_pure_z_hinge() {
+        // Forearm piercing actor's OWN curvy thigh (`is_self = true, check_ua = true`) must clear cleanly
+        // via elbow hinge + shoulder pivot without breaking local +Z elbow hinge alignment!
+        let sh = Vec3::new(0.18, 0.0, 0.22);
+        let el = Vec3::new(0.24, 0.16, 0.16);
+        let hd = Vec3::new(0.12, 0.34, 0.20);
+        let tip = hd.add(hd.sub(el).normalize().scale(0.120));
+        let elbow_z = Vec3::new(0.0, 0.0, 1.0);
+        let caps = [
+            CapsuleCol::self_tapered(
+                Vec3::new(0.11, 0.22, 0.14),
+                Vec3::new(0.18, 0.44, 0.34),
+                0.118,
+                0.085,
+                0.06,
+                0.96,
+                true,
+            ),
+        ];
+        let (dq_ua, dq_fa) = solve_arm_multi_capsule_r4(
+            sh,
+            el,
+            hd,
+            tip,
+            None,
+            elbow_z,
+            1.0,
+            &caps,
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(0.0, 0.60, 0.40),
+            13.0,
+            13.0,
+        )
+        .expect("Round 4 must clear forearm buried inside own curvy thigh");
+        let ua_deg = 2.0 * dq_ua.w.abs().min(1.0).acos().to_degrees();
+        let fa_deg = 2.0 * dq_fa.w.abs().min(1.0).acos().to_degrees();
+        assert!(ua_deg + fa_deg > 2.5, "must move arm out of own thigh (ua={ua_deg:.1}, fa={fa_deg:.1})");
+        if fa_deg > 0.5 {
+            let axis_after = dq_ua.rotate_vec(elbow_z).normalize();
+            let fa_axis = Vec3::new(dq_fa.x, dq_fa.y, dq_fa.z).normalize();
+            assert!(fa_axis.dot(axis_after).abs() > 0.98, "conjugated dq_fa must stay pure +Z hinge");
+        }
     }
 }

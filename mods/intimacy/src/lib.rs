@@ -612,6 +612,8 @@ fn start_scene(
         penis_bend_deg,
         oral_mouth_open,
         oral_role,
+        contact_mode,
+        depth_limit_m,
         clips,
     ) = {
         let Ok(guard) = packs().lock() else { return false };
@@ -661,6 +663,8 @@ fn start_scene(
             stage.penis_bend_deg,
             stage.oral_mouth_open,
             stage.oral_role,
+            stage.contact_mode,
+            stage.depth_limit_m,
             stage.clip.actors.clone(),
         )
     };
@@ -684,6 +688,8 @@ fn start_scene(
         penis_bend_deg,
         oral_mouth_open,
         oral_role,
+        contact_mode,
+        depth_limit_m,
         car_constraint,
         false,
     ) {
@@ -979,6 +985,8 @@ fn switch_stage(delta: isize) {
         penis_bend_deg,
         oral_mouth_open,
         oral_role,
+        contact_mode,
+        depth_limit_m,
         clips,
     ) = {
         let Ok(guard) = packs().lock() else { return };
@@ -1006,6 +1014,8 @@ fn switch_stage(delta: isize) {
             st.penis_bend_deg,
             st.oral_mouth_open,
             st.oral_role,
+            st.contact_mode,
+            st.depth_limit_m,
             st.clip.actors.clone(),
         )
     };
@@ -1021,6 +1031,8 @@ fn switch_stage(delta: isize) {
         penis_bend_deg,
         oral_mouth_open,
         oral_role,
+        contact_mode,
+        depth_limit_m,
         car_constraint,
         true,
     ) {
@@ -1238,6 +1250,7 @@ fn tick_frame() {
             return;
         }
         skeleton::advance_clock(dt, speed);
+        camera::update_collision_probe();
         if skeleton::take_cabin_auto_dirty() {
             if let Some((ped0, pos0, yaw0)) = skeleton::actor_world_transform(0) {
                 undress::update_locked_target(ped0, pos0, yaw0);
@@ -2114,6 +2127,14 @@ fn register_switches() {
         help: "Real-time 3D spring-damper physics on female MH_L_Butt, MH_R_Butt, and BM_pelvisRear bones.",
         get: skeleton::butt_physics_enabled,
         set: skeleton::set_butt_physics_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.auto_size_align",
+        label: "Auto Size & Clip Alignment",
+        help: "Live VICBBE/OBody-aware torso/limb clearance, vaginal/oral shaft aiming, and anti-protrusion depth guard.",
+        get: skeleton::auto_size_align_enabled,
+        set: skeleton::set_auto_size_align_enabled,
     });
     register(Switch {
         group: "Intimacy",
@@ -3010,6 +3031,8 @@ mod anchor_filter_tests {
                     penis_bend_deg: 0.0,
                     oral_mouth_open: 0.0,
                     oral_role: crate::pack::OralRole::None,
+                    contact_mode: crate::pack::ContactMode::Vaginal,
+                    depth_limit_m: 0.145,
                     clip: crate::pack::PanimClip { fps: 30.0, frame_count: 1, duration: 0.0, looping: true, actors: Vec::new() },
                 })
                 .collect();

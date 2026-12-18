@@ -8,7 +8,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 use crate::math::{Vec3, joaat32, pack_world_pos};
-use crate::rva::{entity_bone_world_pos, is_ped_live, is_valid_ptr};
+use crate::rva::{
+    WORLD_PROBE_FLAGS_MAP_AND_PROPS, entity_bone_world_pos, is_ped_live, is_valid_ptr, probe_world_ray,
+};
 
 /// `camFrame` offsets (verified in `bbc-mods/mods/first-person/src/lib.rs`).
 const F_RIGHT: usize = 0x00;
@@ -98,6 +100,7 @@ static ACTOR1_PED: AtomicUsize = AtomicUsize::new(0);
 static ORBIT_YAW: AtomicU32 = AtomicU32::new(0x3F49_0FDB); // ~0.785 rad (45 deg)
 static ORBIT_PITCH: AtomicU32 = AtomicU32::new(0x3E4C_CCCD); // ~0.20 rad
 static ORBIT_DIST: AtomicU32 = AtomicU32::new(0x3F93_3333); // 1.15 m default
+static CAM_COLLISION_DIST_BITS: AtomicU32 = AtomicU32::new(0x3F93_3333);
 static INDOORS: AtomicBool = AtomicBool::new(false);
 static CAM_FWD_X: AtomicU32 = AtomicU32::new(0);
 static CAM_FWD_Y: AtomicU32 = AtomicU32::new(0x3F80_0000); // (0, 1) default
@@ -153,6 +156,75 @@ pub fn mode() -> CamMode {
     CamMode::from_u8(MODE.load(Ordering::Relaxed))
 }
 
+#[inline]
+pub fn is_actor0_pov_active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+        && ENABLED.load(Ordering::Relaxed)
+        && mode() == CamMode::Actor0Pov
+}
+
+#[inline]
+pub fn is_actor1_pov_active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+        && ENABLED.load(Ordering::Relaxed)
+        && mode() == CamMode::Actor1Pov
+}
+
+/// Main-thread synchronous `WorldProbe` wall/furniture camera collision check.
+/// Runs safely on the script tick and publishes a smooth collision-clamped distance
+/// lock-free to `hook_propagate_frame` so `Orbit` and `CinematicSide` never clip through walls.
+pub fn update_collision_probe() {
+    if !ACTIVE.load(Ordering::Acquire) || !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    let m = mode();
+    if !matches!(m, CamMode::Orbit | CamMode::CinematicSide) {
+        return;
+    }
+    let anchor = Vec3::new(
+        f32::from_bits(ANCHOR_X.load(Ordering::Relaxed)),
+        f32::from_bits(ANCHOR_Y.load(Ordering::Relaxed)),
+        f32::from_bits(ANCHOR_Z.load(Ordering::Relaxed)),
+    );
+    let ayaw = f32::from_bits(ANCHOR_YAW.load(Ordering::Relaxed));
+    let look_center = crate::skeleton::scene_look_center()
+        .unwrap_or_else(|| Vec3::new(anchor.x, anchor.y, anchor.z - 0.15));
+
+    let (desired_pos, desired_dist) = match m {
+        CamMode::Orbit => {
+            let yaw = ayaw + f32::from_bits(ORBIT_YAW.load(Ordering::Relaxed));
+            let pitch = f32::from_bits(ORBIT_PITCH.load(Ordering::Relaxed));
+            let dist = f32::from_bits(ORBIT_DIST.load(Ordering::Relaxed));
+            let cp = pitch.cos();
+            let offset = Vec3::new(yaw.sin() * cp * dist, yaw.cos() * cp * dist, pitch.sin() * dist);
+            (look_center.add(offset), dist)
+        }
+        CamMode::CinematicSide => {
+            let scale = if INDOORS.load(Ordering::Relaxed) { 0.72 } else { 1.0 };
+            let side = Vec3::new(1.35 * scale, 0.35 * scale, 0.30 * scale).rotate_z(ayaw);
+            let d = side.len_sq().sqrt().max(0.45);
+            (look_center.add(side), d)
+        }
+        _ => return,
+    };
+
+    let target_dist = if let Some(hit) = probe_world_ray(look_center, desired_pos, WORLD_PROBE_FLAGS_MAP_AND_PROPS) {
+        let hit_d = hit.dist(look_center);
+        (hit_d - 0.16).clamp(0.42, desired_dist)
+    } else {
+        desired_dist
+    };
+
+    let prev = f32::from_bits(CAM_COLLISION_DIST_BITS.load(Ordering::Relaxed));
+    let next = if prev.is_finite() && prev > 0.25 && prev < 10.0 {
+        let alpha = if target_dist < prev { 0.55 } else { 0.16 };
+        prev + (target_dist - prev) * alpha
+    } else {
+        target_dist
+    };
+    CAM_COLLISION_DIST_BITS.store(next.clamp(0.42, desired_dist).to_bits(), Ordering::Release);
+}
+
 pub fn cycle_mode() -> CamMode {
     let next = mode().next();
     MODE.store(next as u8, Ordering::Relaxed);
@@ -182,6 +254,7 @@ pub fn set_scene(active: bool, anchor: Vec3, anchor_yaw: f32, actor0: usize, act
     if active {
         let default_dist: f32 = if indoors { 1.15 } else { 1.80 };
         ORBIT_DIST.store(default_dist.to_bits(), Ordering::Relaxed);
+        CAM_COLLISION_DIST_BITS.store(default_dist.to_bits(), Ordering::Release);
     }
     ACTIVE.store(active, Ordering::Release);
 }
@@ -243,7 +316,13 @@ pub extern "C" fn hook_propagate_frame(frame: usize) {
                     // LT-RT / IJKL / OP) — completely independent of Pipework's `MANDY [LT]` camera.
                     let yaw = ayaw + f32::from_bits(ORBIT_YAW.load(Ordering::Relaxed));
                     let pitch = f32::from_bits(ORBIT_PITCH.load(Ordering::Relaxed));
-                    let dist = f32::from_bits(ORBIT_DIST.load(Ordering::Relaxed));
+                    let raw_dist = f32::from_bits(ORBIT_DIST.load(Ordering::Relaxed));
+                    let probed_dist = f32::from_bits(CAM_COLLISION_DIST_BITS.load(Ordering::Acquire));
+                    let dist = if probed_dist.is_finite() && probed_dist >= 0.40 {
+                        raw_dist.min(probed_dist)
+                    } else {
+                        raw_dist
+                    };
                     let cp = pitch.cos();
                     let offset = Vec3::new(yaw.sin() * cp * dist, yaw.cos() * cp * dist, pitch.sin() * dist);
                     let mut pos = look_center.add(offset);
@@ -294,7 +373,14 @@ pub extern "C" fn hook_propagate_frame(frame: usize) {
                 CamMode::CinematicSide => {
                     let scale = if indoors { 0.72 } else { 1.0 };
                     let side = Vec3::new(1.35 * scale, 0.35 * scale, 0.30 * scale).rotate_z(ayaw);
-                    let mut pos = look_center.add(side);
+                    let side_len = side.len_sq().sqrt().max(0.45);
+                    let probed_dist = f32::from_bits(CAM_COLLISION_DIST_BITS.load(Ordering::Acquire));
+                    let eff_len = if probed_dist.is_finite() && probed_dist >= 0.40 {
+                        side_len.min(probed_dist)
+                    } else {
+                        side_len
+                    };
+                    let mut pos = look_center.add(side.scale(eff_len / side_len));
                     pos.z = pos.z.clamp(anchor.z - 0.55, anchor.z + 1.25);
                     unsafe { write_cam_frame(frame, pos, look_center, 42.0, 0.08) };
                 }

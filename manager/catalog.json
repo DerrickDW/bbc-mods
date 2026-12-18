@@ -1,5 +1,5 @@
 {
-  "version": "0.7.53",
+  "version": "0.7.54",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -219,7 +219,7 @@
     {
       "id": "salon-plus",
       "name": "Salon Plus — Retain Hairstyles & Makeup + All Styles at Every Salon",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "tag": "WARDROBE",
       "always_on": false,
       "description": "Standalone universal plugin (mods/salon_plus.dll) that retains your salon and Body Studio hairstyles, hair colors, facial hair, and makeup after sleeping, showering, freshening up, or using 'Get Dressed', and unlocks all hairstyles, hair colors, makeup, and facial hair styles offered across the map at every salon, hair salon, and barbershop.",
@@ -281,7 +281,7 @@
     {
       "id": "intimacy",
       "name": "VISF — VI Sex Framework (WIP)",
-      "version": "0.1.17",
+      "version": "0.1.18",
       "tag": "WIP",
       "always_on": false,
       "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for an Xbox title supporting BOTH playable protagonists (Jason & Lucia — including Jason <-> Lucia mutual intimacy & Character-Swapped Mandy & Vicki; standalone repo: github.com/fxceless/VISF). NEW in v0.1.13: (1) Native Jack of Hearts Strip Club Job (Lucia, Mandy & Vicki): clock in via native 3-choice modal (Work Outfit / Keep Current Outfit), clear ambient pole dancers, unlock the main stage as a solid standable & jumpable surface, snap seamlessly to the real brass stage poles from any angle with 9 grounded native pole moves, draw off-stage patrons throwing native 3D flying cash bills & real wallet cash tips, and offer Private Dances with immersive fade-to-black teleport to real 2F VIP booths, lap dances, optional VISF happy endings, and fade-back return. (2) Car Sex Refinements: fixed car hood alignment, seated driver positioning, and cabin roof/backseat clearance across vehicle sizes. Also includes Jason <-> Lucia Mutual Intimacy, Club & Street Flirting ('Rizz'), Pester v2 (50 Unique Women + 50 AI Portraits), Lucia Street Escort & Street Twerk, Playable Lucia Support (6 story male contacts, Fappages & Pester Men's Editions, skin-tone male genitals, 42-slot strip, Character-Swapped Mandy/Vicki anatomy), Jason's Mandy (Pipework + Bootycall), 10 female Fappages escorts, Real Crib Furniture across 15 safehouses, Public Walls, Parked Car Sex & Open Pickup Truck Beds, customizable KB+M & controller keybinds, and 135 paired positions across 14 .panim packs. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. 1-CLICK PATCHERS BELOW: Apply Pester & Fappages UI Patch + Apply Mandy Areola Patch.",
