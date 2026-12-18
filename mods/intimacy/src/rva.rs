@@ -1341,6 +1341,153 @@ pub fn check_bytes(addr: usize, expected: &[u8]) -> bool {
     slice == expected
 }
 
+fn is_committed_exec(addr: usize, len: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
+        PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
+    };
+    const EXEC_MASK: u32 =
+        PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    let Some(end) = addr.checked_add(len) else {
+        return false;
+    };
+    if !is_valid_ptr(addr) {
+        return false;
+    }
+    let mut mbi = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
+    let got = unsafe {
+        VirtualQuery(
+            addr as *const std::ffi::c_void,
+            mbi.as_mut_ptr(),
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    if got == 0 {
+        return false;
+    }
+    let mbi = unsafe { mbi.assume_init() };
+    let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
+    mbi.State == MEM_COMMIT
+        && (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0
+        && (mbi.Protect & EXEC_MASK) != 0
+        && region_end >= end
+}
+
+fn is_committed_read(addr: usize, len: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
+        PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE,
+        PAGE_WRITECOPY, VirtualQuery,
+    };
+    const READ_MASK: u32 = PAGE_READONLY
+        | PAGE_READWRITE
+        | PAGE_WRITECOPY
+        | PAGE_EXECUTE_READ
+        | PAGE_EXECUTE_READWRITE
+        | PAGE_EXECUTE_WRITECOPY;
+    let Some(end) = addr.checked_add(len) else {
+        return false;
+    };
+    if !is_valid_ptr(addr) {
+        return false;
+    }
+    let mut mbi = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
+    let got = unsafe {
+        VirtualQuery(
+            addr as *const std::ffi::c_void,
+            mbi.as_mut_ptr(),
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    if got == 0 {
+        return false;
+    }
+    let mbi = unsafe { mbi.assume_init() };
+    let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
+    mbi.State == MEM_COMMIT
+        && (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0
+        && (mbi.Protect & READ_MASK) != 0
+        && region_end >= end
+}
+
+/// Detects whether `addr` already holds a valid external detour placed by another mod or launcher
+/// (e.g. `protagonist-swap-mod` on `ReqApply`, or `larp-amd` / `PalmHook` / `Viper` / `x3GPS` on
+/// `Native::GET_GAME_TIMER`) so `verify_all_entries` accepts it and `bbc_mods::host::detour` can
+/// chain cleanly ahead of it instead of aborting VISF initialization.
+pub fn detect_external_detour_kind(addr: usize) -> Option<(&'static str, usize)> {
+    const ABS_JMP: [u8; 6] = [0xFF, 0x25, 0, 0, 0, 0];
+    if !is_committed_exec(addr, 5) {
+        return None;
+    }
+    let cur5 = unsafe { std::slice::from_raw_parts(addr as *const u8, 5) };
+    // 1) 5-byte `E9 <rel32>` jump to committed executable memory.
+    if cur5[0] == 0xE9 {
+        let rel = i32::from_le_bytes([cur5[1], cur5[2], cur5[3], cur5[4]]);
+        let dest = (addr + 5).wrapping_add_signed(rel as isize);
+        if dest == addr || !is_committed_exec(dest, 1) {
+            return None;
+        }
+        if is_committed_exec(dest, 14) {
+            let hdr = unsafe { std::slice::from_raw_parts(dest as *const u8, 14) };
+            if hdr[0..6] == ABS_JMP {
+                let inner = u64::from_le_bytes(hdr[6..14].try_into().ok()?) as usize;
+                if inner == dest || !is_committed_exec(inner, 1) {
+                    return None;
+                }
+            }
+        }
+        return Some(("E9 rel32", dest));
+    }
+    // 2) `FF 25 00 00 00 00 <u64>` (14-byte abs indirect) or `FF 25 <rip32>` (6-byte RIP indirect).
+    if cur5[0] == 0xFF && cur5[1] == 0x25 && is_committed_exec(addr, 6) {
+        let cur6 = unsafe { std::slice::from_raw_parts(addr as *const u8, 6) };
+        let disp = i32::from_le_bytes([cur6[2], cur6[3], cur6[4], cur6[5]]);
+        if disp == 0 {
+            if is_committed_exec(addr, 14) {
+                let cur14 = unsafe { std::slice::from_raw_parts(addr as *const u8, 14) };
+                let dest = u64::from_le_bytes(cur14[6..14].try_into().ok()?) as usize;
+                if dest != addr && is_committed_exec(dest, 1) {
+                    return Some(("FF25 abs", dest));
+                }
+            }
+        } else {
+            let slot_addr = (addr + 6).wrapping_add_signed(disp as isize);
+            if is_committed_read(slot_addr, 8) {
+                let dest = unsafe { (slot_addr as *const u64).read_unaligned() } as usize;
+                if dest != addr && is_committed_exec(dest, 1) {
+                    return Some(("FF25 rip", dest));
+                }
+            }
+        }
+    }
+    // 3) 12-byte `48 B8 <u64> FF E0` (`mov rax, imm64; jmp rax`).
+    if cur5[0] == 0x48 && cur5[1] == 0xB8 && is_committed_exec(addr, 12) {
+        let cur12 = unsafe { std::slice::from_raw_parts(addr as *const u8, 12) };
+        if cur12[10] == 0xFF && cur12[11] == 0xE0 {
+            let dest = u64::from_le_bytes(cur12[2..10].try_into().ok()?) as usize;
+            if dest != addr && is_committed_exec(dest, 1) {
+                return Some(("mov rax; jmp rax", dest));
+            }
+        }
+    }
+    // 4) 2-byte `EB F9` hotpatch short jump back 5 bytes to `E9 <rel32>`.
+    if cur5[0] == 0xEB && cur5[1] == 0xF9 {
+        if let Some(jump_site) = addr.checked_sub(5)
+            && is_committed_exec(jump_site, 5)
+        {
+            let pre5 = unsafe { std::slice::from_raw_parts(jump_site as *const u8, 5) };
+            if pre5[0] == 0xE9 {
+                let rel = i32::from_le_bytes([pre5[1], pre5[2], pre5[3], pre5[4]]);
+                let dest = addr.wrapping_add_signed(rel as isize);
+                if dest != addr && dest != jump_site && is_committed_exec(dest, 1) {
+                    return Some(("EB F9 hotpatch", dest));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Checks all required entry-byte signatures before installing any hook.
 /// (`aud_speech_line_play_q` is checked separately because diagnostics builds of `apps/larp` may hook it.)
 pub fn verify_all_entries(b: usize) -> Result<(), String> {
@@ -1446,9 +1593,8 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("UIItemCreator::CreateAndInsertUIItem", RVA_UI_ITEM_CREATOR_CREATE_ITEM, ENTRY_UI_ITEM_CREATOR_CREATE_ITEM),
         ("UIItemCreator::ClearUIItems", RVA_UI_ITEM_CREATOR_CLEAR_ITEMS, ENTRY_UI_ITEM_CREATOR_CLEAR_ITEMS),
         ("GetUIContainerInterfaceId", RVA_UI_GET_CONTAINER_IFACE_ID, ENTRY_UI_GET_CONTAINER_IFACE_ID),
-        // Note: `UIScriptEventMgr::PushEvent` (`0x01B9_6760`) may already carry `wardrobe.rs`'s 14-byte
-        // `FF 25 00 00 00 00 <addr>` detour; `lib.rs::install_or_chain_detour` verifies either pristine
-        // entry bytes or a valid `FF 25` jump and chains cleanly onto it.
+        // Note: `UIScriptEventMgr::PushEvent` (`0x01B9_6760`) may already carry `wardrobe.rs`'s
+        // detour or an external mod's jump; `bbc_mods::host::detour` chains cleanly ahead of it.
         ("parStructure::RegisterStatic", RVA_PAR_REGISTER_STATIC, ENTRY_PAR_REGISTER_STATIC),
         ("CreateParDataModelNode", RVA_CREATE_PAR_DATAMODEL_NODE, ENTRY_CREATE_PAR_DATAMODEL_NODE),
         ("CParDataModelNode::Bind", RVA_PAR_DATAMODEL_BIND, ENTRY_PAR_DATAMODEL_BIND),
@@ -1586,10 +1732,41 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("GetPedCzHash", RVA_GET_PED_CZ_HASH, ENTRY_GET_PED_CZ_HASH),
         ("SetCzGroupAlerted", RVA_SET_CZ_GROUP_ALERTED, ENTRY_SET_CZ_GROUP_ALERTED),
     ];
+    let mut pristine_count = 0usize;
+    let mut external_detours: Vec<(&str, usize, &str, usize)> = Vec::new();
     for &(name, rva, expected) in table {
-        if !check_bytes(b + rva, expected) {
-            return Err(format!("{name} at +{rva:#x} prologue mismatch"));
+        let addr = b + rva;
+        if check_bytes(addr, expected) {
+            pristine_count += 1;
+        } else if let Some((kind, dest)) = detect_external_detour_kind(addr) {
+            external_detours.push((name, rva, kind, dest));
+        } else {
+            let show_len = expected.len().min(16);
+            let found = if is_committed_read(addr, show_len) {
+                unsafe { std::slice::from_raw_parts(addr as *const u8, show_len) }.to_vec()
+            } else {
+                Vec::new()
+            };
+            return Err(format!(
+                "{name} at +{rva:#x} prologue mismatch (found={found:02x?}, expected={:02x?})",
+                &expected[..show_len]
+            ));
         }
+    }
+    // Build-identity safety rail: even if an unrelated binary somehow contained valid jump
+    // instructions, build 1.0.2.1 must still match exact pristine prologues on the vast majority
+    // of the table.
+    if pristine_count * 2 < table.len() {
+        return Err(format!(
+            "too few pristine 1.0.2.1 prologues ({pristine_count}/{}, {} externally detoured)",
+            table.len(),
+            external_detours.len()
+        ));
+    }
+    for (name, rva, kind, dest) in external_detours {
+        tracing::info!(
+            "intimacy: {name} (+{rva:#x}) already externally detoured ({kind} -> {dest:#x}); will chain cleanly"
+        );
     }
     SPEECH_API_VERIFIED.store(true, Ordering::Release);
     Ok(())
@@ -2235,7 +2412,8 @@ pub fn vehicle_num_seats(veh: usize) -> Option<u32> {
     if b == 0 || !is_vehicle_live(veh) {
         return None;
     }
-    if !check_bytes(b + RVA_VEH_GET_NUM_SEATS, ENTRY_VEH_GET_NUM_SEATS) {
+    let addr = b + RVA_VEH_GET_NUM_SEATS;
+    if !check_bytes(addr, ENTRY_VEH_GET_NUM_SEATS) && detect_external_detour_kind(addr).is_none() {
         return None;
     }
     let f: unsafe extern "system" fn(usize) -> u32 =
@@ -5838,5 +6016,91 @@ pub fn remove_scenario_blocking_area_native(handle: i32) {
         let remove_area: unsafe extern "win64" fn(i32) =
             std::mem::transmute(b + RVA_REMOVE_SCENARIO_BLOCKING_AREA);
         remove_area(handle);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, PAGE_NOACCESS, VirtualAlloc, VirtualProtect,
+    };
+
+    #[test]
+    fn detects_all_supported_external_detour_shapes_and_rejects_garbage() {
+        let page = unsafe {
+            VirtualAlloc(std::ptr::null(), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE)
+        };
+        assert!(!page.is_null());
+        let base = page as usize;
+
+        unsafe {
+            // Executable dummy destination (`ret`) at +0x800.
+            let dest = base + 0x800;
+            *(dest as *mut u8) = 0xC3;
+
+            // 1) E9 rel32 at +0x100 -> +0x800.
+            let t_e9 = base + 0x100;
+            let rel = i32::try_from(dest as i64 - (t_e9 + 5) as i64).unwrap();
+            *(t_e9 as *mut u8) = 0xE9;
+            std::ptr::copy_nonoverlapping(rel.to_le_bytes().as_ptr(), (t_e9 + 1) as *mut u8, 4);
+            assert_eq!(detect_external_detour_kind(t_e9), Some(("E9 rel32", dest)));
+
+            // 2) FF 25 00 00 00 00 <u64> at +0x200 -> +0x800.
+            let t_ff25 = base + 0x200;
+            std::ptr::copy_nonoverlapping([0xFF, 0x25, 0, 0, 0, 0].as_ptr(), t_ff25 as *mut u8, 6);
+            std::ptr::copy_nonoverlapping((dest as u64).to_le_bytes().as_ptr(), (t_ff25 + 6) as *mut u8, 8);
+            assert_eq!(detect_external_detour_kind(t_ff25), Some(("FF25 abs", dest)));
+
+            // 3) FF 25 <rip32> at +0x300 reading pointer slot at +0x380 -> +0x800.
+            let t_rip = base + 0x300;
+            let slot = base + 0x380;
+            (slot as *mut u64).write_unaligned(dest as u64);
+            let disp = i32::try_from(slot as i64 - (t_rip + 6) as i64).unwrap();
+            *(t_rip as *mut u8) = 0xFF;
+            *((t_rip + 1) as *mut u8) = 0x25;
+            std::ptr::copy_nonoverlapping(disp.to_le_bytes().as_ptr(), (t_rip + 2) as *mut u8, 4);
+            assert_eq!(detect_external_detour_kind(t_rip), Some(("FF25 rip", dest)));
+
+            // 4) 48 B8 <u64> FF E0 at +0x400 -> +0x800.
+            let t_mov = base + 0x400;
+            *(t_mov as *mut u8) = 0x48;
+            *((t_mov + 1) as *mut u8) = 0xB8;
+            std::ptr::copy_nonoverlapping((dest as u64).to_le_bytes().as_ptr(), (t_mov + 2) as *mut u8, 8);
+            *((t_mov + 10) as *mut u8) = 0xFF;
+            *((t_mov + 11) as *mut u8) = 0xE0;
+            assert_eq!(detect_external_detour_kind(t_mov), Some(("mov rax; jmp rax", dest)));
+
+            // 5) EB F9 hotpatch at +0x505 -> E9 at +0x500 -> +0x800.
+            let pre = base + 0x500;
+            let t_hot = base + 0x505;
+            let hrel = i32::try_from(dest as i64 - (pre + 5) as i64).unwrap();
+            *(pre as *mut u8) = 0xE9;
+            std::ptr::copy_nonoverlapping(hrel.to_le_bytes().as_ptr(), (pre + 1) as *mut u8, 4);
+            *(t_hot as *mut u8) = 0xEB;
+            *((t_hot + 1) as *mut u8) = 0xF9;
+            assert_eq!(detect_external_detour_kind(t_hot), Some(("EB F9 hotpatch", dest)));
+
+            // 6) Normal non-detour prologue at +0x600 must NOT match.
+            let t_norm = base + 0x600;
+            std::ptr::copy_nonoverlapping(ENTRY_REQ_APPLY.as_ptr(), t_norm as *mut u8, ENTRY_REQ_APPLY.len());
+            assert_eq!(detect_external_detour_kind(t_norm), None);
+
+            // 7) E9 jumping to unmapped/invalid target must NOT match.
+            let t_bad_e9 = base + 0x700;
+            *(t_bad_e9 as *mut u8) = 0xE9;
+            std::ptr::copy_nonoverlapping(0x7000_0000i32.to_le_bytes().as_ptr(), (t_bad_e9 + 1) as *mut u8, 4);
+            assert_eq!(detect_external_detour_kind(t_bad_e9), None);
+
+            // 8) FF 25 pointing to NOACCESS page must NOT match.
+            let noacc = VirtualAlloc(std::ptr::null(), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+            assert!(!noacc.is_null());
+            let mut old = 0u32;
+            VirtualProtect(noacc, 0x1000, PAGE_NOACCESS, &mut old);
+            let t_noacc = base + 0x740;
+            std::ptr::copy_nonoverlapping([0xFF, 0x25, 0, 0, 0, 0].as_ptr(), t_noacc as *mut u8, 6);
+            std::ptr::copy_nonoverlapping((noacc as u64).to_le_bytes().as_ptr(), (t_noacc + 6) as *mut u8, 8);
+            assert_eq!(detect_external_detour_kind(t_noacc), None);
+        }
     }
 }

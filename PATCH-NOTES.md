@@ -1,3 +1,17 @@
+## BBC Mods v0.7.56 + BBC Mod Manager v0.3.56 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.19 & Universal Payload (`bbc_mods.dll`)
+- **Fixed VISF Aborting Hook Installation (`0/46` Hooks) When Another Launcher or Mod Already Detoured a Shared Function (Fixes `VISF#17`, `VISF#22`, `VISF#25`):**
+  - Updated `verify_all_entries`, `verify_prompt_prologues`, and `vehicle_num_seats` to accept recognized external detours on shared game functions — such as **`ReqApply` (`+0x27782f0`)** hooked by standalone character-swap / Vicki mods in `mods\` or **`Native::GET_GAME_TIMER` (`+0x3e85810`)** hooked by `larp-amd` (`route.rs`) and third-party native-hook plugins — and chain cleanly instead of aborting all 46 VISF hooks, while keeping a `>= 50%` pristine-entry build-identity guardrail and logging `found=[..]` vs `expected=[..]` bytes on real mismatches.
+  - Expanded universal loader external-detour chaining (`payload/src/larp_loader.rs`) with `FF 25 [rip+disp32]` indirect-jump chaining (without mutating the external pointer slot), `EB F9` hotpatch chaining, and `PAGE_GUARD | PAGE_NOACCESS` memory-query safety alongside existing `E9`, `FF 25 [rip+0]`, and `mov rax; jmp rax` chaining.
+  - Unified `UIScriptEventMgr::PushEvent` onto the shared `bbc_mods::host::detour` chain path and fixed the hook-abort log total (`0/46`).
+  - Unit-tested and live-verified in-game on **VODKA** both clean and with simulated pre-hooks on `Native::GET_GAME_TIMER` and `ReqApply`.
+
+### BBC Mod Manager v0.3.56
+- Updated built-in catalog (`v0.7.56`) and universal DLL bundle for **VISF v0.1.19**.
+
+---
+
 ## BBC Mods v0.7.55 + BBC Mod Manager v0.3.55 — Patch Notes
 
 ### VI CBBE — Body Studio & VI OBody v1.4.4 (`mods/vi_body.dll`)

@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::gamepad;
 use crate::keybinds::PadBind;
 use crate::math::joaat32 as joaat;
-use crate::rva::{BASE, check_bytes, is_valid_ptr, rd};
+use crate::rva::{BASE, check_bytes, detect_external_detour_kind, is_valid_ptr, rd};
 
 // Verified game_scarlett_master.exe (1.0.2.1) CUiPrompt RVAs & prologues (live-proven in `mod-burglary`).
 const RVA_PROMPT_SYSTEM_PTR: usize = 0x09E2_5800;
@@ -337,10 +337,16 @@ fn verify_prompt_prologues(base: usize) -> bool {
     ];
     let mut ok = true;
     for &(name, rva, expected) in checks {
-        if !check_bytes(base + rva, expected) {
-            tracing::error!("intimacy::prompt: prologue mismatch at {name} (+{rva:#x})");
-            ok = false;
+        let addr = base + rva;
+        if check_bytes(addr, expected) {
+            continue;
         }
+        if let Some((kind, dest)) = detect_external_detour_kind(addr) {
+            tracing::info!("intimacy::prompt: {name} (+{rva:#x}) externally detoured ({kind} -> {dest:#x}); accepting");
+            continue;
+        }
+        tracing::error!("intimacy::prompt: prologue mismatch at {name} (+{rva:#x})");
+        ok = false;
     }
     ok
 }
