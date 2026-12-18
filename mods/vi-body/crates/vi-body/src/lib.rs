@@ -30,7 +30,7 @@ mod wardrobe_studio;
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 use std::time::Instant;
 
@@ -47,10 +47,154 @@ struct AppliedPedState {
     first_seen_ms: u64,
     last_skintone_sync_ms: u64,
     last_bodyhair_sync_ms: u64,
+    last_groom_sync_ms: u64,
     hair_pending_stream: bool,
     hair_last_check_ms: u64,
     hair_outfit_sig: u64,
     hair_retry_count: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PedComposerDelta {
+    tier_changed: bool,
+    skin_changed: bool,
+    hair_changed: bool,
+    app_changed: bool,
+}
+
+/// Evaluates whether a story ped's tracked `tier` / `BodyDetails` require a clothing-composer
+/// refresh, separating render-hook properties (`tier`, `skin_overlay_sig`, `appearance_sig`,
+/// `eyebrow_color`) from piece-level 3D body-hair changes (`pubic_hair_*`, `armpit_hair_*`,
+/// `chest/arm/leg/full_body_hair_removed`).
+///
+/// On first sight (`next.tier == u32::MAX` or `next.details_bits == u64::MAX`), the ped's own
+/// native spawn compose already ran with our render-hook globals (populated in `bbc_mod_init`
+/// before any ped spawns). Seeding render-hook signatures immediately prevents firing a redundant
+/// `DYNAMIC_OUTFIT_XX` clothing request on freshly spawned freeroam, companion, or Safehouse
+/// Wardrobe preview peds, while keeping any non-default piece-level body-hair change pending
+/// until `allow_composer` permits applying it.
+fn evaluate_ped_composer_delta(
+    next: &mut AppliedPedState,
+    want_tier: u32,
+    want_details: BodyDetails,
+    in_wardrobe: bool,
+) -> PedComposerDelta {
+    let tier_changed = if next.tier == u32::MAX {
+        next.tier = want_tier;
+        false
+    } else {
+        next.tier != want_tier
+    };
+
+    let (skin_changed, hair_changed, app_changed) = if next.details_bits == u64::MAX {
+        if in_wardrobe {
+            // Inside Safehouse Wardrobe, never auto-trigger `put_pieces_atomic` on a freshly
+            // spawned preview ped (not even when tabbing through Body Studio without editing).
+            next.details_bits = want_details.pack_u64();
+            next.facepaint_bits = want_details.pack_facepaint_u32();
+            next.appearance_bits = want_details.pack_appearance_u32();
+            (false, false, false)
+        } else {
+            let mut seeded = want_details;
+            seeded.pubic_hair_style = body_core::PubicHairStyle::Default;
+            seeded.pubic_hair_color = body_core::HairColorChoice::MatchHead;
+            seeded.armpit_hair_style = body_core::ArmpitHairStyle::Default;
+            seeded.armpit_hair_color = body_core::HairColorChoice::MatchHead;
+            seeded.chest_hair_removed = false;
+            seeded.arm_hair_removed = false;
+            seeded.leg_hair_removed = false;
+            seeded.full_body_hair_removed = false;
+            next.details_bits = seeded.pack_u64();
+            next.facepaint_bits = seeded.pack_facepaint_u32();
+            next.appearance_bits = seeded.pack_appearance_u32();
+            (false, seeded.body_hair_sig() != want_details.body_hair_sig(), false)
+        }
+    } else {
+        let prev_d = BodyDetails::unpack_all(
+            next.details_bits,
+            if next.facepaint_bits == u32::MAX {
+                0
+            } else {
+                next.facepaint_bits
+            },
+            if next.appearance_bits == u32::MAX {
+                0
+            } else {
+                next.appearance_bits
+            },
+        );
+        (
+            prev_d.skin_overlay_sig() != want_details.skin_overlay_sig(),
+            prev_d.body_hair_sig() != want_details.body_hair_sig(),
+            prev_d.appearance_sig() != want_details.appearance_sig(),
+        )
+    };
+
+    PedComposerDelta {
+        tier_changed,
+        skin_changed,
+        hair_changed,
+        app_changed,
+    }
+}
+
+/// Decides whether live slider/detail/eye/tier/body-hair delta refreshes (`tier_changed`,
+/// `skin_changed`, `hair_changed`, `app_changed`) may submit a clothing-composer request.
+///
+/// - Inside Safehouse Wardrobe (`in_wardrobe == true`): NEVER touches `player_ped` (`is_player == true`),
+///   because calling `put_pieces_atomic` on `player_ped` while Wardrobe is open submits an out-of-band
+///   `DYNAMIC_OUTFIT_XX` request (`0x1427782F0`) that desyncs Wardrobe's `ShopController` / `CInventory`
+///   and locks `Save Outfit` (`"Current outfit can't be saved"`). Live edits run strictly on the
+///   onscreen Wardrobe preview clone ped (`!is_player && player_slot == Some(slot)`) while on the
+///   `Body Studio` tab, and flush onto `player_ped` in one clean atomic request once Wardrobe closes.
+/// - Outside Wardrobe (`!in_wardrobe`): `true` for all eligible settled story peds (`eligible &&
+///   ped_settled`) so both the player ped and companion/cutscene protagonist peds stay synced.
+#[inline]
+fn should_allow_live_edit_composer(
+    in_wardrobe: bool,
+    on_body_tab: bool,
+    is_player: bool,
+    player_slot: Option<CharacterSlot>,
+    slot: CharacterSlot,
+    eligible: bool,
+    ped_settled: bool,
+) -> bool {
+    if in_wardrobe {
+        on_body_tab && !is_player && player_slot == Some(slot)
+    } else {
+        eligible && ped_settled
+    }
+}
+
+/// Decides whether strictly `IsBodySlot == 1` persistence (`SLOT_SKINTONE`, male body-hair
+/// removal, pubic/armpit hair drift, and active Safehouse Wardrobe grooming protection) may run.
+///
+/// - Inside Safehouse Wardrobe (`in_wardrobe == true`): runs ONLY on the onscreen Wardrobe preview
+///   clone ped (`!is_player && player_slot == Some(slot)`), keeping `player_ped` 100% untouched by
+///   `put_pieces_atomic` so native `CInventory` ownership checks and `Save Outfit` always succeed
+///   while Skin Tone, Hair, Beard, Makeup, Brows, Lashes, Nails, Teeth, and Body Hair never revert
+///   onscreen while browsing or equipping clothes.
+/// - Outside Wardrobe (`!in_wardrobe`): runs on all settled eligible story peds (including
+///   `player_ped`), immediately syncing committed Body Studio edits, Skin Tone, and Body Hair on
+///   Wardrobe exit and New Game loads.
+#[inline]
+fn should_allow_body_slot_persist(
+    in_wardrobe: bool,
+    is_player: bool,
+    player_slot: Option<CharacterSlot>,
+    slot: CharacterSlot,
+    eligible: bool,
+    ped_settled: bool,
+    native_req_settled: bool,
+) -> bool {
+    if !ped_settled || !native_req_settled {
+        return false;
+    }
+    if in_wardrobe {
+        !is_player && player_slot == Some(slot)
+    } else {
+        eligible
+    }
 }
 
 static INIT_ONCE: Once = Once::new();
@@ -61,6 +205,7 @@ static LAST_HOT_RELOAD_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_PED_SCAN_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_APPLIED_GEN: AtomicU64 = AtomicU64::new(0);
 static LAST_PLAYER_PED: AtomicUsize = AtomicUsize::new(0);
+static PREV_IN_WARDROBE: AtomicBool = AtomicBool::new(false);
 static APPLIED_PEDS: OnceLock<Mutex<HashMap<(usize, u32), AppliedPedState>>> = OnceLock::new();
 
 pub(crate) fn now_ms() -> u64 {
@@ -119,6 +264,21 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
     wardrobe_studio::tick(now);
     obody_ui::tick(now);
 
+    // 2b. Track Safehouse Wardrobe open/close transitions at 60 Hz on the script thread so
+    // `WardrobeGroomGuard` snapshots the player's untouched pre-Wardrobe grooming pieces before
+    // any clothing preview can revert them.
+    let cur_in_wardrobe = wardrobe_studio::in_wardrobe();
+    let prev_in_wardrobe = PREV_IN_WARDROBE.swap(cur_in_wardrobe, Ordering::AcqRel);
+    if cur_in_wardrobe != prev_in_wardrobe {
+        if cur_in_wardrobe {
+            if let Some(pslot) = rva::local_player_ped().and_then(rva::identify_ped) {
+                hair_makeup::on_wardrobe_opened(pslot);
+            }
+        } else {
+            hair_makeup::on_wardrobe_closed(now);
+        }
+    }
+
     let cur_gen = state::generation();
     let dirty = LAST_APPLIED_GEN.swap(cur_gen, Ordering::AcqRel) != cur_gen;
     let scan_due = now.saturating_sub(LAST_PED_SCAN_MS.load(Ordering::Relaxed)) >= 150;
@@ -151,6 +311,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
         let player = rva::local_player_ped();
         let player_slot = player.and_then(rva::identify_ped);
         let in_wardrobe = wardrobe_studio::in_wardrobe();
+        let on_body_tab = wardrobe_studio::on_body_tab();
         let cur_player_ptr = player.unwrap_or(0);
         if cur_player_ptr != 0 {
             let prev_player_ptr = LAST_PLAYER_PED.swap(cur_player_ptr, Ordering::AcqRel);
@@ -224,6 +385,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                 first_seen_ms: now,
                 last_skintone_sync_ms: 0,
                 last_bodyhair_sync_ms: 0,
+                last_groom_sync_ms: 0,
                 hair_pending_stream: false,
                 hair_last_check_ms: 0,
                 hair_outfit_sig: 0,
@@ -286,45 +448,12 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                 let want_fp_bits = want_details.pack_facepaint_u32();
                 let want_app_bits = want_details.pack_appearance_u32();
 
-                let tier_changed = if next.tier == u32::MAX
-                    && matches!(want_tier, morphs::TIER_PASSTHROUGH | morphs::TIER_SMOOTH)
-                {
-                    next.tier = want_tier;
-                    false
-                } else {
-                    next.tier != want_tier
-                };
-
-                let (skin_changed, hair_changed, app_changed) = if next.details_bits == u64::MAX {
-                    let s = want_details.skin_overlay_sig() != 0;
-                    let h = want_details.body_hair_sig() != 0;
-                    let a = want_details.appearance_sig() != 0;
-                    if !s && !h && !a {
-                        next.details_bits = want_bits;
-                        next.facepaint_bits = want_fp_bits;
-                        next.appearance_bits = want_app_bits;
-                    }
-                    (s, h, a)
-                } else {
-                    let prev_d = BodyDetails::unpack_all(
-                        next.details_bits,
-                        if next.facepaint_bits == u32::MAX {
-                            0
-                        } else {
-                            next.facepaint_bits
-                        },
-                        if next.appearance_bits == u32::MAX {
-                            0
-                        } else {
-                            next.appearance_bits
-                        },
-                    );
-                    (
-                        prev_d.skin_overlay_sig() != want_details.skin_overlay_sig(),
-                        prev_d.body_hair_sig() != want_details.body_hair_sig(),
-                        prev_d.appearance_sig() != want_details.appearance_sig(),
-                    )
-                };
+                let PedComposerDelta {
+                    tier_changed,
+                    skin_changed,
+                    hair_changed,
+                    app_changed,
+                } = evaluate_ped_composer_delta(&mut next, want_tier, want_details, in_wardrobe);
 
                 if hair_changed {
                     next.hair_retry_count = 0;
@@ -338,29 +467,72 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                 } else {
                     None
                 };
-                // Give newly spawned / save-reloaded peds time to finish streaming, save-outfit
-                // restore, and salon_plus restore before submitting a background `SLOT_SKINTONE`
-                // composer request (prevents overlapping async ped composes during save reload).
-                let skintone_settle_ms = if in_wardrobe { 400 } else { 2500 };
-                let skintone_cooldown_ms = if in_wardrobe { 600 } else { 2000 };
+                // Give newly spawned / save-reloaded peds brief settle time so initial spawn
+                // streaming completes before submitting `IsBodySlot == 1` persistence requests.
+                // After any native `REQ_APPLY` (clothing hover/equip, Save Outfit, New Game intro
+                // outfit swap), wait 150 ms so we never race the engine, then restore promptly!
+                let skintone_settle_ms = if in_wardrobe { 350 } else { 1200 };
+                let skintone_cooldown_ms = if in_wardrobe { 450 } else { 900 };
                 let ped_settled = now.saturating_sub(next.first_seen_ms) >= skintone_settle_ms;
-                let need_stock_capture = hair_makeup::needs_stock_skin_tone(slot);
-                let check_skintone = ped_settled
+                let last_native_req = obody_naked::last_native_req_apply_ms();
+                let native_req_settled =
+                    last_native_req == 0 || now.saturating_sub(last_native_req) >= 150;
+                let allow_live_edit = should_allow_live_edit_composer(
+                    in_wardrobe,
+                    on_body_tab,
+                    is_player,
+                    player_slot,
+                    slot,
+                    eligible,
+                    ped_settled,
+                );
+                let allow_bg_persist = should_allow_body_slot_persist(
+                    in_wardrobe,
+                    is_player,
+                    player_slot,
+                    slot,
+                    eligible,
+                    ped_settled,
+                    native_req_settled,
+                );
+                let need_stock_capture = is_player
+                    && (!in_wardrobe || on_body_tab)
+                    && hair_makeup::needs_stock_skin_tone(slot);
+                let skintone_due = now.saturating_sub(next.last_skintone_sync_ms) >= skintone_cooldown_ms
+                    || (last_native_req > next.last_skintone_sync_ms && native_req_settled);
+                let check_skintone = allow_bg_persist
                     && want_skintone.is_some_and(|(st_item, _)| {
                         st_item != 0
                             && !hair_makeup::has_pending_skintone_apply(now)
-                            && now.saturating_sub(next.last_skintone_sync_ms) >= skintone_cooldown_ms
+                            && skintone_due
                     });
-                let check_bodyhair = ped_settled
+                let bodyhair_due = now.saturating_sub(next.last_bodyhair_sync_ms) >= skintone_cooldown_ms
+                    || (last_native_req > next.last_bodyhair_sync_ms && native_req_settled);
+                let check_bodyhair = allow_bg_persist
                     && slot.is_male()
                     && (want_details.chest_hair_removed
                         || want_details.arm_hair_removed
                         || want_details.leg_hair_removed
                         || want_details.full_body_hair_removed)
                     && !hair_makeup::has_pending_bodyhair_apply()
-                    && now.saturating_sub(next.last_bodyhair_sync_ms) >= skintone_cooldown_ms;
-                let (skintone_changed, bodyhair_persist) =
-                    if need_stock_capture || check_skintone || check_bodyhair {
+                    && bodyhair_due;
+                let groom_due = now.saturating_sub(next.last_groom_sync_ms) >= 450
+                    || (last_native_req > next.last_groom_sync_ms && native_req_settled);
+                let check_wardrobe_groom = in_wardrobe
+                    && allow_bg_persist
+                    && !hair_makeup::has_pending_groom_apply(now)
+                    && groom_due;
+                let check_post_wardrobe_sync = !in_wardrobe
+                    && is_player
+                    && allow_bg_persist
+                    && hair_makeup::has_pending_post_wardrobe_sync(slot, now);
+                let (skintone_changed, bodyhair_persist, groom_restore_steps, post_wardrobe_sync_active) =
+                    if need_stock_capture
+                        || check_skintone
+                        || check_bodyhair
+                        || check_wardrobe_groom
+                        || check_post_wardrobe_sync
+                    {
                         let cur_worn = wardrobe_naked::worn_pieces(row.ped);
                         if need_stock_capture {
                             hair_makeup::record_stock_skin_tone_if_unset(
@@ -410,10 +582,25 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                         } else {
                             false
                         };
-                        (st_chg, bh_chg)
+                        let (groom_steps, post_sync) = if check_wardrobe_groom {
+                            (
+                                hair_makeup::build_wardrobe_groom_restore_steps(slot, &cur_worn),
+                                false,
+                            )
+                        } else if check_post_wardrobe_sync {
+                            let steps = hair_makeup::build_post_wardrobe_player_sync_steps(
+                                slot, &cur_worn, now,
+                            );
+                            let active = !steps.is_empty();
+                            (steps, active)
+                        } else {
+                            (Vec::new(), false)
+                        };
+                        (st_chg, bh_chg, groom_steps, post_sync)
                     } else {
-                        (false, false)
+                        (false, false, Vec::new(), false)
                     };
+                let groom_restored = !groom_restore_steps.is_empty();
 
                 // Periodic live persistence & stream-retry check: if Wardrobe exit, an outfit
                 // change, or Naked toggle stripped our selected pubic/armpit hair (or an item def
@@ -427,7 +614,10 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     want_details.armpit_hair_style,
                     body_core::ArmpitHairStyle::Default
                 );
-                if !hair_changed && (next.hair_pending_stream || has_explicit_hair_style) {
+                if allow_bg_persist
+                    && !hair_changed
+                    && (next.hair_pending_stream || has_explicit_hair_style)
+                {
                     let check_interval = if next.hair_retry_count >= 3 { 1500 } else { 500 };
                     if now.saturating_sub(next.hair_last_check_ms) >= check_interval {
                         next.hair_last_check_ms = now;
@@ -452,44 +642,51 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     }
                 }
 
-                let allow_composer = in_wardrobe || ped_settled;
-                if allow_composer
-                    && (tier_changed
-                        || skin_changed
-                        || hair_changed
-                        || bodyhair_persist
-                        || app_changed
-                        || skintone_changed
-                        || hair_drift_reapply)
-                {
-                    let need_skin_refresh = tier_changed || skin_changed;
+                let live_edit_needed =
+                    allow_live_edit && (tier_changed || skin_changed || hair_changed || app_changed);
+                let persist_needed =
+                    allow_bg_persist && (bodyhair_persist || skintone_changed || hair_drift_reapply || groom_restored);
+
+                if live_edit_needed || persist_needed {
+                    let need_skin_refresh = allow_live_edit && (tier_changed || skin_changed);
+                    let need_hair_refresh = (allow_live_edit && hair_changed) || bodyhair_persist;
+                    let need_app_refresh = allow_live_edit && app_changed;
                     match wardrobe_naked::sync_body_details_on_ped(
                         row.ped,
                         slot,
                         want_details,
                         need_skin_refresh,
-                        hair_changed || bodyhair_persist,
-                        app_changed,
+                        need_hair_refresh,
+                        need_app_refresh,
                         if skintone_changed { want_skintone } else { None },
+                        &groom_restore_steps,
                     ) {
                         Ok(wardrobe_naked::BodyDetailsSync::Applied) => {
                             tracing::info!(
-                                "vi_body [composer]: slot={} ped={:#x} player={is_player} tier={}->{} skin_chg={skin_changed} hair_chg={} hair_reapply={hair_drift_reapply} app_chg={app_changed} skintone_chg={skintone_changed} Ok",
+                                "vi_body [composer]: slot={} ped={:#x} player={is_player} tier={}->{} skin_chg={need_skin_refresh} hair_chg={need_hair_refresh} hair_reapply={hair_drift_reapply} app_chg={need_app_refresh} skintone_chg={skintone_changed} groom_steps={} Ok",
                                 slot.display_name(),
                                 row.ped,
                                 next.tier,
                                 want_tier,
-                                hair_changed || bodyhair_persist
+                                groom_restore_steps.len(),
                             );
-                            next.tier = want_tier;
-                            next.details_bits = want_bits;
-                            next.facepaint_bits = want_fp_bits;
-                            next.appearance_bits = want_app_bits;
+                            if live_edit_needed {
+                                next.tier = want_tier;
+                                next.details_bits = want_bits;
+                                next.facepaint_bits = want_fp_bits;
+                                next.appearance_bits = want_app_bits;
+                            }
                             if skintone_changed {
                                 next.last_skintone_sync_ms = now;
                             }
                             if bodyhair_persist {
                                 next.last_bodyhair_sync_ms = now;
+                            }
+                            if groom_restored {
+                                next.last_groom_sync_ms = now;
+                            }
+                            if post_wardrobe_sync_active {
+                                hair_makeup::mark_post_wardrobe_sync_attempted(slot, now);
                             }
                             next.hair_pending_stream = false;
                             next.hair_last_check_ms = now;
@@ -500,7 +697,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                             }
                         }
                         Ok(wardrobe_naked::BodyDetailsSync::UpToDate) => {
-                            if !need_skin_refresh && !app_changed && !skintone_changed && !bodyhair_persist {
+                            if live_edit_needed && !need_skin_refresh && !need_app_refresh && !skintone_changed && !bodyhair_persist {
                                 next.details_bits = want_bits;
                                 next.facepaint_bits = want_fp_bits;
                                 next.appearance_bits = want_app_bits;
@@ -510,12 +707,23 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                             next.hair_retry_count = 0;
                         }
                         Ok(wardrobe_naked::BodyDetailsSync::PendingStream) => {
-                            if need_skin_refresh || app_changed {
-                                next.tier = want_tier;
+                            if live_edit_needed {
+                                if need_skin_refresh || need_app_refresh {
+                                    next.tier = want_tier;
+                                }
+                                next.details_bits = want_bits;
+                                next.facepaint_bits = want_fp_bits;
+                                next.appearance_bits = want_app_bits;
                             }
-                            next.details_bits = want_bits;
-                            next.facepaint_bits = want_fp_bits;
-                            next.appearance_bits = want_app_bits;
+                            if skintone_changed {
+                                next.last_skintone_sync_ms = now;
+                            }
+                            if groom_restored {
+                                next.last_groom_sync_ms = now;
+                            }
+                            if post_wardrobe_sync_active {
+                                hair_makeup::mark_post_wardrobe_sync_attempted(slot, now);
+                            }
                             next.hair_pending_stream = true;
                             next.hair_last_check_ms = now;
                             next.hair_retry_count = next.hair_retry_count.saturating_add(1);
@@ -548,6 +756,8 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         rva::BASE.store(base, Ordering::Release);
         rva::TLS_INDEX.store(tls_index, Ordering::Release);
         let root = state::init();
+        morphs::update_desired_tiers();
+        body_details::update_desired_details();
         let has_sdk = sdk::init();
 
         sdk::host_log(&format!(
@@ -583,4 +793,174 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
 
         tracing::info!("vi_body: initialized cleanly (Wardrobe 'Body Studio' tab + Pause Menu > Mod Settings)");
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use body_core::{
+        ArmpitHairStyle, EyeColor, HairColorChoice, PubicHairStyle, TanlinesStyle,
+    };
+
+    fn fresh_ped_state() -> AppliedPedState {
+        AppliedPedState {
+            applied_gen: u64::MAX,
+            morphed: false,
+            tier: u32::MAX,
+            details_bits: u64::MAX,
+            facepaint_bits: u32::MAX,
+            appearance_bits: u32::MAX,
+            first_seen_ms: 1000,
+            last_skintone_sync_ms: 0,
+            last_bodyhair_sync_ms: 0,
+            last_groom_sync_ms: 0,
+            hair_pending_stream: false,
+            hair_last_check_ms: 0,
+            hair_outfit_sig: 0,
+            hair_retry_count: 0,
+        }
+    }
+
+    #[test]
+    fn first_seen_ped_with_render_overrides_does_not_trigger_composer() {
+        let mut st = fresh_ped_state();
+        let mut details = BodyDetails::default();
+        details.cellulite = 0.5;
+        details.tanlines_style = TanlinesStyle::Bikini;
+        details.tanlines = 0.8;
+        details.eye_color = EyeColor::Hazel;
+        details.eyebrow_color = HairColorChoice::JetBlack;
+
+        let d1 = evaluate_ped_composer_delta(&mut st, morphs::TIER_MAX_MUSCLE, details, false);
+        assert_eq!(
+            d1,
+            PedComposerDelta {
+                tier_changed: false,
+                skin_changed: false,
+                hair_changed: false,
+                app_changed: false,
+            }
+        );
+        assert_eq!(st.tier, morphs::TIER_MAX_MUSCLE);
+
+        // Live edit of tier, overlay, or eye color still triggers composer immediately.
+        let d2 = evaluate_ped_composer_delta(&mut st, morphs::TIER_ATHLETIC, details, false);
+        assert!(d2.tier_changed);
+        assert!(!d2.skin_changed);
+        assert!(!d2.hair_changed);
+        assert!(!d2.app_changed);
+
+        st.tier = morphs::TIER_ATHLETIC;
+        let mut edited = details;
+        edited.eye_color = EyeColor::EmeraldGreen;
+        let d3 = evaluate_ped_composer_delta(&mut st, morphs::TIER_ATHLETIC, edited, false);
+        assert!(!d3.tier_changed);
+        assert!(!d3.skin_changed);
+        assert!(!d3.hair_changed);
+        assert!(d3.app_changed);
+    }
+
+    #[test]
+    fn first_seen_ped_keeps_piece_body_hair_pending_until_synced() {
+        let mut st = fresh_ped_state();
+        let mut details = BodyDetails::default();
+        details.pubic_hair_style = PubicHairStyle::Natural;
+        details.chest_hair_removed = true;
+        details.eye_color = EyeColor::AmberHoney;
+
+        // Tick 1 in freeroam (before ped_settled): only hair_changed is true.
+        let d1 = evaluate_ped_composer_delta(&mut st, morphs::TIER_MAX_MUSCLE, details, false);
+        assert_eq!(
+            d1,
+            PedComposerDelta {
+                tier_changed: false,
+                skin_changed: false,
+                hair_changed: true,
+                app_changed: false,
+            }
+        );
+
+        // Tick 2 (still before allow_composer ran): hair_changed MUST stay true!
+        let d2 = evaluate_ped_composer_delta(&mut st, morphs::TIER_MAX_MUSCLE, details, false);
+        assert_eq!(
+            d2,
+            PedComposerDelta {
+                tier_changed: false,
+                skin_changed: false,
+                hair_changed: true,
+                app_changed: false,
+            }
+        );
+
+        // After sync succeeds and updates tracked bits, delta clears cleanly.
+        st.details_bits = details.pack_u64();
+        st.facepaint_bits = details.pack_facepaint_u32();
+        st.appearance_bits = details.pack_appearance_u32();
+        let d3 = evaluate_ped_composer_delta(&mut st, morphs::TIER_MAX_MUSCLE, details, false);
+        assert_eq!(
+            d3,
+            PedComposerDelta {
+                tier_changed: false,
+                skin_changed: false,
+                hair_changed: false,
+                app_changed: false,
+            }
+        );
+
+        // Live edit of armpit hair triggers hair_changed.
+        let mut edited = details;
+        edited.armpit_hair_style = ArmpitHairStyle::Regular;
+        let d4 = evaluate_ped_composer_delta(&mut st, morphs::TIER_MAX_MUSCLE, edited, false);
+        assert!(d4.hair_changed);
+        assert!(!d4.skin_changed);
+        assert!(!d4.app_changed);
+
+        // Inside Safehouse Wardrobe, a freshly spawned preview ped seeds ALL fields (including
+        // body hair) so merely tabbing past Body Studio without editing fires ZERO composer calls.
+        let mut wst = fresh_ped_state();
+        let wd1 = evaluate_ped_composer_delta(&mut wst, morphs::TIER_MAX_MUSCLE, details, true);
+        assert_eq!(
+            wd1,
+            PedComposerDelta {
+                tier_changed: false,
+                skin_changed: false,
+                hair_changed: false,
+                app_changed: false,
+            }
+        );
+        // Active live edit on Body Studio tab STILL fires immediately.
+        let wd2 = evaluate_ped_composer_delta(&mut wst, morphs::TIER_MAX_MUSCLE, edited, true);
+        assert!(wd2.hair_changed);
+    }
+
+    #[test]
+    fn composer_gates_protect_wardrobe_save_and_allow_body_slot_persistence() {
+        // Live slider/render refreshes stay OFF on native Safehouse Wardrobe tabs.
+        assert!(!should_allow_live_edit_composer(true, false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
+        assert!(!should_allow_live_edit_composer(true, false, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
+        assert!(!should_allow_live_edit_composer(true, false, false, Some(CharacterSlot::Jason), CharacterSlot::Lucia, true, true));
+
+        // On Body Studio tab: live edits apply ONLY to onscreen Wardrobe preview clone ped
+        // (`is_player == false`) — NEVER `player_ped` (`is_player == true`), keeping Save Outfit pristine!
+        assert!(!should_allow_live_edit_composer(true, true, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
+        assert!(should_allow_live_edit_composer(true, true, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, false));
+        assert!(!should_allow_live_edit_composer(true, true, false, Some(CharacterSlot::Jason), CharacterSlot::Lucia, true, true));
+
+        // Freeroam / New Game / Wardrobe exit: settled eligible story peds (including player_ped & companion) stay synced.
+        assert!(!should_allow_live_edit_composer(false, false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, false));
+        assert!(should_allow_live_edit_composer(false, false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
+        assert!(should_allow_live_edit_composer(false, false, false, Some(CharacterSlot::Lucia), CharacterSlot::Jason, true, true));
+        assert!(!should_allow_live_edit_composer(false, false, false, Some(CharacterSlot::Lucia), CharacterSlot::Jason, false, true));
+
+        // Strictly IsBodySlot == 1 persistence (SkinTone / BodyHair / Wardrobe Grooming Guard):
+        // Inside Wardrobe: preview ped ONLY (`is_player == false`), NEVER `player_ped` (`is_player == true`),
+        // and never companion peds. Outside Wardrobe: all settled eligible peds (including `player_ped`).
+        assert!(!should_allow_body_slot_persist(true, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, false));
+        assert!(!should_allow_body_slot_persist(true, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, true));
+        assert!(!should_allow_body_slot_persist(true, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, false));
+        assert!(should_allow_body_slot_persist(true, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, true));
+        assert!(!should_allow_body_slot_persist(true, false, Some(CharacterSlot::Jason), CharacterSlot::Lucia, true, true, true));
+        assert!(should_allow_body_slot_persist(false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, true));
+        assert!(should_allow_body_slot_persist(false, false, Some(CharacterSlot::Lucia), CharacterSlot::Jason, true, true, true));
+    }
 }

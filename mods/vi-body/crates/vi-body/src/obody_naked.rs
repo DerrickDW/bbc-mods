@@ -178,6 +178,12 @@ static PRELOAD_PENDING: AtomicBool = AtomicBool::new(false);
 static PRELOAD_JOB: Mutex<Option<(usize, Option<CharacterSlot>)>> = Mutex::new(None);
 static LAST_PRELOAD_KEY: AtomicU64 = AtomicU64::new(u64::MAX);
 static LAST_PRELOAD_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_NATIVE_REQ_APPLY_MS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+pub(crate) fn last_native_req_apply_ms() -> u64 {
+    LAST_NATIVE_REQ_APPLY_MS.load(Ordering::Acquire)
+}
 
 static NAKED_PEDS: OnceLock<Mutex<HashMap<(usize, u32), NakedNpcEntry>>> = OnceLock::new();
 static PENDING_RESTORES: OnceLock<Mutex<Vec<PendingRestore>>> = OnceLock::new();
@@ -257,11 +263,16 @@ extern "win64" fn hook_req_apply(ped: usize, req_id: u32, cb_ok: usize, cb_fail:
     }
     let orig: extern "win64" fn(usize, u32, usize, usize) -> u8 =
         unsafe { std::mem::transmute(orig_addr) };
-    if take_our_cloth_req(ped, req_id) {
+    let ours = take_our_cloth_req(ped, req_id);
+    let ret = if ours {
         with_allowed_outfit_apply(|| orig(ped, req_id, cb_ok, cb_fail))
     } else {
         orig(ped, req_id, cb_ok, cb_fail)
+    };
+    if !ours && ret != 0 {
+        LAST_NATIVE_REQ_APPLY_MS.store(crate::now_ms(), Ordering::Release);
     }
+    ret
 }
 
 extern "win64" fn hook_apply_outfit(

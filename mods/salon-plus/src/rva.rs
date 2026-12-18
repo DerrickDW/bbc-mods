@@ -257,6 +257,9 @@ pub fn identify_protagonist(ped: usize, worn_items: &[u32]) -> Option<ProtagSlot
     }
 }
 
+/// Checks whether the Xbox title's native `SHOP_MENU` `UIApp` (`0x4CE0_2008`) is currently active
+/// via `0x14006E5D0(entries, count, app_hash)` (verified 3-arg signature against `0x14006E5D0`
+/// disassembly and `vi-body/src/rva.rs::is_uiapp_active`).
 pub fn is_shop_menu_active() -> bool {
     let b = base();
     if b == 0 {
@@ -268,9 +271,14 @@ pub fn is_shop_menu_active() -> bool {
     if !is_valid_ptr(mgr) {
         return false;
     }
-    let f: unsafe extern "win64" fn(usize, u32) -> u8 =
+    let entries = rd::<usize>(mgr + 0x20).unwrap_or(0);
+    let count = rd::<u16>(mgr + 0x28).unwrap_or(0);
+    if !is_valid_ptr(entries) || count == 0 {
+        return false;
+    }
+    let f: unsafe extern "win64" fn(usize, u16, u32) -> u8 =
         unsafe { std::mem::transmute(b + RVA_UIAPP_IS_ACTIVE) };
-    unsafe { f(mgr, SHOP_MENU_APP_HASH) != 0 }
+    unsafe { f(entries, count, SHOP_MENU_APP_HASH) != 0 }
 }
 
 /// Resolves a localized the Xbox title text hash via `RVA_TEXT_LOOKUP` (`0x14375D280`).

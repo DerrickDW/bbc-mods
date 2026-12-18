@@ -44,6 +44,7 @@ const RVA_CB2_INVOKE: usize = 0x0279_9220;
 const RVA_CB2_COPY: usize = 0x013B_41F0;
 const RVA_CB_NOOP: usize = 0x0000_4380;
 const RVA_ITEM_DEF: usize = 0x0006_5FB0;
+const RVA_IS_BODY_SLOT: usize = 0x011D_6060;
 const RVA_CLOTH_LOCK: usize = 0x0789_5AB8;
 const RVA_GET_NUDE_TOKEN: usize = 0x03E4_9960;
 const RVA_WHITELIST_ADD: usize = 0x0277_6A40;
@@ -456,6 +457,18 @@ fn worn(ped: usize) -> Vec<WornPiece> {
     out
 }
 
+/// Calls the engine's verified `IsBodySlot(slot_hash)` (`0x1411D6060`, pure sorted binary search)
+/// to distinguish body/skin/grooming slots (`true`, excluded from Wardrobe `CInventory` outfit
+/// ownership checks) from clothing/accessory slots (`false`).
+pub(crate) fn is_body_slot(slot: u32) -> bool {
+    let b = base();
+    if b == 0 || slot == 0 {
+        return false;
+    }
+    let f: extern "win64" fn(u32) -> u8 = unsafe { std::mem::transmute(b + RVA_IS_BODY_SLOT) };
+    f(slot) != 0
+}
+
 /// Applies removals and additions in ONE atomic game clothing request (verified 1.0.2.1 sequence).
 /// Must be called on a script thread while holding `RVA_NATIVES_LOCK`.
 fn put_pieces_atomic(ped: usize, steps: &[Step]) -> Result<(), u8> {
@@ -776,6 +789,7 @@ pub fn sync_body_details_on_ped(
     refresh_hair: bool,
     refresh_appearance: bool,
     want_skintone: Option<(u32, u32)>,
+    extra_steps: &[Step],
 ) -> Result<BodyDetailsSync, u8> {
     use body_core::{ArmpitHairStyle, PubicHairStyle};
     use crate::body_details::{target_armpit_hair_item, target_pubic_hair_item};
@@ -1106,6 +1120,14 @@ pub fn sync_body_details_on_ped(
         }
     }
 
+    // Append any caller-supplied atomic body-slot grooming restore steps (e.g. Wardrobe grooming
+    // guard restoring Hair/Beard/Makeup/Nails/Brows/Lashes/Teeth in the exact same request).
+    for &es in extra_steps {
+        if !steps.iter().any(|s| s.item == es.item && s.add == es.add) {
+            steps.push(es);
+        }
+    }
+
     if steps.is_empty() {
         return Ok(if missing_hair_def {
             BodyDetailsSync::PendingStream
@@ -1131,7 +1153,7 @@ pub fn sync_body_details_on_ped(
     })
 }
 
-/// Returns the player ped AND any same-character Wardrobe preview/clone ped within 25 m.
+/// Returns the player ped AND any same-character Wardrobe preview/clone ped within 100 m.
 pub(crate) fn target_peds_for_player() -> Vec<(usize, CharacterSlot)> {
     let mut out = Vec::new();
     let Some(pp) = rva::local_player_ped() else {
@@ -1153,6 +1175,31 @@ pub(crate) fn target_peds_for_player() -> Vec<(usize, CharacterSlot)> {
         }
     });
     out
+}
+
+/// Returns the live onscreen Safehouse Wardrobe preview clone ped (`ped != player_ped`) for the
+/// active protagonist, if currently spawned.
+pub(crate) fn wardrobe_preview_ped() -> Option<usize> {
+    let pp = rva::local_player_ped()?;
+    target_peds_for_player()
+        .into_iter()
+        .find(|&(ped, _)| ped != pp)
+        .map(|(ped, _)| ped)
+}
+
+/// Target ped list for Body Studio grooming/skin-tone/body-hair `put_pieces_atomic` writes:
+/// - While Safehouse Wardrobe is open (`in_wardrobe == true`), targets ONLY the onscreen Wardrobe
+///   preview clone ped(s) (`ped != player_ped`) and NEVER calls `put_pieces_atomic` on `player_ped`
+///   so native `CInventory` ownership checks and `Save Outfit` stay 100% pristine! Committed edits
+///   are synced onto `player_ped` in one atomic request the moment Safehouse Wardrobe closes.
+/// - Outside Safehouse Wardrobe (Pause Menu / freeroam), targets `player_ped` normally.
+pub(crate) fn target_peds_for_wardrobe_edit() -> Vec<(usize, CharacterSlot)> {
+    let all = target_peds_for_player();
+    if !wardrobe_studio::in_wardrobe() {
+        return all;
+    }
+    let pp = rva::local_player_ped().unwrap_or(0);
+    all.into_iter().filter(|&(ped, _)| ped != pp).collect()
 }
 
 /// Builds the exact atomic step list to make `ped` 100% naked (all 42 clothing/underwear/footwear/
@@ -1943,7 +1990,16 @@ pub fn tick(now_ms: u64, in_wardrobe: bool, cur_tab: u32, on_body_tab: bool) {
 
         match due_op {
             Some(PendingOp::StripAll { retries, label, .. }) => {
-                let targets = target_peds_for_player();
+                let mut targets = target_peds_for_player();
+                // Hover preview on `OUTFITS -> Naked` MUST ONLY strip the Wardrobe preview clone
+                // ped (never `player_ped`), so scrolling past `Naked` never leaves `player_ped`
+                // stripped when focus moves back to native outfits or `Saved Outfits`.
+                if label == "preview" {
+                    let player_ped = rva::local_player_ped();
+                    if targets.iter().any(|&(p, _)| Some(p) != player_ped) {
+                        targets.retain(|&(p, _)| Some(p) != player_ped);
+                    }
+                }
                 let mut busy = false;
                 let mut waiting_stream = false;
                 let mut applied_peds = 0usize;

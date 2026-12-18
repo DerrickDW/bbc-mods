@@ -1,3 +1,24 @@
+## BBC Mods v0.7.55 + BBC Mod Manager v0.3.55 — Patch Notes
+
+### VI CBBE — Body Studio & VI OBody v1.4.4 (`mods/vi_body.dll`)
+- **Fixed Safehouse Wardrobe Outfit Saving Locked (`"Current outfit can't be saved"` / Padlock `🔒`, Fixes `#62`):**
+  - Separated the injected `OUTFITS -> Naked` (`0xBEBE_90A0`) catalog node onto its own dedicated standard-clothing (`0x04D4_C7F4`) non-worn item buffer instead of sharing `Body Studio`'s multi-tab clothing & accessory pool.
+  - Hooked `GET_CATALOG_ITEMS` (`0x143E9B7A0`) and `GET_CATALOG_ITEMS_BY_HASH` (`0x143E9BF10`) to live-filter `OUTFITS -> Naked` against all currently worn pieces/variants on both the player ped and Wardrobe preview clone, fixing outfit saving on both Jason and Lucia when wearing tops, bottoms, shoes, and any accessories (hats, glasses, necklaces, earrings, watches, bracelets).
+- **Fixed Wardrobe Grooming & Skin Tone Persistence:**
+  - Restricted Body Studio `put_pieces_atomic` writes during active Safehouse Wardrobe sessions strictly to the onscreen Wardrobe preview clone ped (`ped != player_ped`), syncing committed edits to `player_ped` cleanly on Wardrobe exit so `ShopController` / `OUTFIT_TBL` never desyncs when saving outfits.
+  - Added `IsBodySlot` (`0x1411D6060`) Wardrobe grooming guard & post-Wardrobe sync so hair, Clean Shaven, makeup, and skin tone persist cleanly across clothing edits and save/load transitions.
+
+### Salon Plus v0.1.2 (`mods/salon_plus.dll`)
+- **Fixed Hair Reverting After Save & Load + Preview-Only Wardrobe Protection:**
+  - Fixed `is_shop_menu_active()` to use the verified 3-arg `UIApp::IsActive` (`0x14006E5D0`) signature `(entries, count, app_hash)` so exiting Wardrobe via Back/Esc no longer leaves `SHOP_MENU` latched open.
+  - Added `last_player_ped` respawn tracking so loading a saved game never mistakes the newly spawned ped's default hair for a live Body Studio edit and immediately restores saved salon/Body Studio hairstyles onto the loaded character.
+  - Scoped live in-Wardrobe grooming restores strictly to the onscreen preview clone ped while keeping `player_ped` untouched until Wardrobe closes.
+
+### BBC Mod Manager v0.3.55
+- Updated built-in catalog (`v0.7.55`) and universal DLL bundle for **VI CBBE v1.4.4** and **Salon Plus v0.1.2**.
+
+---
+
 ## BBC Mods v0.7.54 + BBC Mod Manager v0.3.54 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.18 (`bbc_mods.dll` + Baked `.panim` Packs)

@@ -229,6 +229,15 @@ pub fn is_shop_menu_open() -> bool {
     IN_SHOP_MENU.load(Ordering::Acquire)
 }
 
+/// Clears the event-latched `IN_SHOP_MENU` flag whenever the engine's authoritative
+/// `UIApp::IsActive(SHOP_MENU)` (`0x14006E5D0`) reports closed or the player ped respawns.
+pub fn clear_shop_menu_open(reason: &str) {
+    if IN_SHOP_MENU.swap(false, Ordering::AcqRel) {
+        LAST_SHOP_EXIT_MS.store(now_ms(), Ordering::Release);
+        log(&format!("shop: SHOP_MENU closed ({reason})"));
+    }
+}
+
 /// Returns `true` when the active/most-recent `SHOP_MENU` catalog is a Safehouse Wardrobe
 /// (`CAT_WARDROBE_LUCIA` or `CAT_WARDROBE_JASON`) rather than a Salon/Barbershop.
 pub fn is_wardrobe_session() -> bool {
