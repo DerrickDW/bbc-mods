@@ -1,3 +1,44 @@
+## VISF Custom Venue Expansion
+**Based on BBC Mods v0.7.58**
+
+This custom build includes the full [BBC Mods v0.7.58](https://github.com/fxceless/bbc-mods/releases/tag/v0.7.58) universal framework, with additional VISF support for two GTA VI venues.
+
+The full BBC Mods functionality is retained, including Mod Settings features such as swapping the player character to Mandy or Vicki.
+
+### Delights Cabaret & NINE1NINE Support
+
+#### Delights Cabaret
+- Venue detection and venue-specific clock-in.
+- Stage pole interactions across all three stage areas.
+- Standard lap dance interactions.
+- VIP Happy Ending interaction.
+
+#### NINE1NINE
+- Venue detection and venue-specific clock-in.
+- Elevated stage access with native Standing Twerk animation.
+- Return to Floor interaction with animation cleanup.
+- Experimental VIP booth interaction.
+
+Some interactions and actor positioning remain experimental and are still being refined.
+
+---
+
+### Build Information
+
+Includes the full BBC Mods universal framework, native Mod Settings integration, and VISF Intimacy module.
+
+### Installation
+
+Replace your existing `bbc_mods.dll` with the DLL provided in the corresponding release.
+
+This is an unofficial custom build, not an official BBC Mods release.
+
+### Source Projects
+- [Original BBC Mods](https://github.com/fxceless/bbc-mods)
+- [BBC Mods Venue Expansion](https://github.com/steviekeyz/BBC-Mods-Venue-Expansion/tree/venue-expansion)
+
+---
+
 # bbc-mods
 
 In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, and **BBC Mod Manager** for **[LarpCity (LARP)](https://github.com/larpcity/larp/releases)** and **[VODKA](https://github.com/skuza-oss/vodka/releases)**.
