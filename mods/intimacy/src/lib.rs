@@ -2072,6 +2072,18 @@ fn register_switches() {
         get: strip_club::enabled,
         set: strip_club::set_enabled,
     });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.lucia_fappages_mode",
+        label: "Lucia Fappages Mode",
+        help: "Choose whether Lucia's Fappages app lists her as an escort/dancer taking paying apartment incall clients (earn cash + 3D tips) or hires male escorts (pay cash).",
+        values: || vec![
+            "Take Paying Clients (Earn Cash)".to_owned(),
+            "Hire Male Escorts (Pay Cash)".to_owned(),
+        ],
+        get: fappages::lucia_fappages_mode_choice,
+        set: fappages::set_lucia_fappages_mode_choice,
+    });
     register(Switch {
         group: "Intimacy",
         key: "intimacy.mandy_sink",

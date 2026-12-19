@@ -222,6 +222,8 @@ impl StoryMaleContact {
             rate_usd: 0,
             nude_profile: FemaleNudeProfile::lucia_default(),
             male_nude_profile: Some(self.male_nude_profile),
+            is_paying_client: false,
+            client_request_kind: None,
         }
     }
 }
@@ -413,6 +415,8 @@ fn jason_lucia_companion_spec() -> crate::bootycall::CompanionSpec {
         rate_usd: 0,
         nude_profile: FemaleNudeProfile::lucia_default(),
         male_nude_profile: None,
+        is_paying_client: false,
+        client_request_kind: None,
     }
 }
 
@@ -463,16 +467,27 @@ fn active_partner_info(slot_idx: i32) -> Option<ActivePartnerInfo> {
     if slot_idx >= 0 && (slot_idx as usize) < crate::fappages::AD_COUNT {
         let idx = slot_idx as usize;
         let ad = &crate::fappages::active_ads()[idx];
+        let client_mode = crate::fappages::is_lucia_client_mode_active();
+        let sent_msg = if client_mode {
+            c"Come on up to my apartment — door's unlocked. Bring cash ;)"
+        } else {
+            RAW_ESCORT_JASON_MSG
+        };
+        let resp_again = if client_mode {
+            c"Invite him over again ;)"
+        } else {
+            RAW_ESCORT_RESP_AGAIN
+        };
         return Some(ActivePartnerInfo {
             display_name: ad.display_name,
             name_label_hash: ad.name_label_hash(idx),
             portrait_tex_id: ad.portrait_tex_id,
             chat_opening_cstr: ad.chat_opening_cstr,
             chat_resp_cstr: ad.chat_resp_cstr,
-            chat_jason_cstr: RAW_ESCORT_JASON_MSG,
+            chat_jason_cstr: sent_msg,
             chat_reply_crib_cstr: ad.chat_reply_crib_cstr,
             chat_reply_spot_cstr: ad.chat_reply_club_cstr,
-            chat_resp_again_cstr: RAW_ESCORT_RESP_AGAIN,
+            chat_resp_again_cstr: resp_again,
             companion_spec: crate::fappages::active_ad_to_companion_spec(idx),
         });
     }
@@ -672,11 +687,39 @@ pub fn open_escort_booking_chat(ad_idx: usize) {
         .is_some_and(|p| crate::bootycall::select_spawn_mode_live(p) == crate::bootycall::SpawnMode::WalkUpAtJasonsCrib);
     let reply_cstr = if near_crib { ad.chat_reply_crib_cstr } else { ad.chat_reply_club_cstr };
 
+    let client_mode = crate::fappages::is_lucia_client_mode_active();
+    let rate = crate::fappages::effective_ad_rate(idx);
+    let sent_msg = if client_mode {
+        if near_crib {
+            c"Come on up to my apartment — door's unlocked. Bring cash ;)"
+        } else {
+            c"Meet me at my Crosstown apartment — I'm heading back now ;)"
+        }
+    } else {
+        RAW_ESCORT_JASON_MSG
+    };
+    let resp_again = if client_mode {
+        c"Invite him over again ;)"
+    } else {
+        RAW_ESCORT_RESP_AGAIN
+    };
+
     bbc_mods::pause_entries::set_label(TXT_ESCORT_OPENING, Some(ad.chat_opening_cstr));
-    bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(ad.chat_resp_cstr));
-    bbc_mods::pause_entries::set_label(TXT_ESCORT_JASON_MSG, Some(RAW_ESCORT_JASON_MSG));
+    if client_mode && crate::fappages::lucia_listing_tier() == crate::fappages::LuciaListingTier::VipHighRoller {
+        if let Ok(r) = std::ffi::CString::new(format!(
+            "Accept {} (+${rate} VIP) — Come to my apartment",
+            ad.display_name
+        )) {
+            bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(Box::leak(r.into_boxed_c_str())));
+        } else {
+            bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(ad.chat_resp_cstr));
+        }
+    } else {
+        bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(ad.chat_resp_cstr));
+    }
+    bbc_mods::pause_entries::set_label(TXT_ESCORT_JASON_MSG, Some(sent_msg));
     bbc_mods::pause_entries::set_label(TXT_ESCORT_REPLY, Some(reply_cstr));
-    bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP_AGAIN, Some(RAW_ESCORT_RESP_AGAIN));
+    bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP_AGAIN, Some(resp_again));
 
     ACTIVE_ESCORT_IDX.store(idx as i32, Ordering::Release);
     CHAT_STATE.store(ChatState::ReadyToInvite as u8, Ordering::Release);

@@ -55,6 +55,57 @@ pub const CLUB_NINE1NINE_POS: Vec3 = Vec3::new(-669.54, 472.70, 4.91);
 pub const CLUB_SHORE_CLUB_POS: Vec3 = Vec3::new(-386.07, 1044.62, 3.30);
 
 // =================================================================================================
+/// The Crosstown Story Apartment (`nm16_apt_1_gfa_bespoke`, with Lucia's built-in stripper pole).
+pub const LUCIA_APARTMENT_POS: Vec3 = Vec3::new(-475.00, 1232.06, 11.10);
+
+/// What kind of paid incall session a Fappages client is requesting from Lucia.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientRequestKind {
+    PoleShow,
+    LapDance,
+    FullVip,
+}
+
+impl ClientRequestKind {
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::PoleShow => "Private Pole Show",
+            Self::LapDance => "Private Couch Lap Dance",
+            Self::FullVip => "Full VIP Incall",
+        }
+    }
+}
+
+/// Lucia's active Fappages incall listing tier (Row 0 hero card).
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LuciaListingTier {
+    Standard = 0,
+    VipHighRoller = 1,
+    Paused = 2,
+}
+
+impl LuciaListingTier {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::VipHighRoller,
+            2 => Self::Paused,
+            _ => Self::Standard,
+        }
+    }
+
+    pub const fn status_label(self) -> &'static str {
+        match self {
+            Self::Standard => "ONLINE — Standard Rates ($250-$450)",
+            Self::VipHighRoller => "ONLINE — VIP High-Roller Rates ($400-$750)",
+            Self::Paused => "PAUSED — Listing Offline",
+        }
+    }
+}
+
+/// Verified stock Lucia avatar in `ttdb_ui.ttpf`.
+const TEX_CONTACT_LUCIA_AVATAR: u64 = 0x36EE_9397_EF89_C669;
+
 // Verified Native TiledTextureId Hashes (`the Xbox title\data\ttdb\ui\ttdb_ui.ttpf`, MurmurHash3_x64 ns=2)
 // =================================================================================================
 
@@ -136,6 +187,8 @@ impl FappagesAd {
             rate_usd: self.rate_usd,
             nude_profile: self.nude_profile,
             male_nude_profile: None,
+            is_paying_client: false,
+            client_request_kind: None,
         }
     }
 }
@@ -595,7 +648,270 @@ const FAPPAGES_MALE_NUDE_PROFILES: [MaleNudeProfile; AD_COUNT] = [
     MaleNudeProfile::caucasian(),   // [9] Rocco
 ];
 
+// =================================================================================================
+// Lucia's Reversed Fappages "Take Paying Clients (Earn Cash)" Feed
+// Row 0 = Lucia's Own Live Incall Listing; Rows 1..9 = 9 Verified Male Clients Requesting Lucia
+// =================================================================================================
+
+pub const FAPPAGES_LUCIA_CLIENT_ADS: [FappagesAd; AD_COUNT] = [
+    // [0] HERO CARD — Lucia's Own Live Fappages Incall Listing (opens native listing tier modal!)
+    FappagesAd {
+        display_name: "My Listing",
+        display_name_cstr: c"My Listing",
+        club_name: "Crosstown Apartment",
+        rate_usd: 0,
+        model_key: 0,
+        outfit_id: None,
+        portrait_tex_id: TEX_CONTACT_LUCIA_AVATAR,
+        badge_tex_id: TEX_APP_ICON_DATING_SMALL,
+        pickup_pos: LUCIA_APARTMENT_POS,
+        pickup_area_name: "your Crosstown Apartment",
+        nude_profile: FemaleNudeProfile::lucia_default(),
+        headline_cstr: c"YOUR AD IS LIVE — LUCIA'S INCALL LISTING (STANDARD $250-$450)",
+        subtitle_cstr: c"ONLINE  |  Apartment Pole, Lap Dance & VIP  |  Press A to Manage",
+        body_cstr: c"~g~[MANAGE LISTING] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Change Rates or Pause Ad!~s~~n~~n~~b~FAPPAGES VICE CITY >> MY ESCORT LISTING >> INCALL~s~~n~~n~Your private incall ad is currently ~g~ONLINE~s~. Scroll down to view 9 verified male clients requesting private apartment pole shows (with live 3D cash tips!), private couch lap dances, and full VIP sessions.~n~~n~~y~HOW IT WORKS:~s~ Open any client request below, accept him on WhatUp!, let him walk into your apartment, then hit your stripper pole, couch, or bed to earn real cash!",
+        chat_opening_cstr: c"",
+        chat_resp_cstr: c"",
+        chat_reply_crib_cstr: c"",
+        chat_reply_club_cstr: c"",
+    },
+    // [1] Mateo — Private Pole Show ($250 Std / $400 VIP)
+    FappagesAd {
+        display_name: "Mateo",
+        display_name_cstr: c"Mateo",
+        club_name: "Private Pole Show",
+        rate_usd: 250,
+        model_key: 0x7138_15A9_15DB_4A0A,
+        outfit_id: Some(0x78E3_6BA3),
+        portrait_tex_id: TEX_MALE_MARIO,
+        badge_tex_id: TEX_APP_ICON_DATING_SMALL,
+        pickup_pos: LUCIA_APARTMENT_POS,
+        pickup_area_name: "your apartment",
+        nude_profile: FemaleNudeProfile::lucia_default(),
+        headline_cstr: c"MATEO (31) — PRIVATE POLE SHOW AT YOUR APT (+$250 + TIPS)",
+        subtitle_cstr: c"Request: Pole Dance  |  Pays +$250 + 3D Cash Tips  |  Ready Now",
+        body_cstr: c"~g~[ACCEPT CLIENT — EARN +$250 + TIPS] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~INCOMING REQUEST >> PRIVATE APARTMENT POLE SHOW~s~~n~~n~Saw your Fappages listing — heard you have a real stripper pole in your Crosstown apartment. Bringing a stack of singles to throw while you work the pole, plus $250 cash for the show (and $250 extra if you're down for VIP after).",
+        chat_opening_cstr: c"Hey Lucia ;) Saw your Fappages ad! Can I come over for a private pole show? Got $250 cash + a stack of tips.",
+        chat_resp_cstr: c"Accept Mateo (+$250 + Tips) — Come to my apartment",
+        chat_reply_crib_cstr: c"Bet ;) Walking up to your apartment door right now — get the pole ready!",
+        chat_reply_club_cstr: c"Say less ;) Head back to your Crosstown apartment and I'll meet you at the door!",
+    },
+    // [2] Devon — Private Couch Lap Dance ($300 Std / $475 VIP)
+    FappagesAd {
+        display_name: "Devon",
+        display_name_cstr: c"Devon",
+        club_name: "Private Lap Dance",
+        rate_usd: 300,
+        model_key: 0x4554_DD75_44D4_916D,
+        outfit_id: Some(0x1F9D_7095),
+        portrait_tex_id: TEX_MALE_JUICY,
+        badge_tex_id: TEX_APP_ICON_DATING_SMALL,
+        pickup_pos: LUCIA_APARTMENT_POS,
+        pickup_area_name: "your apartment",
+        nude_profile: FemaleNudeProfile::lucia_default(),
+        headline_cstr: c"DEVON (29) — PRIVATE COUCH LAP DANCE (+$300 + UPSELL)",
+        subtitle_cstr: c"Request: Lap Dance  |  Pays +$300 (+$250 VIP Upsell)  |  Verified",
+        body_cstr: c"~g~[ACCEPT CLIENT — EARN +$300] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~INCOMING REQUEST >> PRIVATE APARTMENT LAP DANCE~s~~n~~n~Just got off a long shift in Vice City and don't feel like dealing with crowded clubs. Looking for a private 1-on-1 couch lap dance at your place — $300 cash in hand, and I'll drop another $250 if you want to upgrade to a full VIP session.",
+        chat_opening_cstr: c"Hey gorgeous ;) Saw your Fappages listing. Down to give me a private couch lap dance at your place for $300?",
+        chat_resp_cstr: c"Accept Devon (+$300) — Come to my apartment",
+        chat_reply_crib_cstr: c"Omw up to your apartment right now with the cash ;)",
+        chat_reply_club_cstr: c"Sounds good ;) Head home to your apartment and I'll pull right up.",
+    },
+    // [3] Andre — Full VIP Incall ($450 Std / $750 VIP)
+    FappagesAd {
+        display_name: "Andre",
+        display_name_cstr: c"Andre",
+        club_name: "Full VIP Incall",
+        rate_usd: 450,
+        model_key: 0x7412_52EF_7531_1613,
+        outfit_id: None,
+        portrait_tex_id: TEX_MALE_ANDRE,
+        badge_tex_id: TEX_APP_ICON_DATING_SMALL,
+        pickup_pos: LUCIA_APARTMENT_POS,
+        pickup_area_name: "your apartment",
+        nude_profile: FemaleNudeProfile::lucia_default(),
+        headline_cstr: c"ANDRE (28) — HIGH-ROLLER FULL VIP INCALL (+$450 CASH)",
+        subtitle_cstr: c"Request: Full VIP  |  Pays +$450 Cash  |  Discreet & Generous",
+        body_cstr: c"~g~[ACCEPT CLIENT — EARN +$450] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~INCOMING REQUEST >> FULL VIP APARTMENT INCALL~s~~n~~n~In town from Vice Beach looking for a discreet full-service VIP visit at your apartment. Clean, respectful, and paying $450 cash straight up (plus extra tips if you want to warm up on the pole first).",
+        chat_opening_cstr: c"Hey Lucia ;) Andre from Fappages. Free for a discreet Full VIP incall at your apartment? Paying $450 cash.",
+        chat_resp_cstr: c"Accept Andre (+$450) — Come to my apartment",
+        chat_reply_crib_cstr: c"Perfect ;) Heading straight up to your door now.",
+        chat_reply_club_cstr: c"Great — head back to your apartment and I'll meet you right there.",
+    },
+    // [4] Luke — Private Pole Show ($275 Std / $425 VIP)
+    FappagesAd {
+        display_name: "Luke",
+        display_name_cstr: c"Luke",
+        club_name: "Private Pole Show",
+        rate_usd: 275,
+        model_key: 0x6711_F5AB_D530_E273,
+        outfit_id: Some(0xF5A1_57D8),
+        portrait_tex_id: TEX_MALE_JOHN,
+        badge_tex_id: TEX_APP_ICON_DATING_SMALL,
+        pickup_pos: LUCIA_APARTMENT_POS,
+        pickup_area_name: "your apartment",
+        nude_profile: FemaleNudeProfile::lucia_default(),
+        headline_cstr: c"LUKE (33) — STRIP SHOW & MAKE IT RAIN (+$275 + TIPS)",
+        subtitle_cstr: c"Request: Pole Dance  |  Pays +$275 + 3D Cash Tips  |  Verified",
+        body_cstr: c"~g~[ACCEPT CLIENT — EARN +$275 + TIPS] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~INCOMING REQUEST >> PRIVATE APARTMENT POLE SHOW~s~~n~~n~Saw your Fappages profile and had to hit you up. Want a private strip & pole show right in your living room — I'm bringing cash to throw while you strip down, plus $275 for the booking.",
+        chat_opening_cstr: c"Hey ;) Luke from Fappages! Any chance you're free for a private pole & strip show at your apartment? $275 + tips.",
+        chat_resp_cstr: c"Accept Luke (+$275 + Tips) — Come to my apartment",
+        chat_reply_crib_cstr: c"Awesome! Coming straight up to your door now ;)",
+        chat_reply_club_cstr: c"Bet! Head to your apartment and I'll meet you right outside.",
+    },
+    // [5] Giorgio — Full VIP Incall ($425 Std / $700 VIP) — `cs_giorgio_gallo` (verified `mr1_cau`)
+    FappagesAd {
+        display_name: "Giorgio",
+        display_name_cstr: c"Giorgio",
+        club_name: "Full VIP Incall",
+        rate_usd: 425,
+        model_key: 0xFC9A_0835_7559_795F, // cs_giorgio_gallo
+        outfit_id: None,
+        portrait_tex_id: TEX_MALE_GIORGIO,
+        badge_tex_id: TEX_APP_ICON_DATING_SMALL,
+        pickup_pos: LUCIA_APARTMENT_POS,
+        pickup_area_name: "your apartment",
+        nude_profile: FemaleNudeProfile::lucia_default(),
+        headline_cstr: c"GIORGIO (36) — LUXURY VIP BOOKING (+$425 CASH)",
+        subtitle_cstr: c"Request: Full VIP  |  Pays +$425 Cash  |  Repeat Spender",
+        body_cstr: c"~g~[ACCEPT CLIENT — EARN +$425] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~INCOMING REQUEST >> FULL VIP APARTMENT INCALL~s~~n~~n~Vice Beach importer looking for a full private hour at your place — bedroom, couch, or kitchen counter, your call. $425 crisp bills waiting for you.",
+        chat_opening_cstr: c"Ciao bella ;) Giorgio from Fappages. Can I book a full private VIP hour at your apartment? $425 cash.",
+        chat_resp_cstr: c"Accept Giorgio (+$425) — Come to my apartment",
+        chat_reply_crib_cstr: c"Magnifico ;) Stepping right up to your apartment now.",
+        chat_reply_club_cstr: c"Perfetto — head back to your apartment and I'll see you at the entrance.",
+    },
+    // [6] Omar — Private Couch Lap Dance ($325 Std / $500 VIP) — `cs_omar_dawoud` (verified `mr1_tan`)
+    FappagesAd {
+        display_name: "Omar",
+        display_name_cstr: c"Omar",
+        club_name: "Private Lap Dance",
+        rate_usd: 325,
+        model_key: 0x8137_9303_F4EC_ADD1, // cs_omar_dawoud
+        outfit_id: None,
+        portrait_tex_id: TEX_MALE_OMAR,
+        badge_tex_id: TEX_APP_ICON_DATING_SMALL,
+        pickup_pos: LUCIA_APARTMENT_POS,
+        pickup_area_name: "your apartment",
+        nude_profile: FemaleNudeProfile::lucia_default(),
+        headline_cstr: c"OMAR (34) — YACHT OWNER LAP DANCE (+$325 + VIP UPSELL)",
+        subtitle_cstr: c"Request: Lap Dance  |  Pays +$325 (+$250 VIP Upsell)  |  Verified",
+        body_cstr: c"~g~[ACCEPT CLIENT — EARN +$325] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~INCOMING REQUEST >> PRIVATE APARTMENT LAP DANCE~s~~n~~n~Just docked at Bayside Marina and saw your ad. Want a private VIP lap dance on your apartment couch — $325 cash upfront, and I'm more than happy to pay an extra $250 if things go further.",
+        chat_opening_cstr: c"Hey habibi ;) Omar from Fappages. Free for a private lap dance at your apartment? Paying $325 cash.",
+        chat_resp_cstr: c"Accept Omar (+$325) — Come to my apartment",
+        chat_reply_crib_cstr: c"On my way right up to your place now ;)",
+        chat_reply_club_cstr: c"Deal — head home to your apartment and I'll be right there.",
+    },
+    // [7] TipDollaz — Private Pole Show ($300 Std / $450 VIP)
+    FappagesAd {
+        display_name: "TipDollaz",
+        display_name_cstr: c"TipDollaz",
+        club_name: "Private Pole Show",
+        rate_usd: 300,
+        model_key: 0xBB81_32D8_0F85_861B,
+        outfit_id: None,
+        portrait_tex_id: TEX_MALE_TIPDOLLAZ,
+        badge_tex_id: TEX_APP_ICON_DATING_SMALL,
+        pickup_pos: LUCIA_APARTMENT_POS,
+        pickup_area_name: "your apartment",
+        nude_profile: FemaleNudeProfile::lucia_default(),
+        headline_cstr: c"TIPDOLLAZ (30) — BIG TIPPER POLE SHOW (+$300 + HEAVY TIPS)",
+        subtitle_cstr: c"Request: Pole Dance  |  Pays +$300 + Heavy 3D Tips  |  VIP DJ",
+        body_cstr: c"~g~[ACCEPT CLIENT — EARN +$300 + TIPS] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~INCOMING REQUEST >> PRIVATE APARTMENT POLE SHOW~s~~n~~n~They don't call me TipDollaz for nothing. Saw you dancing at Jack of Hearts and found your Fappages ad — let me come watch you work your apartment pole and make it rain all over your floor. $300 + nonstop cash tips.",
+        chat_opening_cstr: c"Yooo Lucia ;) TipDollaz from Fappages! Let me come make it rain at your apartment pole — $300 + heavy tips.",
+        chat_resp_cstr: c"Accept TipDollaz (+$300 + Tips) — Come to my apartment",
+        chat_reply_crib_cstr: c"Pulling up to your apartment right now with a fresh band ;)",
+        chat_reply_club_cstr: c"Aight bet — head back to your apartment and I'm pulling up.",
+    },
+    // [8] Rafa — Full VIP Incall ($400 Std / $650 VIP)
+    FappagesAd {
+        display_name: "Rafa",
+        display_name_cstr: c"Rafa",
+        club_name: "Full VIP Incall",
+        rate_usd: 400,
+        model_key: 0x4554_DD75_44D4_916D,
+        outfit_id: Some(0xA2A7_F6AC),
+        portrait_tex_id: TEX_MALE_LUCKY,
+        badge_tex_id: TEX_APP_ICON_DATING_SMALL,
+        pickup_pos: LUCIA_APARTMENT_POS,
+        pickup_area_name: "your apartment",
+        nude_profile: FemaleNudeProfile::lucia_default(),
+        headline_cstr: c"RAFA (27) — LATE NIGHT FULL VIP INCALL (+$400 CASH)",
+        subtitle_cstr: c"Request: Full VIP  |  Pays +$400 Cash  |  Ready Now",
+        body_cstr: c"~g~[ACCEPT CLIENT — EARN +$400] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~INCOMING REQUEST >> FULL VIP APARTMENT INCALL~s~~n~~n~Saw your listing on Fappages and I'm right in the neighborhood. Ready to come over for a full VIP bedroom or couch session — $400 cash ready right now.",
+        chat_opening_cstr: c"Hey mami ;) Rafa from Fappages. Can I slide through to your apartment for a full VIP session? Got $400 cash.",
+        chat_resp_cstr: c"Accept Rafa (+$400) — Come to my apartment",
+        chat_reply_crib_cstr: c"Say less mami — walking right up to your apartment now ;)",
+        chat_reply_club_cstr: c"Bet — head back to your apartment and I'll meet you at the door.",
+    },
+    // [9] Nico — Private Couch Lap Dance ($275 Std / $450 VIP)
+    FappagesAd {
+        display_name: "Nico",
+        display_name_cstr: c"Nico",
+        club_name: "Private Lap Dance",
+        rate_usd: 275,
+        model_key: 0x91D8_F38C_8213_4E06,
+        outfit_id: Some(0xA3C1_5B42),
+        portrait_tex_id: TEX_MALE_LANCE,
+        badge_tex_id: TEX_APP_ICON_DATING_SMALL,
+        pickup_pos: LUCIA_APARTMENT_POS,
+        pickup_area_name: "your apartment",
+        nude_profile: FemaleNudeProfile::lucia_default(),
+        headline_cstr: c"NICO (26) — PRIVATE APARTMENT LAP DANCE (+$275 + UPSELL)",
+        subtitle_cstr: c"Request: Lap Dance  |  Pays +$275 (+$250 VIP Upsell)  |  Verified",
+        body_cstr: c"~g~[ACCEPT CLIENT — EARN +$275] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~INCOMING REQUEST >> PRIVATE APARTMENT LAP DANCE~s~~n~~n~First time booking through Fappages — looking for a chill private lap dance on your couch ($275 cash), and definitely open to upgrading to a full VIP session (+$250) once we get warmed up.",
+        chat_opening_cstr: c"Hey Lucia ;) Nico from Fappages. Can I come over for a private lap dance at your place? Got $275 cash.",
+        chat_resp_cstr: c"Accept Nico (+$275) — Come to my apartment",
+        chat_reply_crib_cstr: c"Awesome, heading straight up to your apartment now ;)",
+        chat_reply_club_cstr: c"Cool! Head to your apartment and I'll meet you right outside.",
+    },
+];
+
+const FAPPAGES_LUCIA_CLIENT_PROFILES: [MaleNudeProfile; AD_COUNT] = [
+    MaleNudeProfile::tan_latino(),  // [0] Hero card (unused)
+    MaleNudeProfile::tan_latino(),  // [1] Mateo
+    MaleNudeProfile::deep_brown(),  // [2] Devon
+    MaleNudeProfile::fair_asian(),  // [3] Andre
+    MaleNudeProfile::caucasian(),   // [4] Luke
+    MaleNudeProfile::caucasian(),   // [5] Giorgio
+    MaleNudeProfile::tan_latino(),  // [6] Omar
+    MaleNudeProfile::deep_brown(),  // [7] TipDollaz
+    MaleNudeProfile::tan_latino(),  // [8] Rafa
+    MaleNudeProfile::caucasian(),   // [9] Nico
+];
+
+const FAPPAGES_LUCIA_CLIENT_KINDS: [ClientRequestKind; AD_COUNT] = [
+    ClientRequestKind::PoleShow, // [0] Hero card (unused)
+    ClientRequestKind::PoleShow, // [1] Mateo
+    ClientRequestKind::LapDance, // [2] Devon
+    ClientRequestKind::FullVip,  // [3] Andre
+    ClientRequestKind::PoleShow, // [4] Luke
+    ClientRequestKind::FullVip,  // [5] Giorgio
+    ClientRequestKind::LapDance, // [6] Omar
+    ClientRequestKind::PoleShow, // [7] TipDollaz
+    ClientRequestKind::FullVip,  // [8] Rafa
+    ClientRequestKind::LapDance, // [9] Nico
+];
+
+const FAPPAGES_LUCIA_CLIENT_VIP_RATES: [u32; AD_COUNT] = [
+    0,   // [0] Hero card
+    400, // [1] Mateo
+    475, // [2] Devon
+    750, // [3] Andre
+    425, // [4] Luke
+    700, // [5] Giorgio
+    500, // [6] Omar
+    450, // [7] TipDollaz
+    650, // [8] Rafa
+    450, // [9] Nico
+];
+
 static LUCIA_MODE: AtomicBool = AtomicBool::new(false);
+/// `true` = Lucia takes paying incall clients on Fappages (earns real cash);
+/// `false` = legacy "Hire Male Escorts" mode (Lucia pays cash).
+static LUCIA_CLIENT_MODE: AtomicBool = AtomicBool::new(true);
+static LUCIA_LISTING_TIER: AtomicU8 = AtomicU8::new(LuciaListingTier::Standard as u8);
+static LAST_CLIENT_PING_MS: AtomicU64 = AtomicU64::new(0);
+static NEXT_CLIENT_PING_IDX: AtomicU32 = AtomicU32::new(1);
 
 #[inline]
 pub fn is_lucia_mode() -> bool {
@@ -603,18 +919,87 @@ pub fn is_lucia_mode() -> bool {
 }
 
 #[inline]
+pub fn is_lucia_client_mode_enabled() -> bool {
+    LUCIA_CLIENT_MODE.load(Ordering::Acquire)
+}
+
+#[inline]
+pub fn is_lucia_client_mode_active() -> bool {
+    is_lucia_mode() && is_lucia_client_mode_enabled()
+}
+
+pub fn lucia_fappages_mode_choice() -> usize {
+    if is_lucia_client_mode_enabled() { 0 } else { 1 }
+}
+
+pub fn set_lucia_fappages_mode_choice(idx: usize) {
+    let want_clients = idx == 0;
+    let prev = LUCIA_CLIENT_MODE.swap(want_clients, Ordering::AcqRel);
+    if prev != want_clients && is_lucia_mode() {
+        close_fappages_state();
+        sync_roster_for_protagonist(true);
+        tracing::info!(
+            "intimacy/fappages: Lucia Fappages Mode -> {}",
+            if want_clients { "Take Paying Clients (Earn Cash)" } else { "Hire Male Escorts (Pay Cash)" }
+        );
+    }
+}
+
+pub fn lucia_listing_tier() -> LuciaListingTier {
+    LuciaListingTier::from_u8(LUCIA_LISTING_TIER.load(Ordering::Acquire))
+}
+
+pub fn effective_ad_rate(idx: usize) -> u32 {
+    let i = idx.min(AD_COUNT - 1);
+    if is_lucia_client_mode_active() {
+        if lucia_listing_tier() == LuciaListingTier::VipHighRoller {
+            FAPPAGES_LUCIA_CLIENT_VIP_RATES[i]
+        } else {
+            FAPPAGES_LUCIA_CLIENT_ADS[i].rate_usd
+        }
+    } else {
+        active_ads()[i].rate_usd
+    }
+}
+
+#[inline]
 pub fn active_ads() -> &'static [FappagesAd; AD_COUNT] {
     if is_lucia_mode() {
-        &FAPPAGES_MALE_ADS
+        if is_lucia_client_mode_enabled() {
+            &FAPPAGES_LUCIA_CLIENT_ADS
+        } else {
+            &FAPPAGES_MALE_ADS
+        }
     } else {
         &FAPPAGES_ADS
     }
 }
 
+pub fn lucia_client_ad_to_companion_spec(idx: usize, vip: bool) -> CompanionSpec {
+    let i = idx.min(AD_COUNT - 1);
+    let ad = &FAPPAGES_LUCIA_CLIENT_ADS[i];
+    let mut spec = ad.to_companion_spec(i);
+    if i > 0 {
+        spec.male_nude_profile = Some(FAPPAGES_LUCIA_CLIENT_PROFILES[i]);
+        spec.is_paying_client = true;
+        spec.client_request_kind = Some(FAPPAGES_LUCIA_CLIENT_KINDS[i]);
+        spec.rate_usd = if vip {
+            FAPPAGES_LUCIA_CLIENT_VIP_RATES[i]
+        } else {
+            ad.rate_usd
+        };
+    }
+    spec
+}
+
 pub fn active_ad_to_companion_spec(idx: usize) -> CompanionSpec {
     let i = idx.min(AD_COUNT - 1);
     let lucia = is_lucia_mode();
-    let ad = if lucia { &FAPPAGES_MALE_ADS[i] } else { &FAPPAGES_ADS[i] };
+    let client_mode = is_lucia_client_mode_active();
+    if client_mode {
+        return lucia_client_ad_to_companion_spec(i, lucia_listing_tier() == LuciaListingTier::VipHighRoller);
+    }
+    let ad = &active_ads()[i];
     let mut spec = ad.to_companion_spec(i);
     if lucia {
         spec.male_nude_profile = Some(FAPPAGES_MALE_NUDE_PROFILES[i]);
@@ -1487,6 +1872,14 @@ pub fn active_ad_book_prompt_label() -> Option<String> {
         return None;
     }
     let idx = ACTIVE_AD_IDX.load(Ordering::Acquire).clamp(0, (AD_COUNT - 1) as i32) as usize;
+    if is_lucia_client_mode_active() {
+        if idx == 0 {
+            return Some("Manage My Escort Listing".to_owned());
+        }
+        let ad = &active_ads()[idx];
+        let rate = effective_ad_rate(idx);
+        return Some(format!("Accept {} (+${})", ad.display_name, rate));
+    }
     let ad = &active_ads()[idx];
     Some(format!("Text {} to Book (${})", ad.display_name, ad.rate_usd))
 }
@@ -1494,13 +1887,70 @@ pub fn active_ad_book_prompt_label() -> Option<String> {
 fn sync_roster_for_protagonist(is_lucia: bool) {
     LUCIA_MODE.store(is_lucia, Ordering::Release);
     ACTIVE_AD_IDX.store(0, Ordering::Release);
-    let ads = if is_lucia { &FAPPAGES_MALE_ADS } else { &FAPPAGES_ADS };
+    let client_mode = is_lucia && is_lucia_client_mode_enabled();
+    let tier = lucia_listing_tier();
+    let ads = active_ads();
     for (i, ad) in ads.iter().enumerate() {
         let idx = i as u32;
         bbc_mods::pause_entries::set_label(TXT_AD_NAME_BASE + idx, Some(ad.display_name_cstr));
-        bbc_mods::pause_entries::set_label(TXT_AD_HEADLINE_BASE + idx, Some(ad.headline_cstr));
-        bbc_mods::pause_entries::set_label(TXT_AD_SUBTITLE_BASE + idx, Some(ad.subtitle_cstr));
-        bbc_mods::pause_entries::set_label(TXT_AD_BODY_BASE + idx, Some(ad.body_cstr));
+        if client_mode && i == 0 {
+            let (hl, sub, body): (&'static CStr, &'static CStr, &'static CStr) = match tier {
+                LuciaListingTier::Standard => (
+                    c"YOUR AD IS LIVE — LUCIA'S INCALL LISTING (STANDARD $250-$450)",
+                    c"ONLINE  |  Apartment Pole, Lap Dance & VIP  |  Press A to Manage",
+                    ad.body_cstr,
+                ),
+                LuciaListingTier::VipHighRoller => (
+                    c"YOUR AD IS LIVE — LUCIA'S VIP INCALL LISTING ($400-$750)",
+                    c"ONLINE (VIP RATES)  |  High-Roller Clients  |  Press A to Manage",
+                    c"~g~[MANAGE LISTING] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Change Rates or Pause Ad!~s~~n~~n~~b~FAPPAGES VICE CITY >> MY ESCORT LISTING >> VIP INCALL~s~~n~~n~Your ~y~VIP HIGH-ROLLER~s~ ad is ~g~ONLINE~s~! All 9 incoming client requests below are offering premium payouts ($400-$750 + 3D cash tips).~n~~n~~y~HOW IT WORKS:~s~ Accept a client below on WhatUp!, let him walk into your apartment, then perform on your stripper pole, couch, or bed to earn real cash!",
+                ),
+                LuciaListingTier::Paused => (
+                    c"YOUR AD IS PAUSED — LUCIA'S INCALL LISTING (OFFLINE)",
+                    c"PAUSED  |  Incoming Alerts Off  |  Press A to Go Online",
+                    c"~y~[GO ONLINE] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Put Your Ad Back Online!~s~~n~~n~~b~FAPPAGES VICE CITY >> MY ESCORT LISTING >> PAUSED~s~~n~~n~Your Fappages listing is currently ~r~PAUSED~s~ so you won't receive random incoming client pings. You can still browse & accept any client request below anytime, or press A to go back Online!",
+                ),
+            };
+            bbc_mods::pause_entries::set_label(TXT_AD_HEADLINE_BASE + idx, Some(hl));
+            bbc_mods::pause_entries::set_label(TXT_AD_SUBTITLE_BASE + idx, Some(sub));
+            bbc_mods::pause_entries::set_label(TXT_AD_BODY_BASE + idx, Some(body));
+        } else if client_mode && tier == LuciaListingTier::VipHighRoller {
+            let rate = effective_ad_rate(i);
+            let kind = FAPPAGES_LUCIA_CLIENT_KINDS[i];
+            if let Ok(hl) = std::ffi::CString::new(format!(
+                "{} — {} (+${rate} VIP{})",
+                ad.display_name.to_uppercase(),
+                kind.short_label().to_uppercase(),
+                if kind == ClientRequestKind::PoleShow { " + TIPS" } else { "" }
+            )) {
+                bbc_mods::pause_entries::set_label(TXT_AD_HEADLINE_BASE + idx, Some(Box::leak(hl.into_boxed_c_str())));
+            }
+            if let Ok(sub) = std::ffi::CString::new(format!(
+                "VIP Request: {}  |  Pays +${rate} Cash  |  Ready Now",
+                kind.short_label()
+            )) {
+                bbc_mods::pause_entries::set_label(TXT_AD_SUBTITLE_BASE + idx, Some(Box::leak(sub.into_boxed_c_str())));
+            }
+            if let Ok(body) = std::ffi::CString::new(format!(
+                "~g~[ACCEPT VIP CLIENT — EARN +${rate}] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~VIP HIGH-ROLLER REQUEST >> {}~s~~n~~n~{} saw your VIP Fappages listing and is ready to come over to your apartment right now for a {} — paying ~g~+${rate} cash~s~{}.",
+                kind.short_label().to_uppercase(),
+                ad.display_name,
+                kind.short_label(),
+                if kind == ClientRequestKind::PoleShow {
+                    " plus live 3D cash tips at your pole (and +$250 if upgraded to full VIP)"
+                } else if kind == ClientRequestKind::LapDance {
+                    " (plus +$250 if upgraded to a full VIP session)"
+                } else {
+                    " straight into your wallet on completion"
+                }
+            )) {
+                bbc_mods::pause_entries::set_label(TXT_AD_BODY_BASE + idx, Some(Box::leak(body.into_boxed_c_str())));
+            }
+        } else {
+            bbc_mods::pause_entries::set_label(TXT_AD_HEADLINE_BASE + idx, Some(ad.headline_cstr));
+            bbc_mods::pause_entries::set_label(TXT_AD_SUBTITLE_BASE + idx, Some(ad.subtitle_cstr));
+            bbc_mods::pause_entries::set_label(TXT_AD_BODY_BASE + idx, Some(ad.body_cstr));
+        }
         unsafe {
             let root = &mut *ROOT_DATA.get();
             root.ads[i].image_tiled_tex_id = ad.portrait_tex_id;
@@ -1519,11 +1969,15 @@ pub fn register_labels() {
 
 fn apply_stock_news_overrides(enable: bool) {
     if enable {
-        bbc_mods::pause_entries::set_label(
-            STOCK_LABEL_BREAKING_NEWS,
-            Some(c"SPONSORED  |  TOP AD  |  FAPPAGES VICE CITY"),
-        );
-        let crumb = if is_lucia_mode() {
+        let banner = if is_lucia_client_mode_active() {
+            c"MY LISTING  |  PAYING CLIENT REQUESTS  |  FAPPAGES"
+        } else {
+            c"SPONSORED  |  TOP AD  |  FAPPAGES VICE CITY"
+        };
+        bbc_mods::pause_entries::set_label(STOCK_LABEL_BREAKING_NEWS, Some(banner));
+        let crumb = if is_lucia_client_mode_active() {
+            c"Fappages > My Listing > Clients"
+        } else if is_lucia_mode() {
             c"Fappages > Vice City > Men"
         } else {
             c"Fappages > Vice City > Escorts"
@@ -2232,11 +2686,20 @@ pub fn on_book_prompt_triggered() {
         return;
     }
     let idx = ACTIVE_AD_IDX.load(Ordering::Acquire).clamp(0, (AD_COUNT - 1) as i32) as usize;
+    if is_lucia_client_mode_active() && idx == 0 {
+        // Row 0 is Lucia's own Fappages listing -> open native 3-choice Listing Tier modal!
+        close_fappages_state();
+        let _ = request_cellphone_transition(TRANS_EXIT_APP);
+        crate::native_ui::open_lucia_listing_modal(lucia_listing_tier().status_label());
+        tracing::info!("intimacy/fappages: opened Lucia listing management modal from Row 0");
+        return;
+    }
     close_fappages_state();
     crate::phone::open_escort_booking_chat(idx);
     tracing::info!(
-        "intimacy/fappages: 'Text to Book' triggered for ad #{idx} '{}' -> opening native WhatUp! booking chat",
-        active_ads()[idx].display_name
+        "intimacy/fappages: 'Accept / Text to Book' triggered for ad #{idx} '{}' (client_mode={}) -> opening native WhatUp! chat",
+        active_ads()[idx].display_name,
+        is_lucia_client_mode_active()
     );
 }
 
@@ -2279,6 +2742,59 @@ pub fn tick() {
         }
         if is_open() {
             close_fappages_state();
+        }
+    }
+
+    // Handle completed Lucia Fappages Listing Tier modal choice.
+    if let Some(choice) = crate::native_ui::take_lucia_listing_choice() {
+        let new_tier = match choice {
+            crate::native_ui::KitchenChoice::Bikini => LuciaListingTier::Standard,
+            crate::native_ui::KitchenChoice::Nude => LuciaListingTier::VipHighRoller,
+            crate::native_ui::KitchenChoice::Decline => LuciaListingTier::Paused,
+        };
+        LUCIA_LISTING_TIER.store(new_tier as u8, Ordering::Release);
+        sync_roster_for_protagonist(is_lucia_mode());
+        LAST_CLIENT_PING_MS.store(crate::now_ms(), Ordering::Release);
+        crate::undress::request_toast("FAPPAGES LISTING", new_tier.status_label(), 4.0);
+        tracing::info!("intimacy/fappages: Lucia listing tier updated -> {new_tier:?}");
+    }
+
+    // Periodic incoming Fappages client notification pings while Lucia's listing is Online in free-roam.
+    if is_lucia_client_mode_active()
+        && lucia_listing_tier() != LuciaListingTier::Paused
+        && !is_cellphone_active()
+        && !crate::is_scene_active()
+        && !crate::native_ui::is_modal_open()
+        && crate::bootycall::active_companion_ped().is_none()
+        && !crate::escort::is_active_dance_or_solicit_fast()
+        && !crate::strip_club::is_on_shift()
+    {
+        let now = crate::now_ms();
+        let last = LAST_CLIENT_PING_MS.load(Ordering::Relaxed);
+        if last == 0 {
+            // Wait ~45s after first entering free-roam before the first ambient ping.
+            LAST_CLIENT_PING_MS.store(now.saturating_sub(65_000), Ordering::Relaxed);
+        } else if now.saturating_sub(last) >= 110_000 {
+            LAST_CLIENT_PING_MS.store(now, Ordering::Release);
+            let slot = 1 + ((NEXT_CLIENT_PING_IDX.fetch_add(1, Ordering::Relaxed) as usize) % (AD_COUNT - 1));
+            let ad = &FAPPAGES_LUCIA_CLIENT_ADS[slot];
+            let kind = FAPPAGES_LUCIA_CLIENT_KINDS[slot];
+            let rate = effective_ad_rate(slot);
+            crate::rva::play_text_alert_sound();
+            crate::undress::request_toast(
+                "FAPPAGES CLIENT REQUEST",
+                &format!(
+                    "{} wants a {} at your apartment (+${rate}). Open Fappages on your phone to accept!",
+                    ad.display_name,
+                    kind.short_label()
+                ),
+                5.0,
+            );
+            tracing::info!(
+                "intimacy/fappages: incoming client alert -> '{}' ({:?}, +${rate})",
+                ad.display_name,
+                kind
+            );
         }
     }
 
@@ -2362,6 +2878,27 @@ mod tests {
             assert!(ad.rate_usd >= 150, "male ad {i} missing rate_usd");
             let prof = FAPPAGES_MALE_NUDE_PROFILES[i];
             assert!(!prof.is_jason && prof.genitals != 0, "male ad {i} missing male genital profile");
+        }
+        // Every Lucia paying client (Rows 1..9) must use a live-verified `mr1` model key.
+        const VERIFIED_CLIENT_MODELS: &[u64] = &[
+            0x7138_15A9_15DB_4A0A, // a_m_x_aa_local_swim_mixed_high_00
+            0x4554_DD75_44D4_916D, // a_m_x_aa_activewear_sport_mixed_mid_00
+            0x7412_52EF_7531_1613, // cs_hotel_playboy
+            0x6711_F5AB_D530_E273, // a_m_x_aa_tourist_swim_mixed_high_00
+            0xFC9A_0835_7559_795F, // cs_giorgio_gallo
+            0x8137_9303_F4EC_ADD1, // cs_omar_dawoud
+            0xBB81_32D8_0F85_861B, // cs_dj_tipdollaz
+            0x91D8_F38C_8213_4E06, // a_m_x_aa_tourist_nightlife_mixed_mid_00
+        ];
+        assert_eq!(FAPPAGES_LUCIA_CLIENT_ADS.len(), AD_COUNT);
+        for (i, ad) in FAPPAGES_LUCIA_CLIENT_ADS.iter().enumerate().skip(1) {
+            assert!(
+                VERIFIED_CLIENT_MODELS.contains(&ad.model_key),
+                "client '{}' (#{i}) uses unverified model_key {:#018x}",
+                ad.display_name,
+                ad.model_key
+            );
+            assert_ne!(ad.portrait_tex_id, 0, "client '{}' missing portrait", ad.display_name);
         }
     }
 

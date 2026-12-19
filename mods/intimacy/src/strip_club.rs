@@ -464,6 +464,63 @@ struct PendingCashVerify {
     verify_at_ms: u64,
 }
 
+#[derive(Clone, Copy)]
+struct AptPoleAudience {
+    active: bool,
+    is_floor_dance: bool,
+    client_ped: usize,
+    client_name: &'static str,
+    rate_usd: u32,
+    paid_base: bool,
+    started_ms: u64,
+    pole_pos: Vec3,
+    floor_z: f32,
+    watch_pos: Vec3,
+    hype: u32,
+    last_move_idx: usize,
+    last_outfit_stage: u8,
+    clip_idx: usize,
+    detached_from_group: bool,
+    arrived: bool,
+    arrived_at_ms: u64,
+    anim_dict_requested: bool,
+    anim_playing: bool,
+    last_cmd_ms: u64,
+    next_clip_swap_ms: u64,
+    next_bill_throw_ms: u64,
+    next_tip_ms: u64,
+}
+
+impl AptPoleAudience {
+    const fn inactive() -> Self {
+        Self {
+            active: false,
+            is_floor_dance: false,
+            client_ped: 0,
+            client_name: "",
+            rate_usd: 0,
+            paid_base: false,
+            started_ms: 0,
+            pole_pos: Vec3::ZERO,
+            floor_z: 0.0,
+            watch_pos: Vec3::ZERO,
+            hype: 25,
+            last_move_idx: 0,
+            last_outfit_stage: 0,
+            clip_idx: 0,
+            detached_from_group: false,
+            arrived: false,
+            arrived_at_ms: 0,
+            anim_dict_requested: false,
+            anim_playing: false,
+            last_cmd_ms: 0,
+            next_clip_swap_ms: 0,
+            next_bill_throw_ms: 0,
+            next_tip_ms: 0,
+        }
+    }
+}
+
 struct StripClubState {
     phase: ClubPhase,
     venue_idx: Option<usize>,
@@ -522,6 +579,13 @@ struct StripClubState {
     pending_stop_lap_anim: Option<(usize, usize, u32, u32, u32)>,
     pending_launch_visf: Option<(usize, FurnitureTarget)>,
     pending_reapply_shift_outfit_at_ms: u64,
+
+    // Apartment Incall Client entertainment (private apartment pole audience + apartment couch lap dance)
+    apt_pole: AptPoleAudience,
+    apt_lap_mode: bool,
+    apt_lap_client_name: &'static str,
+    apt_lap_rate_usd: u32,
+    apt_lap_already_paid_base: bool,
 
     // Native prompts, objective bar & real cash queue
     prompt_primary: Option<&'static str>,
@@ -605,6 +669,11 @@ impl StripClubState {
             pending_stop_lap_anim: None,
             pending_launch_visf: None,
             pending_reapply_shift_outfit_at_ms: 0,
+            apt_pole: AptPoleAudience::inactive(),
+            apt_lap_mode: false,
+            apt_lap_client_name: "",
+            apt_lap_rate_usd: 0,
+            apt_lap_already_paid_base: false,
             prompt_primary: None,
             prompt_secondary: None,
             prompt_cancel: None,
@@ -642,6 +711,7 @@ static HAS_SCRIPT_WORK: AtomicBool = AtomicBool::new(false);
 static OWNS_PROMPTS: AtomicBool = AtomicBool::new(false);
 static PROMPT_CLEAR_PENDING: AtomicBool = AtomicBool::new(false);
 static ON_SHIFT_FLAG: AtomicBool = AtomicBool::new(false);
+static LAP_DANCING_FAST: AtomicBool = AtomicBool::new(false);
 
 fn set_owns_prompts(want: bool) {
     let prev = OWNS_PROMPTS.swap(want, Ordering::AcqRel);
@@ -1192,6 +1262,154 @@ pub fn is_lap_dancing() -> bool {
     STATE.lock().is_ok_and(|st| st.phase == ClubPhase::LapDancing)
 }
 
+/// Lock-free check for whether a native Private Lap Dance (club booth OR apartment couch) is active.
+#[inline]
+pub fn is_lap_dancing_fast() -> bool {
+    LAP_DANCING_FAST.load(Ordering::Acquire)
+}
+
+/// Starts a native paired `1m_1f` Private Lap Dance directly on an apartment Couch/Chair for an
+/// active paying incall client (no Jack of Hearts shift or fade-to-black required).
+pub fn start_apartment_lap_dance(
+    client_ped: usize,
+    client_name: &'static str,
+    rate_usd: u32,
+    already_paid_base: bool,
+    seat: FurnitureTarget,
+) -> bool {
+    let Some(player) = local_player_ped() else {
+        return false;
+    };
+    if !is_lucia_ped(player)
+        || is_ped_dead_or_dying(player)
+        || ped_current_vehicle(player).is_some()
+        || client_ped == 0
+        || !is_ped_live(client_ped)
+        || is_ped_dead_or_dying(client_ped)
+    {
+        return false;
+    }
+    let now = crate::now_ms();
+    let Ok(mut st) = STATE.lock() else {
+        return false;
+    };
+    if st.phase != ClubPhase::OffShift {
+        return false;
+    }
+    st.apt_lap_mode = true;
+    st.apt_lap_client_name = client_name;
+    st.apt_lap_rate_usd = rate_usd;
+    st.apt_lap_already_paid_base = already_paid_base;
+    st.client_ped = client_ped;
+    st.client_configured = true;
+    st.client_agreed_vip_upfront = false;
+    st.active_vip_seat = Some(seat);
+    st.active_vip_booth_label = "Apartment Couch";
+    st.pre_booth_return = None;
+    st.booth_fade_stage = BoothFadeStage::Done;
+    st.lap_move_idx = 0;
+    st.lap_strip = LapStripStage::ShiftOutfit;
+    st.lap_started_ms = now;
+    st.lap_nudge_pos = Vec3::ZERO;
+    st.lap_nudge_yaw = 0.0;
+    st.shift_outfit = ShiftOutfit::KeepCurrent;
+    st.phase = ClubPhase::LapDancing;
+    LAP_DANCING_FAST.store(true, Ordering::Release);
+
+    let ((m_pos, m_yaw), (f_pos, f_yaw)) =
+        compute_lap_pair_transforms(&seat, 0, Vec3::ZERO, 0.0);
+    undress::clear_all_locked_pos_peds();
+    undress::request_pole_lock(player, f_pos, f_yaw);
+    undress::request_pole_lock(client_ped, m_pos, m_yaw);
+    queue_lap_move_anim(&mut st, now);
+    set_owns_prompts(true);
+    set_desired_prompts(
+        &mut st,
+        Some("Next Lap Move"),
+        Some("VIP Happy Ending / Strip"),
+        Some(if already_paid_base {
+            "Finish Dance"
+        } else {
+            "Finish Dance (Collect Cash)"
+        }),
+    );
+    set_desired_objective(
+        &mut st,
+        Some("Give your ~COLOR_MISSION_SIDE~client~s~ a private lap dance — or press [X/G] to upsell a ~COLOR_MONEY~VIP Happy Ending~s~."),
+    );
+    undress::request_toast(
+        "PRIVATE LAP DANCE",
+        &format!(
+            "Dancing for {client_name}! [Y/E] Next Move | [X/G] VIP Happy Ending (+$250) / Strip | [B] Finish | RB+Sticks: Move"
+        ),
+        4.5,
+    );
+    HAS_SCRIPT_WORK.store(true, Ordering::Release);
+    tracing::info!(
+        "intimacy[incall-lap]: started apartment paired 1m_1f lap dance for '{client_name}' (ped={client_ped:#x}, rate=${rate_usd}, paid_base={already_paid_base}) on {:?} anchor=({:.2},{:.2},{:.2}) floor_z={:.2}",
+        seat.kind,
+        seat.anchor_pos.x,
+        seat.anchor_pos.y,
+        seat.anchor_pos.z,
+        seat.floor_z
+    );
+    true
+}
+
+/// Computes a `WorldProbe`-validated open viewing spot inside the same apartment interior (`1.45..2.35m`
+/// from `pole_pos`, clear line of sight to the pole, preferring the direction closest to `client_pos`).
+fn compute_apt_pole_watch_spot(pole_pos: Vec3, floor_z: f32, client_pos: Vec3) -> Vec3 {
+    let pole_int = get_interior_at_coords(pole_pos);
+    let pole_chest = Vec3::new(pole_pos.x, pole_pos.y, floor_z + 1.15);
+    let pref_ang = (client_pos.y - pole_pos.y).atan2(client_pos.x - pole_pos.x);
+    let mut best: Option<(f32, Vec3)> = None;
+    for &r in &[1.75f32, 2.05, 1.45, 2.35] {
+        for k in 0..16 {
+            let ang = pref_ang + (k as f32) * (std::f32::consts::TAU / 16.0);
+            let cx = pole_pos.x + ang.cos() * r;
+            let cy = pole_pos.y + ang.sin() * r;
+            let probe_in = Vec3::new(cx, cy, floor_z + 0.95);
+            if pole_int != 0 && get_interior_at_coords(probe_in) != pole_int {
+                continue;
+            }
+            let Some(stand) = crate::rva::probe_floor_stand_pos(cx, cy, floor_z + 0.95) else {
+                continue;
+            };
+            if (stand.z - (floor_z + PED_STANDING_HALF_HEIGHT)).abs() > 0.55 {
+                continue;
+            }
+            if pole_int != 0 && get_interior_at_coords(stand) != pole_int {
+                continue;
+            }
+            // Reject candidates blocked by walls/columns between client and pole.
+            let eye = Vec3::new(stand.x, stand.y, floor_z + 1.15);
+            if probe_world_ray(eye, pole_chest, WORLD_PROBE_FLAGS_MAP).is_some() {
+                continue;
+            }
+            let score = stand.dist_2d(client_pos) + (r - 1.80).abs() * 0.6;
+            if best.map_or(true, |(b_sc, _)| score < b_sc) {
+                best = Some((score, stand));
+            }
+        }
+        if best.is_some() {
+            break;
+        }
+    }
+    if let Some((_, stand)) = best {
+        return stand;
+    }
+    if (client_pos.z - (floor_z + PED_STANDING_HALF_HEIGHT)).abs() <= 0.75
+        && (1.1..=3.2).contains(&client_pos.dist_2d(pole_pos))
+    {
+        return client_pos;
+    }
+    Vec3::new(
+        pole_pos.x + pref_ang.cos() * 1.75,
+        pole_pos.y + pref_ang.sin() * 1.75,
+        floor_z + PED_STANDING_HALF_HEIGHT,
+    )
+}
+
 /// Picks the best secluded private VIP booth seat from `seats` using:
 /// 1. `furniture::vip_seat_priority_tier` (2nd-floor VIP booth plush chairs first),
 /// 2. Fewest nearby ambient NPCs (`nearby_ped_counts[i]`), preferring an empty private booth,
@@ -1620,14 +1838,36 @@ fn stop_lap_dance_locks_inner(st: &mut StripClubState, player: usize, teleport_t
 }
 
 fn clock_out_inner(st: &mut StripClubState, player: Option<usize>, reason: &str, show_summary: bool, now_ms: u64) {
-    let was_on_shift = !matches!(st.phase, ClubPhase::OffShift | ClubPhase::ClockInModal);
+    let was_on_shift = !matches!(st.phase, ClubPhase::OffShift | ClubPhase::ClockInModal) && !st.apt_lap_mode;
     if st.phase == ClubPhase::LapDancing || st.phase == ClubPhase::UpsellModal {
         if let Some(p) = player {
             stop_lap_dance_locks_inner(st, p, true);
         }
     }
+    if st.apt_pole.active {
+        if st.apt_pole.client_ped != 0 && is_ped_live(st.apt_pole.client_ped) {
+            let clip = CROWD_RAIN_CLIPS[st.apt_pole.clip_idx % CROWD_RAIN_CLIPS.len()];
+            st.pending_stop_crowd
+                .push((st.apt_pole.client_ped, joaat32(clip.dict), joaat32(clip.clip)));
+        }
+        st.apt_pole = AptPoleAudience::inactive();
+    }
     release_crowd_inner(st);
-    release_client_inner(st, false, now_ms);
+    if st.apt_lap_mode {
+        st.client_ped = 0;
+        st.client_configured = false;
+        st.client_agreed_vip_upfront = false;
+        st.active_vip_seat = None;
+        st.active_vip_booth_label = "";
+        st.pending_launch_visf = None;
+        st.apt_lap_mode = false;
+        st.apt_lap_client_name = "";
+        st.apt_lap_rate_usd = 0;
+        st.apt_lap_already_paid_base = false;
+    } else {
+        release_client_inner(st, false, now_ms);
+    }
+    LAP_DANCING_FAST.store(false, Ordering::Release);
     if was_on_shift {
         let total = st.shift_tips_usd + st.shift_dances_usd;
         if show_summary {
@@ -1723,6 +1963,26 @@ pub fn on_scene_stopped(user_exit: bool) {
     let now = crate::now_ms();
     let Ok(mut st) = STATE.lock() else { return };
     if st.phase != ClubPhase::InVisfVipScene {
+        return;
+    }
+    if st.apt_lap_mode {
+        // Apartment incall client VIP Happy Ending finished — `bootycall::on_scene_stopped`
+        // handles the real Green Wallet credit and CPedGroup rejoin automatically!
+        st.apt_lap_mode = false;
+        st.apt_lap_client_name = "";
+        st.apt_lap_rate_usd = 0;
+        st.apt_lap_already_paid_base = false;
+        st.client_ped = 0;
+        st.active_vip_seat = None;
+        st.active_vip_booth_label = "";
+        st.lap_strip = LapStripStage::ShiftOutfit;
+        st.phase = ClubPhase::OffShift;
+        LAP_DANCING_FAST.store(false, Ordering::Release);
+        set_desired_objective(&mut st, None);
+        set_desired_prompts(&mut st, None, None, None);
+        set_owns_prompts(false);
+        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+        tracing::info!("intimacy[incall-lap]: apartment VIP Happy Ending VISF scene finished (user_exit={user_exit}) -> OffShift");
         return;
     }
     let elapsed_ms = now.saturating_sub(st.client_entered_phase_ms);
@@ -2035,26 +2295,43 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
     }
 
     if let Some(choice) = crate::native_ui::take_club_upsell_choice() {
+        let mut mark_apt_upsell = false;
+        let mut rejoin_apt_client = false;
         if let Ok(mut st) = STATE.lock() {
             if st.phase == ClubPhase::UpsellModal {
                 match choice {
                     KitchenChoice::Bikini => {
-                        // Accept: Seamless VISF VIP Booth Happy Ending right on this chair/sofa!
+                        // Accept: Seamless VISF VIP Happy Ending right on this chair/sofa!
                         if let Some(seat) = st.active_vip_seat {
                             let cped = st.client_ped;
                             if cped != 0 && is_ped_live(cped) {
                                 stop_lap_dance_locks_inner(&mut st, player, false);
                                 st.pending_launch_visf = Some((cped, seat));
+                                if st.apt_lap_mode {
+                                    mark_apt_upsell = true;
+                                }
                                 tracing::info!(
-                                    "intimacy[club]: mid-dance VIP Happy Ending accepted -> queuing seamless VISF handoff on {:?} ent={:#x}",
+                                    "intimacy[club]: mid-dance VIP Happy Ending accepted (apt_lap={}) -> queuing seamless VISF handoff on {:?} ent={:#x}",
+                                    st.apt_lap_mode,
                                     seat.kind,
                                     seat.entity
                                 );
                             } else {
                                 stop_lap_dance_locks_inner(&mut st, player, true);
-                                if st.pre_booth_return.is_some() {
+                                if st.apt_lap_mode {
+                                    st.apt_lap_mode = false;
+                                    st.client_ped = 0;
+                                    st.active_vip_seat = None;
+                                    st.phase = ClubPhase::OffShift;
+                                    LAP_DANCING_FAST.store(false, Ordering::Release);
+                                    set_desired_objective(&mut st, None);
+                                    set_desired_prompts(&mut st, None, None, None);
+                                    set_owns_prompts(false);
+                                    rejoin_apt_client = true;
+                                } else if st.pre_booth_return.is_some() {
                                     st.client_ped = 0;
                                     st.phase = ClubPhase::InVipBoothIdle;
+                                    LAP_DANCING_FAST.store(false, Ordering::Release);
                                     set_desired_objective(
                                         &mut st,
                                         Some("You're in the ~COLOR_MISSION_SIDE~private VIP booth~s~. Press [Y/E] to ~COLOR_MISSION_SIDE~leave the booth~s~ and return to the club floor."),
@@ -2062,6 +2339,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                                 } else {
                                     release_client_inner(&mut st, false, now);
                                     st.phase = ClubPhase::OnShiftFloor;
+                                    LAP_DANCING_FAST.store(false, Ordering::Release);
                                 }
                             }
                         } else {
@@ -2089,7 +2367,11 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                                 if st.shift_outfit == ShiftOutfit::StageLingerie {
                                     st.pending_reapply_shift_outfit_at_ms = now.saturating_add(500);
                                 }
-                                undress::request_toast("VIP TEASE", "Stage outfit restored", 2.5);
+                                undress::request_toast(
+                                    "VIP TEASE",
+                                    if st.apt_lap_mode { "Outfit restored" } else { "Stage outfit restored" },
+                                    2.5,
+                                );
                             }
                         }
                         st.phase = ClubPhase::LapDancing;
@@ -2100,6 +2382,12 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                 }
             }
         }
+        if mark_apt_upsell {
+            crate::bootycall::mark_apt_lap_upsell_scene_pending();
+        }
+        if rejoin_apt_client {
+            crate::bootycall::request_rejoin_paying_client_group();
+        }
     }
 
     // Launch pending seamless VISF VIP booth scene outside the mutex lock!
@@ -2108,6 +2396,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
         if crate::start_escort_scene(cped, 0, true, Some(seat)) {
             if let Ok(mut st) = STATE.lock() {
                 st.phase = ClubPhase::InVisfVipScene;
+                LAP_DANCING_FAST.store(false, Ordering::Release);
                 st.client_entered_phase_ms = now;
                 set_desired_objective(&mut st, None);
                 set_desired_prompts(&mut st, None, None, None);
@@ -2117,17 +2406,33 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
             return;
         } else {
             tracing::warn!("intimacy[club]: start_escort_scene failed on VIP booth seat -> restoring visibility");
+            let mut rejoin_apt = false;
             if let Ok(mut st) = STATE.lock() {
                 if st.screen_faded_by_us {
                     st.pending_force_fade_in = true;
                 }
                 st.booth_fade_stage = BoothFadeStage::Done;
-                st.phase = if st.pre_booth_return.is_some() {
-                    ClubPhase::InVipBoothIdle
+                LAP_DANCING_FAST.store(false, Ordering::Release);
+                if st.apt_lap_mode {
+                    st.apt_lap_mode = false;
+                    st.client_ped = 0;
+                    st.active_vip_seat = None;
+                    st.phase = ClubPhase::OffShift;
+                    set_desired_objective(&mut st, None);
+                    set_desired_prompts(&mut st, None, None, None);
+                    set_owns_prompts(false);
+                    rejoin_apt = true;
                 } else {
-                    ClubPhase::OnShiftFloor
-                };
+                    st.phase = if st.pre_booth_return.is_some() {
+                        ClubPhase::InVipBoothIdle
+                    } else {
+                        ClubPhase::OnShiftFloor
+                    };
+                }
                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
+            }
+            if rejoin_apt {
+                crate::bootycall::request_rejoin_paying_client_group();
             }
         }
     }
@@ -2152,7 +2457,150 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
 
     let escort_active = crate::escort::is_active_dance_or_solicit();
     let pole_state = crate::escort::is_pole_dancing();
+    let floor_dance_state = crate::escort::is_floor_dancing();
     let near_pole = crate::escort::is_near_pole();
+    // Snapshot paying incall client BEFORE locking `strip_club::STATE` to preserve acyclic lock order.
+    let paying_client = crate::bootycall::active_paying_client();
+
+    // 0) Private Apartment Dance Audience (paying incall client watches Lucia perform either on her
+    // apartment stripper pole OR a private floor/twerk & strip dance in ANY house/apartment without
+    // a pole — plays `makeitrain`, tosses live 3D `anm_paper` flying dollar bills, tips live Wallet
+    // cash, and pays his full booking rate on completion!).
+    // Run in its own short lock scope so bootycall cash credits & group rejoins ALWAYS execute on
+    // every return path without holding `strip_club::STATE`.
+    {
+        let mut deferred_client_credit: Option<(u32, &'static str, bool, bool, bool)> = None;
+        let mut deferred_rejoin_client = false;
+        let apt_dance_state = pole_state
+            .map(|(p, fz, mv, os)| (p, fz, mv, os, false))
+            .or_else(|| floor_dance_state.map(|(p, fz, mv, os)| (p, fz, mv, os, true)));
+        if let Ok(mut st) = STATE.lock() {
+            if st.phase == ClubPhase::OffShift {
+                if let (
+                    Some((dance_pos, floor_z, move_idx, outfit_stage, is_floor)),
+                    Some((cped, cname, rate_usd, req_kind, paid_base)),
+                ) = (apt_dance_state, paying_client)
+                {
+                    if !st.apt_pole.active || st.apt_pole.client_ped != cped || st.apt_pole.is_floor_dance != is_floor {
+                        let cpos = entity_world_pos(cped).unwrap_or(ppos);
+                        let watch_pos = compute_apt_pole_watch_spot(dance_pos, floor_z, cpos);
+                        st.apt_pole = AptPoleAudience {
+                            active: true,
+                            is_floor_dance: is_floor,
+                            client_ped: cped,
+                            client_name: cname,
+                            rate_usd,
+                            paid_base,
+                            started_ms: now,
+                            pole_pos: dance_pos,
+                            floor_z,
+                            watch_pos,
+                            hype: 30,
+                            last_move_idx: move_idx,
+                            last_outfit_stage: outfit_stage,
+                            clip_idx: 0,
+                            detached_from_group: false,
+                            arrived: false,
+                            arrived_at_ms: 0,
+                            anim_dict_requested: false,
+                            anim_playing: false,
+                            last_cmd_ms: 0,
+                            next_clip_swap_ms: now.saturating_add(7_500),
+                            next_bill_throw_ms: now.saturating_add(1_100),
+                            next_tip_ms: now.saturating_add(6_000),
+                        };
+                        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                        tracing::info!(
+                            "intimacy[incall-dance]: '{}' (ped={cped:#x}) watching Lucia's {} from ({:.2},{:.2},{:.2}) (req={req_kind:?}, rate=${rate_usd}, paid_base={paid_base})",
+                            cname,
+                            if is_floor { "private floor/twerk show" } else { "apartment pole show" },
+                            watch_pos.x,
+                            watch_pos.y,
+                            watch_pos.z
+                        );
+                    } else {
+                        st.apt_pole.pole_pos = dance_pos;
+                        st.apt_pole.floor_z = floor_z;
+                        st.apt_pole.paid_base = paid_base;
+                        let mut hype_spike = false;
+                        if move_idx != st.apt_pole.last_move_idx {
+                            st.apt_pole.last_move_idx = move_idx;
+                            st.apt_pole.hype = (st.apt_pole.hype + 14).min(100);
+                            hype_spike = true;
+                        }
+                        if outfit_stage > st.apt_pole.last_outfit_stage {
+                            st.apt_pole.hype = (st.apt_pole.hype + 24).min(100);
+                            hype_spike = true;
+                        }
+                        st.apt_pole.last_outfit_stage = outfit_stage;
+                        if hype_spike && st.apt_pole.arrived {
+                            queue_stage_make_it_rain_burst(&mut st, dance_pos, floor_z);
+                        }
+                        // Live 3D `anm_paper` flying dollar bill throw from client's right hand toward Lucia!
+                        let dance_target = Vec3::new(dance_pos.x, dance_pos.y, floor_z + 1.35);
+                        if st.apt_pole.arrived && now >= st.apt_pole.next_bill_throw_ms {
+                            st.apt_pole.next_bill_throw_ms = now.saturating_add(2_100);
+                            if let Some(hand) = patron_hand_throw_origin(cped, dance_target) {
+                                let rot = compute_cash_throw_rot_deg(hand, dance_target);
+                                queue_ptfx_burst(&mut st, FX_CASH_THROWN, hand, rot, 1.0);
+                            }
+                        }
+                        // Live real Green Wallet cash tips every ~6.5s while watching!
+                        if st.apt_pole.arrived && now >= st.apt_pole.next_tip_ms {
+                            st.apt_pole.next_tip_ms = now.saturating_add(6_500);
+                            st.apt_pole.hype = (st.apt_pole.hype + 6).min(100);
+                            let tip = compute_stage_tip_usd(st.apt_pole.hype, 1, outfit_stage)
+                                .saturating_add(8)
+                                .min(75);
+                            queue_stage_make_it_rain_burst(&mut st, dance_pos, floor_z);
+                            let tip_title = if is_floor { "DANCE TIP" } else { "POLE TIP" };
+                            deferred_client_credit = Some((tip, tip_title, true, false, false));
+                        }
+                        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                    }
+                } else if st.apt_pole.active {
+                    let ap = st.apt_pole;
+                    st.apt_pole = AptPoleAudience::inactive();
+                    if ap.client_ped != 0 && is_ped_live(ap.client_ped) {
+                        let clip = CROWD_RAIN_CLIPS[ap.clip_idx % CROWD_RAIN_CLIPS.len()];
+                        st.pending_stop_crowd
+                            .push((ap.client_ped, joaat32(clip.dict), joaat32(clip.clip)));
+                    }
+                    st.pending_ptfx.clear();
+                    deferred_rejoin_client = true;
+                    let danced_ms = now.saturating_sub(ap.started_ms);
+                    if danced_ms >= 8_000 && !ap.paid_base {
+                        let title = if ap.is_floor_dance {
+                            "PRIVATE DANCE PAYOUT"
+                        } else {
+                            "POLE SHOW PAYOUT"
+                        };
+                        deferred_client_credit = Some((ap.rate_usd, title, false, true, false));
+                        tracing::info!(
+                            "intimacy[incall-dance]: Lucia finished {} for '{}' ({danced_ms}ms) -> crediting +${}",
+                            if ap.is_floor_dance { "private floor/twerk show" } else { "private pole show" },
+                            ap.client_name,
+                            ap.rate_usd
+                        );
+                    } else {
+                        tracing::info!(
+                            "intimacy[incall-dance]: stopped apartment dance audience for '{}' ({danced_ms}ms, floor={}, paid_base={})",
+                            ap.client_name,
+                            ap.is_floor_dance,
+                            ap.paid_base
+                        );
+                    }
+                    HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                }
+            }
+        }
+        if let Some((amt, title, is_tip, mark_base, mark_upsell)) = deferred_client_credit {
+            crate::bootycall::credit_paying_client_cash(amt, title, is_tip, mark_base, mark_upsell);
+        }
+        if deferred_rejoin_client {
+            crate::bootycall::request_rejoin_paying_client_group();
+        }
+    }
 
     let Ok(mut st) = STATE.lock() else { return };
 
@@ -2178,7 +2626,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
             }
             st.venue_idx = Some(vidx);
             st.outside_since_ms = 0;
-        } else if st.phase == ClubPhase::OffShift {
+        } else if st.phase == ClubPhase::OffShift || st.apt_lap_mode {
             if let Some(prev) = st.venue_idx.take() {
                 tracing::info!(
                     "intimacy[club]: exited '{}' (in_veh={}, pos=({:.1},{:.1},{:.1})) -> clearing club prompts",
@@ -2210,7 +2658,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
             | ClubPhase::InVipBoothIdle
             | ClubPhase::LeavingVipBooth
     );
-    let want_own_prompts = !companion_active
+    let want_own_prompts = (!companion_active || st.apt_lap_mode)
         && in_veh.is_none()
         && (in_club_owned_state || (inside_club && !escort_active));
     set_owns_prompts(want_own_prompts);
@@ -2222,7 +2670,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
 
     // 1b) While on shift inside the club, keep jump/climb stage locks lifted, and queue script-thread
     // trespass refresh + stage dancer sweeps (never mutating entity pools from the render thread!).
-    if !matches!(st.phase, ClubPhase::OffShift | ClubPhase::ClockInModal) {
+    if !matches!(st.phase, ClubPhase::OffShift | ClubPhase::ClockInModal) && !st.apt_lap_mode {
         clear_player_jump_climb_ped_flags(player);
         if now.saturating_sub(st.last_trespass_refresh_ms) >= 500 {
             st.last_trespass_refresh_ms = now;
@@ -2528,7 +2976,19 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
             let cped = st.client_ped;
             if cped == 0 || !is_ped_live(cped) || is_ped_dead_or_dying(cped) {
                 stop_lap_dance_locks_inner(&mut st, player, true);
-                if st.pre_booth_return.is_some() {
+                LAP_DANCING_FAST.store(false, Ordering::Release);
+                if st.apt_lap_mode {
+                    st.apt_lap_mode = false;
+                    st.client_ped = 0;
+                    st.active_vip_seat = None;
+                    st.phase = ClubPhase::OffShift;
+                    set_desired_objective(&mut st, None);
+                    set_desired_prompts(&mut st, None, None, None);
+                    set_owns_prompts(false);
+                    drop(st);
+                    crate::bootycall::request_rejoin_paying_client_group();
+                    return;
+                } else if st.pre_booth_return.is_some() {
                     st.client_ped = 0;
                     st.phase = ClubPhase::InVipBoothIdle;
                     set_desired_objective(
@@ -2564,31 +3024,74 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                 }
                 queue_lap_move_anim(&mut st, now);
             } else if p_secondary {
-                // Open native VIP Booth Upsell / Strip modal!
+                // Open native VIP Upsell / Strip modal!
                 st.phase = ClubPhase::UpsellModal;
                 let strip_lbl = match st.lap_strip {
                     LapStripStage::ShiftOutfit => "Strip Top (Topless)",
                     LapStripStage::TopOff => "Strip Completely Nude",
-                    LapStripStage::FullNude => "Restore Stage Outfit",
+                    LapStripStage::FullNude => {
+                        if st.apt_lap_mode {
+                            "Restore Outfit"
+                        } else {
+                            "Restore Stage Outfit"
+                        }
+                    }
                 };
-                crate::native_ui::open_club_upsell_modal(venue.upsell_bonus_usd, strip_lbl);
+                let upsell_usd = if st.apt_lap_mode { 250 } else { venue.upsell_bonus_usd };
+                crate::native_ui::open_club_upsell_modal(upsell_usd, strip_lbl);
             } else if p_cancel {
-                // Finish Lap Dance, collect real Wallet cash, and stay in the private booth until
-                // Lucia chooses `[Y/E] Leave Private Booth`!
                 let elapsed = now.saturating_sub(st.lap_started_ms);
                 stop_lap_dance_locks_inner(&mut st, player, true);
-                if elapsed >= 2_000 {
-                    let rate = venue.lap_dance_usd;
-                    st.shift_dances_usd = st.shift_dances_usd.saturating_add(rate);
-                    st.shift_dances_count = st.shift_dances_count.saturating_add(1);
-                    queue_payout(&mut st, rate, "LAP DANCE PAYOUT", false);
-                }
+                LAP_DANCING_FAST.store(false, Ordering::Release);
                 if st.lap_strip != LapStripStage::ShiftOutfit {
                     st.lap_strip = LapStripStage::ShiftOutfit;
                     undress::request_restore_ped(player);
                     if st.shift_outfit == ShiftOutfit::StageLingerie {
                         st.pending_reapply_shift_outfit_at_ms = now.saturating_add(500);
                     }
+                }
+                if st.apt_lap_mode {
+                    let rate = st.apt_lap_rate_usd;
+                    let already_paid = st.apt_lap_already_paid_base;
+                    let cname = st.apt_lap_client_name;
+                    st.apt_lap_mode = false;
+                    st.apt_lap_client_name = "";
+                    st.apt_lap_rate_usd = 0;
+                    st.apt_lap_already_paid_base = false;
+                    st.client_ped = 0;
+                    st.active_vip_seat = None;
+                    st.active_vip_booth_label = "";
+                    st.phase = ClubPhase::OffShift;
+                    set_desired_objective(&mut st, None);
+                    set_desired_prompts(&mut st, None, None, None);
+                    set_owns_prompts(false);
+                    HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                    drop(st);
+                    if elapsed >= 2_000 && !already_paid {
+                        crate::bootycall::credit_paying_client_cash(
+                            rate,
+                            "LAP DANCE PAYOUT",
+                            false,
+                            true,
+                            false,
+                        );
+                        tracing::info!(
+                            "intimacy[incall-lap]: finished apartment lap dance for '{cname}' ({elapsed}ms) -> crediting +${rate}"
+                        );
+                    } else {
+                        tracing::info!(
+                            "intimacy[incall-lap]: finished apartment lap dance for '{cname}' ({elapsed}ms, already_paid={already_paid})"
+                        );
+                    }
+                    crate::bootycall::request_rejoin_paying_client_group();
+                    return;
+                }
+                // Club shift VIP booth lap dance: collect real Wallet cash and stay in booth until `[Y/E] Leave`.
+                if elapsed >= 2_000 {
+                    let rate = venue.lap_dance_usd;
+                    st.shift_dances_usd = st.shift_dances_usd.saturating_add(rate);
+                    st.shift_dances_count = st.shift_dances_count.saturating_add(1);
+                    queue_payout(&mut st, rate, "LAP DANCE PAYOUT", false);
                 }
                 if st.pre_booth_return.is_some() {
                     st.phase = ClubPhase::InVipBoothIdle;
@@ -2607,11 +3110,20 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                 return;
             }
 
+            let cancel_lbl = if st.apt_lap_mode {
+                if st.apt_lap_already_paid_base {
+                    "Finish Dance"
+                } else {
+                    "Finish Dance (Collect Cash)"
+                }
+            } else {
+                "Finish Dance (+$150)"
+            };
             set_desired_prompts(
                 &mut st,
                 Some("Next Lap Move"),
                 Some("VIP Happy Ending / Strip"),
-                Some("Finish Dance (+$150)"),
+                Some(cancel_lbl),
             );
         }
     }
@@ -2865,6 +3377,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     st.booth_fade_stage = BoothFadeStage::Done;
                     if st.phase == ClubPhase::EnteringVipBooth {
                         st.phase = ClubPhase::LapDancing;
+                        LAP_DANCING_FAST.store(true, Ordering::Release);
                         set_desired_objective(
                             &mut st,
                             Some("Enjoy the ~COLOR_MISSION_SIDE~private lap dance~s~ — or press [X/G] to offer a ~COLOR_MONEY~VIP Happy Ending~s~."),
@@ -2942,7 +3455,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     }
 
     // 4) Stream & fire native `anm_paper` (`0x2F7E_8980`) flying 3D dollar-bill PTFX!
-    if st.phase != ClubPhase::OffShift && unsafe { has_current_script_handler_locked() } {
+    if (st.phase != ClubPhase::OffShift || st.apt_pole.active || !st.pending_ptfx.is_empty())
+        && unsafe { has_current_script_handler_locked() }
+    {
         if !st.ptfx_requested {
             unsafe { request_named_ptfx_asset_locked(PTFX_ASSET_ANM_PAPER) };
             st.ptfx_requested = true;
@@ -3098,6 +3613,116 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         } else {
                             patron.clip_idx = (patron.clip_idx + 1) % CROWD_RAIN_CLIPS.len();
                             patron.anim_dict_requested = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 6b) Drive Apartment Incall Pole Audience (paying client stands at open viewing spot, faces
+    // Lucia on her apartment pole, plays `makeitrain`, and tosses live 3D `anm_paper` bills!)
+    if st.apt_pole.active {
+        if let Some(player) = local_player_ped() {
+            let ppos = entity_world_pos(player).unwrap_or(st.apt_pole.pole_pos);
+            let has_script_handler = unsafe { has_current_script_handler_locked() };
+            let cped = st.apt_pole.client_ped;
+            if cped != 0 && is_ped_live(cped) && !is_ped_dead_or_dying(cped) {
+                if !st.apt_pole.detached_from_group {
+                    st.apt_pole.detached_from_group = true;
+                    unsafe {
+                        let _ = remove_ped_from_group_locked(cped);
+                        let _ = clear_ped_tasks_real_locked(cped);
+                    }
+                }
+                let cpos = entity_world_pos(cped).unwrap_or(st.apt_pole.watch_pos);
+                let dist_slot = cpos.dist_2d(st.apt_pole.watch_pos);
+                if !st.apt_pole.arrived {
+                    let close_enough = dist_slot <= 1.25
+                        || (cpos.dist_2d(st.apt_pole.pole_pos) <= 2.9
+                            && now_ms.saturating_sub(st.apt_pole.started_ms) >= 3_500);
+                    if close_enough {
+                        st.apt_pole.arrived = true;
+                        st.apt_pole.arrived_at_ms = now_ms;
+                        st.apt_pole.last_cmd_ms = 0;
+                        st.apt_pole.next_bill_throw_ms = now_ms.saturating_add(750);
+                        unsafe {
+                            let _ = task_turn_ped_to_face_entity_locked(cped, player, 4_000);
+                        }
+                        tracing::info!(
+                            "intimacy[incall-pole]: '{}' arrived at viewing spot ({:.2},{:.2},{:.2}) dist_slot={:.2}m",
+                            st.apt_pole.client_name,
+                            cpos.x,
+                            cpos.y,
+                            cpos.z,
+                            dist_slot
+                        );
+                    } else {
+                        let moving = is_ped_task_active(cped, TASK_ID_CONTROL_MOVEMENT);
+                        if st.apt_pole.last_cmd_ms == 0
+                            || (!moving && now_ms.saturating_sub(st.apt_pole.last_cmd_ms) >= 1_200)
+                            || now_ms.saturating_sub(st.apt_pole.last_cmd_ms) >= 3_500
+                        {
+                            st.apt_pole.last_cmd_ms = now_ms;
+                            let face_yaw = (-(ppos.x - st.apt_pole.watch_pos.x))
+                                .atan2(ppos.y - st.apt_pole.watch_pos.y);
+                            unsafe {
+                                let _ = task_follow_nav_mesh_to_coord_locked(
+                                    cped,
+                                    st.apt_pole.watch_pos,
+                                    1.10,
+                                    -1,
+                                    0.75,
+                                    face_yaw,
+                                );
+                            }
+                        }
+                    }
+                } else if has_script_handler {
+                    let desired_yaw = (-(ppos.x - cpos.x)).atan2(ppos.y - cpos.y);
+                    let yaw_err = wrap_pi(desired_yaw - entity_yaw(cped)).abs();
+                    let facing_ready =
+                        yaw_err <= 0.60 || now_ms.saturating_sub(st.apt_pole.arrived_at_ms) >= 850;
+                    if st.apt_pole.anim_playing && now_ms >= st.apt_pole.next_clip_swap_ms {
+                        let prev = CROWD_RAIN_CLIPS[st.apt_pole.clip_idx % CROWD_RAIN_CLIPS.len()];
+                        unsafe {
+                            let _ = stop_anim_task_locked(cped, joaat32(prev.dict), joaat32(prev.clip), -4.0);
+                        }
+                        st.apt_pole.clip_idx = (st.apt_pole.clip_idx + 1) % CROWD_RAIN_CLIPS.len();
+                        st.apt_pole.anim_dict_requested = false;
+                        st.apt_pole.anim_playing = false;
+                        st.apt_pole.next_clip_swap_ms = now_ms.saturating_add(7_500);
+                    }
+                    if !st.apt_pole.anim_playing && facing_ready {
+                        let clip = CROWD_RAIN_CLIPS[st.apt_pole.clip_idx % CROWD_RAIN_CLIPS.len()];
+                        let dh = joaat32(clip.dict);
+                        let ch = joaat32(clip.clip);
+                        if !st.apt_pole.anim_dict_requested {
+                            if unsafe { does_anim_dict_exist_locked(dh) } {
+                                unsafe { request_anim_dict_locked(dh) };
+                                st.apt_pole.anim_dict_requested = true;
+                                st.apt_pole.last_cmd_ms = now_ms;
+                            } else {
+                                st.apt_pole.clip_idx = (st.apt_pole.clip_idx + 1) % CROWD_RAIN_CLIPS.len();
+                            }
+                        } else if unsafe { has_anim_dict_loaded_locked(dh) } {
+                            if unsafe { get_anim_clip_locked(dh, ch) } != 0 {
+                                let ok = unsafe {
+                                    task_scripted_anim_locked(cped, dh, ch, -1, 1, 0, 0.28, 0.35)
+                                };
+                                if ok.is_some() {
+                                    st.apt_pole.anim_playing = true;
+                                    tracing::info!(
+                                        "intimacy[incall-pole]: '{}' playing makeitrain '{}/{}'",
+                                        st.apt_pole.client_name,
+                                        clip.dict,
+                                        clip.clip
+                                    );
+                                }
+                            } else {
+                                st.apt_pole.clip_idx = (st.apt_pole.clip_idx + 1) % CROWD_RAIN_CLIPS.len();
+                                st.apt_pole.anim_dict_requested = false;
+                            }
                         }
                     }
                 }
@@ -3350,6 +3975,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         || st.pending_enable_trespass
         || st.pending_disable_trespass
         || !st.crowd.is_empty()
+        || st.apt_pole.active
         || (st.phase != ClubPhase::OffShift && !st.ptfx_loaded)
         || st.phase == ClubPhase::EnteringVipBooth
         || st.phase == ClubPhase::LeavingVipBooth

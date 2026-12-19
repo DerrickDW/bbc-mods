@@ -183,6 +183,8 @@ impl PesterProfile {
             rate_usd: 0, // Free Pester dating match!
             nude_profile: self.nude_profile,
             male_nude_profile: None,
+            is_paying_client: false,
+            client_request_kind: None,
         }
     }
 }
