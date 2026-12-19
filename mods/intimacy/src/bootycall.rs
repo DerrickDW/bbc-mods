@@ -909,6 +909,11 @@ static LIVE_PARTNER_PED: AtomicUsize = AtomicUsize::new(0);
 static LIVE_PARTNER_IS_MALE: AtomicBool = AtomicBool::new(false);
 static LAST_PARTNER_SCAN_MS: AtomicU64 = AtomicU64::new(0);
 const LIVE_PARTNER_PROMPT_DIST_M: f32 = 5.0;
+/// Last valid player `CPedGroup` handle resolved via `GET_PED_GROUP_INDEX` this session.
+/// After a dismissed companion empties the group, the native can start returning an all-zero
+/// handle even though the permanent `PLAYER_GROUP` itself stays valid, so reuse the cached handle.
+static CACHED_PLAYER_GROUP_LO: AtomicU64 = AtomicU64::new(0);
+static CACHED_PLAYER_GROUP_HI: AtomicU64 = AtomicU64::new(0);
 
 /// Verifies that `ped` is STILL the exact companion instance we spawned (same generation-stamped
 /// entity handle `[ped + 0x9C]`, same `mm64` model key, live in `CPedPool`, NEVER `s_LocalPlayerPed`).
@@ -1602,14 +1607,48 @@ fn lookup_recruited_orig_rel(history: &[(usize, u32, u32)], ped: usize, handle: 
 /// (`CPedGroup` + `CPedGroupIntelligence` + `CTaskFollowLeaderInFormation`) so the Xbox title natively drives
 /// on-foot navmesh following and vehicle boarding without ambient flee/panic/911-phone reactions.
 /// Returns `(group, rel_before)`.
+fn cached_player_group() -> Option<GroupId16> {
+    let gid = GroupId16([
+        CACHED_PLAYER_GROUP_LO.load(Ordering::Acquire),
+        CACHED_PLAYER_GROUP_HI.load(Ordering::Acquire),
+    ]);
+    gid.is_valid().then_some(gid)
+}
+
+fn remember_player_group(gid: GroupId16) {
+    if gid.is_valid() {
+        CACHED_PLAYER_GROUP_LO.store(gid.0[0], Ordering::Release);
+        CACHED_PLAYER_GROUP_HI.store(gid.0[1], Ordering::Release);
+    }
+}
+
+/// Resolves the player's `CPedGroup` handle via `GET_PED_GROUP_INDEX`, falling back to the last
+/// valid handle seen this session when the native returns null after a companion dismissal.
+/// Returns `(group, used_cache)`.
+pub(crate) unsafe fn resolve_player_group_locked(player: usize) -> (Option<GroupId16>, bool) {
+    if let Some(gid) = unsafe { get_ped_group_index_locked(player) } {
+        remember_player_group(gid);
+        return (Some(gid), false);
+    }
+    (cached_player_group(), true)
+}
+
 unsafe fn join_player_group_locked(player: usize, mandy: usize, context: &str) -> (Option<GroupId16>, u32) {
     let (rel_before, rel_after, block_ok) = unsafe { configure_companion_ped_locked(mandy, true) };
-    let Some(group) = (unsafe { get_ped_group_index_locked(player) }) else {
+    let (group_opt, used_cache) = unsafe { resolve_player_group_locked(player) };
+    let Some(group) = group_opt else {
         tracing::warn!(
-            "intimacy/bootycall: {context}: GET_PED_GROUP_INDEX(player={player:#x}) returned null (rel=0x{rel_before:08X}->0x{rel_after:08X} block_ev={block_ok})"
+            "intimacy/bootycall: {context}: GET_PED_GROUP_INDEX(player={player:#x}) returned null and no cached player group is available (rel=0x{rel_before:08X}->0x{rel_after:08X} block_ev={block_ok})"
         );
         return (None, rel_before);
     };
+    if used_cache {
+        tracing::info!(
+            "intimacy/bootycall: {context}: GET_PED_GROUP_INDEX(player={player:#x}) returned null -> using cached player group gid=({:#018x},{:#018x})",
+            group.0[0],
+            group.0[1],
+        );
+    }
     unsafe {
         let _ = set_group_separation_range_locked(&group, PLAYER_GROUP_SEPARATION_M);
         let _ = set_group_formation_locked(&group, 0);
@@ -1646,7 +1685,7 @@ unsafe fn release_ped_from_player_group_locked(
     if !is_ped_live(ped) || local_player_ped() == Some(ped) {
         return false;
     }
-    let eff_group = group.or_else(|| local_player_ped().and_then(|p| unsafe { get_ped_group_index_locked(p) }));
+    let eff_group = group.or_else(|| local_player_ped().and_then(|p| unsafe { resolve_player_group_locked(p).0 }));
     unsafe {
         if let Some(g) = eff_group {
             let _ = set_ped_never_leaves_group_locked(ped, &g, false);
@@ -2018,7 +2057,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             unsafe { cleanup_all_locked(&mut st, true, "dismiss all followers") };
         }
         if let Some(player) = local_player_ped().filter(|&p| is_ped_live(p)) {
-            let player_group = unsafe { get_ped_group_index_locked(player) };
+            let player_group = unsafe { resolve_player_group_locked(player).0 };
             let mut extra: Vec<(usize, Option<u32>)> = Vec::new();
             for_each_live_ped(player, |ped, _, _| {
                 if is_ped_dead_or_dying(ped) || dismissed_peds.contains(&ped) {
@@ -3365,7 +3404,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             // (even when `wandering == true`), retrying if an earlier removal was ignored while
             // seated or transitioning.
             if ped_current_vehicle(mandy).is_none() {
-                if let Some(pg) = unsafe { get_ped_group_index_locked(player) } {
+                if let Some(pg) = unsafe { resolve_player_group_locked(player).0 } {
                     if unsafe { is_ped_in_group_of_locked(mandy, &pg, false) } {
                         let orig_rel = lookup_recruited_orig_rel(&st.recruited_history, mandy, mandy_handle);
                         unsafe {
@@ -3812,5 +3851,14 @@ mod tests {
                 assert!(vip_spec.rate_usd > std_spec.rate_usd, "VIP tier must pay more than Standard for '{}'", ad.display_name);
             }
         }
+    }
+
+    #[test]
+    fn player_group_cache_returns_last_valid_handle() {
+        let gid = GroupId16([0, 0x0005_0000_0000_0000]);
+        remember_player_group(gid);
+        assert_eq!(cached_player_group(), Some(gid));
+        remember_player_group(GroupId16::default());
+        assert_eq!(cached_player_group(), Some(gid));
     }
 }

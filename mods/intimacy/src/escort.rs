@@ -52,7 +52,7 @@ use crate::rva::{
     entity_basis_and_pos, entity_bone_world_pos, entity_is_visible, entity_model_key64_and_aabb,
     entity_world_pos, entity_yaw, find_model_look_by_outfit, find_vehicle_front_occupants,
     for_each_live_building, for_each_live_object, for_each_live_ped, for_each_live_vehicle,
-    gameplay_cam_frame, get_anim_clip_locked, get_interior_at_coords, get_ped_group_index_locked,
+    gameplay_cam_frame, get_anim_clip_locked, get_interior_at_coords,
     get_script_task_status_locked, has_anim_dict_loaded_locked, has_current_script_handler_locked,
     has_look_loaded, is_first_person_view_active, is_lucia_ped, is_ped_dead_or_dying,
     is_ped_in_group_of_locked, is_ped_live, is_ped_male_human, is_ped_task_active,
@@ -4613,7 +4613,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         {
                             st.last_spot_group_check_ms = now_ms;
                             let in_grp = unsafe {
-                                if let Some(grp) = get_ped_group_index_locked(player) {
+                                if let Some(grp) = crate::bootycall::resolve_player_group_locked(player).0 {
                                     if is_ped_in_group_of_locked(c_ped, &grp, false) {
                                         true
                                     } else {
