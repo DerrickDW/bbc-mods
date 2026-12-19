@@ -1,3 +1,20 @@
+## BBC Mods v0.7.58 + BBC Mod Manager v0.3.58 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.21 (Standalone `v0.1.19-wip`, Baked `.panim` Packs)
+- **Complete Non-Bed Animation Clipping, Alignment & Hand-Placement Polish (All 9 Non-Bed Packs — `79` Updated `.panim` Files):**
+  - Completed the full sequential motion-strip audit and smooth periodic `.panim` keyframe + rigid-body whole-loop alignment pass across all **9 remaining non-bed packs** (`crib_couch`, `lucia_furniture_pleasure`, `crib_chair`, `crib_table`, `lucia_table_pleasure`, `public_wall`, `lucia_wall_pleasure`, `car_front`, `car_rear` — completing all **14 / 14 packs** alongside the 5 locked Bed packs from `v0.7.54` / `v0.7.57`).
+  - **Couch Packs (`crib_couch`, `lucia_furniture_pleasure`):** Fixed penis belly poke-through and butt/thigh arm-slicing in `07_couch_clit_reverse_cg`; cleared hand-through-knee clipping in `02_sofa_cowgirl_slow` and `07_couch_sitting_slow`; seated floating shoulder/back/head hands cleanly onto skin in `08_couch_sofa_romantic`, `04_sofa_reverse_cg`, `03_sofa_cowgirl_fast`, and `01_couch_cunnilingus`; and resolved thigh/calf/wrist overlaps in `02_couch_romantic_kiss`, `09_couch_sideways`, and `10_couch_lap_ride`.
+  - **Chair Pack (`crib_chair`):** Eliminated self hand/forearm-through-thigh clipping in `01_chair_oral_sit` and `02_chair_deepthroat`; cleared back-in-chest and shin-through-thigh overlap in `07_chair_reverse_cg`; cleared forearm-in-torso clipping and reduced seated thigh overlap in `04_chair_cowgirl` and `05_chair_cg_lean_back`; and cleared shin-through-shin clipping in `08_chair_bent_over`.
+  - **Table & Counter Packs (`crib_table`, `lucia_table_pleasure`):** Fixed forearm-through-thigh slicing in `02_table_fingering`, self hand-through-head clipping in `04_table_cunnilingus_fng`, head-in-groin/thigh clipping in `03_table_cunnilingus` and `05_table_edge_cunnilingus`, and heavy torso/butt/thigh overlap in `07_table_leg_up` and `06_table_romantic_miss`.
+  - **Wall Packs (`public_wall`, `lucia_wall_pleasure`):** Eliminated torso/pelvis arm-slicing in `02_wall_clit_tease` and `03_wall_fingering`; seated both floating hands onto her hips/thighs and cleared deep head burial in `04_wall_cunnilingus`; cleared forearm-through-shin slicing in `06_wall_seduction_kiss`; and reduced torso/butt/thigh overlap in `01_wall_kiss_breasts`, `08_wall_kneeling`, and `12_wall_seduction`.
+  - **Car Packs (`car_front`, `car_rear`):** Cleared back-in-chest and shin-in-thigh overlap in `08_car_front_reverse_cg`; cleared hand-in-knee/calf clipping in `06_car_rear_sit_close`, `03_car_rear_cowgirl`, and `04_car_rear_low_ride`; cleared hand/wrist mashing in `07_car_rear_sideways`; and reduced seated thigh/torso overlap in `06_car_front_cowgirl` and `07_car_front_lean_back`.
+  - **Live-verified in-game** on **VODKA** across all 14 animation packs.
+
+### BBC Mod Manager v0.3.58
+- Updated built-in catalog (`v0.7.58`) and universal DLL + baked `.panim` bundle for **VISF v0.1.21** (`v0.1.19-wip`).
+
+---
+
 ## BBC Mods v0.7.57 + BBC Mod Manager v0.3.57 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.20 (Standalone `v0.1.18-wip`, Baked `.panim` Packs)
