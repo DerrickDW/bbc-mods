@@ -1,3 +1,19 @@
+## BBC Mods v0.7.57 + BBC Mod Manager v0.3.57 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.20 (Standalone `v0.1.18-wip`, Baked `.panim` Packs)
+- **Bed Pack Animation Clipping, Hand-Placement & Oral/Fingering Polish (`124` Updated `.panim` Files):**
+  - Completed a full per-stage visual audit and smooth periodic `.panim` keyframe refinement pass across the **4 remaining Bed packs** (`billyy_extended`, `crib_bed_extra`, `lucia_femdom_riding`, `lucia_pleasure_bed` — 44 stages, alongside locked `mandy_bedroom_core` for all 5 Bed packs) plus updated exact-mesh keyframe passes across the other 9 packs.
+  - **Fingering & Clit-Rub Placement (`lucia_pleasure_bed`):** Re-targeted active fingering/clit hands onto the real `sixng-core` vulva/clit skin surface with an outward knuckle guard — fixing pubic-bone/belly stabbing in `04_romantic_fingering` and `05_deep_fingering`, off-target thigh drift in `13_spooning_clit_rub`, and clit/breast hand placement in `02_foreplay_clit_caress`, while fixing belly poke-through in `07_cunnilingus_clit`, `08_kneel_cunnilingus_slow`, and `09_kneel_cunnilingus_deep`.
+  - **BJ + Handjob & Sideways Oral Alignment (`billyy_extended`):** Fixed `06_laying_oral` sideways cheek poke-through via smooth periodic neck/head alignment, wrapped the female curled left hand directly onto the base/mid shaft instead of gripping empty air, and seated Jason's left hand onto her head.
+  - **Shin/Leg Gripping, Hovering Hands & Thigh Pass-Through (`billyy_extended`, `lucia_femdom_riding`, `crib_bed_extra`):** Added C-cup finger-bone calf wrapping so both hands hold Jason's calves cleanly in `08_amazon` and `11_amazon_press_fast`; added wrist contact-flatten + hover-hand snap so Jason's hands rest on her upper back/shoulders and Valeria's brace hand sits flush on his thigh in `05_sixty_nine`; cleared the prone thigh forearm pass-through in `02_side_by_side`; and refined `09_bedtime_slow` / `10_bedtime_fast`.
+- **Honest WIP Note — Further Refinement Still Needed:**
+  - **Some animations still need further refinement.** Minor edge cases remain in a few bed clips (e.g. brief rear-angle elbow overlap in `05_sixty_nine` and minor residual contact tweaks), and the **9 non-bed packs** (`crib_couch`, `lucia_furniture_pleasure`, `crib_chair`, `crib_table`, `lucia_table_pleasure`, `public_wall`, `lucia_wall_pleasure`, `car_front`, `car_rear`) have received the improved automated exact-mesh keyframe bake but have **not** yet had their individual stage-by-stage visual audit and hand-placement pass. Those will continue to be refined in upcoming updates.
+
+### BBC Mod Manager v0.3.57
+- Updated built-in catalog (`v0.7.57`) and universal DLL + baked `.panim` bundle for **VISF v0.1.20** (`v0.1.18-wip`).
+
+---
+
 ## BBC Mods v0.7.56 + BBC Mod Manager v0.3.56 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.19 & Universal Payload (`bbc_mods.dll`)
