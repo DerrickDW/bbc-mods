@@ -52,7 +52,7 @@ use crate::rva::{
     entity_basis_and_pos, entity_bone_world_pos, entity_is_visible, entity_model_key64_and_aabb,
     entity_world_pos, entity_yaw, find_model_look_by_outfit, find_vehicle_front_occupants,
     for_each_live_building, for_each_live_object, for_each_live_ped, for_each_live_vehicle,
-    gameplay_cam_frame, get_anim_clip_locked, get_interior_at_coords, get_ped_group_index_locked,
+    gameplay_cam_frame, get_anim_clip_locked, get_interior_at_coords,
     get_script_task_status_locked, has_anim_dict_loaded_locked, has_current_script_handler_locked,
     has_look_loaded, is_first_person_view_active, is_lucia_ped, is_ped_dead_or_dying,
     is_ped_in_group_of_locked, is_ped_live, is_ped_male_human, is_ped_task_active,
@@ -711,6 +711,7 @@ static SOLICIT_ENABLED: AtomicBool = AtomicBool::new(true);
 static HAS_SCRIPT_WORK: AtomicBool = AtomicBool::new(false);
 static HAS_TID0_WORK: AtomicBool = AtomicBool::new(false);
 static DANCE_OR_SOLICIT_ACTIVE: AtomicBool = AtomicBool::new(false);
+static NEAR_POLE_FAST: AtomicBool = AtomicBool::new(false);
 static POLE_CAM_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Lock-free check for whether `escort` has queued main-thread (`tid == 0`) ped task/transform work.
@@ -721,6 +722,11 @@ pub fn has_tid0_work() -> bool {
 /// Lock-free check for whether Lucia is actively dancing (pole/twerk) or running street solicitation.
 pub fn is_active_dance_or_solicit_fast() -> bool {
     DANCE_OR_SOLICIT_ACTIVE.load(Ordering::Acquire)
+}
+
+/// Lock-free check for whether Lucia is standing near a real stripper pole.
+pub fn is_near_pole_fast() -> bool {
+    NEAR_POLE_FAST.load(Ordering::Acquire)
 }
 
 fn sync_active_atomic(st: &EscortState) {
@@ -2074,6 +2080,60 @@ pub fn is_pole_dancing() -> Option<(Vec3, f32, usize, u8)> {
     }
 }
 
+/// Returns `Some((player_pos, floor_z, move_idx, outfit_stage))` while Lucia is actively doing a
+/// floor/twerk dance (`DanceMode::StreetTwerk`), used for Private Apartment Twerk & Strip Shows
+/// when no stripper pole is present (or when Lucia prefers twerking for a paying client).
+pub fn is_floor_dancing() -> Option<(Vec3, f32, usize, u8)> {
+    let st = STATE.lock().ok()?;
+    if st.dance_mode != DanceMode::StreetTwerk {
+        return None;
+    }
+    let player = local_player_ped()?;
+    let ppos = entity_world_pos(player)?;
+    let floor_z = ppos.z - PED_STANDING_HALF_HEIGHT;
+    let stage = match st.solo_outfit {
+        SoloOutfitStage::Clothed => 0,
+        SoloOutfitStage::TopOff => 1,
+        SoloOutfitStage::FullNude => 2,
+    };
+    Some((ppos, floor_z, st.move_idx, stage))
+}
+
+/// Starts a private floor/twerk & strip dance show for an active paying incall client (works in
+/// any apartment or house, with or without a stripper pole, without triggering street solicitation).
+pub fn request_start_client_floor_dance() -> bool {
+    let Some(player) = local_player_ped() else {
+        return false;
+    };
+    if !is_lucia_ped(player)
+        || is_ped_dead_or_dying(player)
+        || ped_current_vehicle(player).is_some()
+        || !crate::bootycall::is_paying_client_active_fast()
+    {
+        return false;
+    }
+    let now = crate::now_ms();
+    let Ok(mut st) = STATE.lock() else {
+        return false;
+    };
+    if st.dance_mode != DanceMode::None || st.solicit != SolicitPhase::Idle {
+        return false;
+    }
+    st.dance_mode = DanceMode::StreetTwerk;
+    st.move_idx = 0;
+    queue_move_anim(&mut st, now);
+    sync_active_atomic(&st);
+    sync_tid0_work_atomic(&st);
+    HAS_SCRIPT_WORK.store(true, Ordering::Release);
+    undress::request_toast(
+        "PRIVATE DANCE SHOW",
+        "Dancing for your client! [Y/E] Next Dance, [X/G] Strip, [B] Finish & Collect Cash",
+        4.0,
+    );
+    tracing::info!("intimacy[dance]: started Private Floor/Twerk Show for paying incall client");
+    true
+}
+
 /// Live gamepad / positioning nudge for an active pole dance (`RB + Sticks / D-Pad` and `RB + L3`
 /// reset). Applies world-space XY/Z offset and yaw rotation around the pole, preserving the offset
 /// when cycling pole moves. Returns `true` if a pole dance was active and updated.
@@ -2207,6 +2267,7 @@ pub fn request_abort(reason: &str) {
     let now = crate::now_ms();
     let Ok(mut st) = STATE.lock() else { return };
     let had_pole = st.nearby_pole.take().is_some();
+    NEAR_POLE_FAST.store(false, Ordering::Release);
     let had_prompts =
         st.prompt_primary.is_some() || st.prompt_secondary.is_some() || st.prompt_cancel.is_some();
     if st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle {
@@ -2301,6 +2362,7 @@ pub fn tick_frame(
     };
     let in_veh = ped_current_vehicle(player);
     let companion_active = crate::bootycall::active_companion_ped().is_some();
+    let paying_client_active = companion_active && crate::bootycall::is_paying_client_active_fast();
 
     // Handle native Street Escort negotiation modal result first (even while modal is closing).
     if let Some(choice) = crate::native_ui::take_street_escort_choice() {
@@ -2405,8 +2467,12 @@ pub fn tick_frame(
 
     let Ok(mut st) = STATE.lock() else { return };
 
-    // 1) Scan nearby stripper pole every 250ms when on foot & idle (no active companion / solicitation ride)
-    if in_veh.is_none() && st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle && !companion_active {
+    // 1) Scan nearby stripper pole every 250ms when on foot & idle (allowed solo OR with a paying incall client!)
+    if in_veh.is_none()
+        && st.dance_mode == DanceMode::None
+        && st.solicit == SolicitPhase::Idle
+        && (!companion_active || paying_client_active)
+    {
         if now.saturating_sub(st.last_pole_scan_ms) >= 250 {
             st.last_pole_scan_ms = now;
             let pole = scan_nearby_stripper_pole(ppos, &mut st.snapped_stage_poles);
@@ -2438,38 +2504,48 @@ pub fn tick_frame(
             }
             st.nearby_pole = pole;
         }
-    } else if st.dance_mode != DanceMode::None || in_veh.is_some() {
+    } else if st.dance_mode != DanceMode::None || in_veh.is_some() || (companion_active && !paying_client_active) {
         st.nearby_pole = None;
     }
+    NEAR_POLE_FAST.store(st.nearby_pole.is_some(), Ordering::Release);
 
-    // 2) Handle Street Twerk Toggle (`T` on KB or `LB + D-Pad Down` on Controller)
-    if twerk_toggle_pressed && in_veh.is_none() && !companion_active {
+    // 2) Handle Street Twerk / Private Client Floor Dance Toggle (`T` on KB or `LB + D-Pad Down` on Controller)
+    if twerk_toggle_pressed && in_veh.is_none() && (!companion_active || paying_client_active) {
         match st.dance_mode {
             DanceMode::None if st.solicit == SolicitPhase::Idle => {
                 st.dance_mode = DanceMode::StreetTwerk;
                 st.move_idx = 0;
                 queue_move_anim(&mut st, now);
-                let indoors = get_interior_at_coords(ppos) != 0;
-                if !indoors && SOLICIT_ENABLED.load(Ordering::Relaxed) {
-                    st.solicit = SolicitPhase::Soliciting;
-                    st.client_entered_phase_ms = now;
-                    st.last_traffic_scan_ms = 0;
-                    set_desired_objective(
-                        &mut st,
-                        Some("Twerk by the street to attract a ~COLOR_MISSION_SIDE~client~s~."),
-                    );
+                if paying_client_active {
                     undress::request_toast(
-                        "STREET SOLICITING",
-                        "Twerking on the street! Wait for a guy to pull up.",
-                        3.5,
+                        "PRIVATE DANCE SHOW",
+                        "Dancing for your client! [Y/E] Next Dance, [X/G] Strip, [B] Finish & Collect Cash",
+                        4.0,
                     );
+                    tracing::info!("intimacy[dance]: started Private Floor/Twerk Show for paying client via toggle");
                 } else {
-                    undress::request_toast("TWERK", "Twerking! [Y/E] Next Style, [B] Stop", 3.0);
+                    let indoors = get_interior_at_coords(ppos) != 0;
+                    if !indoors && SOLICIT_ENABLED.load(Ordering::Relaxed) {
+                        st.solicit = SolicitPhase::Soliciting;
+                        st.client_entered_phase_ms = now;
+                        st.last_traffic_scan_ms = 0;
+                        set_desired_objective(
+                            &mut st,
+                            Some("Twerk by the street to attract a ~COLOR_MISSION_SIDE~client~s~."),
+                        );
+                        undress::request_toast(
+                            "STREET SOLICITING",
+                            "Twerking on the street! Wait for a guy to pull up.",
+                            3.5,
+                        );
+                    } else {
+                        undress::request_toast("TWERK", "Twerking! [Y/E] Next Style, [B] Stop", 3.0);
+                    }
+                    tracing::info!(
+                        "intimacy[dance]: started Street Twerk (indoors={indoors}, solicit={:?})",
+                        st.solicit
+                    );
                 }
-                tracing::info!(
-                    "intimacy[dance]: started Street Twerk (indoors={indoors}, solicit={:?})",
-                    st.solicit
-                );
             }
             DanceMode::StreetTwerk | DanceMode::Pole { .. } => {
                 let was_soliciting = st.solicit == SolicitPhase::Soliciting;
@@ -2485,12 +2561,12 @@ pub fn tick_frame(
         }
     }
 
-    // 3) Handle Starting Pole Dance (`[Y / E] Dance on Pole`)
+    // 3) Handle Starting Pole Dance (`[Y / E] Dance on Pole` — solo OR for a paying incall client!)
     let mut just_started_pole = false;
     if st.dance_mode == DanceMode::None
         && st.solicit == SolicitPhase::Idle
         && in_veh.is_none()
-        && !companion_active
+        && (!companion_active || paying_client_active)
     {
         if let Some(pole) = st.nearby_pole {
             if p_primary {
@@ -3410,7 +3486,8 @@ pub fn tick_frame(
     if !club_owns_prompts {
         let handed_back = st.was_club_owned;
         st.was_club_owned = false;
-        let (want_p, want_s, want_c) = compute_desired_prompts(&st, ppos, in_veh, companion_active);
+        let (want_p, want_s, want_c) =
+            compute_desired_prompts(&st, ppos, in_veh, companion_active, paying_client_active);
         set_desired_prompts(&mut st, want_p, want_s, want_c);
         if handed_back {
             st.prompts_dirty = true;
@@ -3448,9 +3525,36 @@ fn compute_desired_prompts(
     ppos: Vec3,
     in_veh: Option<usize>,
     companion_active: bool,
+    paying_client_active: bool,
 ) -> (Option<&'static str>, Option<&'static str>, Option<&'static str>) {
     if companion_active {
-        return (None, None, None);
+        if !paying_client_active {
+            return (None, None, None);
+        }
+        return match st.dance_mode {
+            DanceMode::Pole { .. } => (
+                Some("Next Pole Move"),
+                Some(match st.solo_outfit {
+                    SoloOutfitStage::Clothed => "Strip Top",
+                    SoloOutfitStage::TopOff => "Strip Naked",
+                    SoloOutfitStage::FullNude => "Put Outfit Back On",
+                }),
+                Some("Stop Dancing"),
+            ),
+            DanceMode::StreetTwerk => (
+                Some("Next Dance Style"),
+                Some(match st.solo_outfit {
+                    SoloOutfitStage::Clothed => "Strip Top",
+                    SoloOutfitStage::TopOff => "Strip Naked",
+                    SoloOutfitStage::FullNude => "Put Outfit Back On",
+                }),
+                Some("Finish Show"),
+            ),
+            DanceMode::None if in_veh.is_none() && st.nearby_pole.is_some() => {
+                (Some("Dance on Pole for Client"), None, None)
+            }
+            _ => (None, None, None),
+        };
     }
     match st.solicit {
         SolicitPhase::ClientWaiting => {
@@ -4509,7 +4613,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         {
                             st.last_spot_group_check_ms = now_ms;
                             let in_grp = unsafe {
-                                if let Some(grp) = get_ped_group_index_locked(player) {
+                                if let Some(grp) = crate::bootycall::resolve_player_group_locked(player).0 {
                                     if is_ped_in_group_of_locked(c_ped, &grp, false) {
                                         true
                                     } else {

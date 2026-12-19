@@ -1307,6 +1307,33 @@ pub const MI_GENDER_FLAGS_OFF: usize = 0x294;
 pub const REQ_INFO_GENDER_FLAGS_OFF: usize = 0x2B;
 pub const PED_SPECIES_HUMAN: u32 = 0xF6A7_0676;
 
+/// Verified `ioPad` & `ioEffect` RVAs/offsets (`game_scarlett_master.exe` 1.0.2.1).
+/// NOTE: Chain the `.rdata` vtable slots (`RVA_PAD_UPDATE_SLOT` & `RVA_PAD_APPLY_SLOT`) rather
+/// than inline-detouring `RVA_PAD_APPLY` so plugins like `chainsaw.dll` still see pristine entry bytes.
+pub const RVA_PAD_UPDATE: usize = 0x007A_4150;
+pub const RVA_PAD_UPDATE_SLOT: usize = 0x065F_1CD0;
+pub const RVA_PAD_APPLY: usize = 0x00C1_6250;
+pub const RVA_PAD_APPLY_SLOT: usize = 0x065F_1CF0;
+/// `ioPad::m_isConnected` (`u8`), written every frame by `ioPad::SetConnected` (`0x141BCF170`)
+/// and checked at `0x1407A464C` (`cmp byte ptr [rsi + 0x45C], 1`); `+0x28` is skipped if
+/// `[0x149AB1CD8]` callback is NULL.
+pub const PAD_CONNECTED_OFF: usize = 0x045C;
+pub const PAD_LEFT_TRIGGER_OFF: usize = 0x48;
+pub const PAD_RIGHT_TRIGGER_OFF: usize = 0x4C;
+pub const PAD_LEFT_STICK_X_OFF: usize = 0x498;
+pub const PAD_LEFT_STICK_Y_OFF: usize = 0x49C;
+pub const PAD_RIGHT_STICK_X_OFF: usize = 0x4A0;
+pub const PAD_RIGHT_STICK_Y_OFF: usize = 0x4A4;
+pub const PAD_BUTTONS_OFF: usize = 0x4A8;
+/// `ioPad::m_curButtons` (`u32`), copied from `[pad + 0x4A8]` at `0x1407A4655` and read by `ioPadGameInput::GetBtn` (`0x1451A4683`).
+pub const PAD_CUR_BUTTONS_OFF: usize = 0x30;
+
+/// Verified in-image `.rdata` `ioEffect` vtables whose `vtable[1]` returns the effect kind (`2`, `3`, `5`, `8`).
+pub const RVA_EFFECT_VTBL_OFF: usize = 0x065F_0AD0;
+pub const RVA_EFFECT_VTBL_FEEDBACK: usize = 0x065F_0AF0;
+pub const RVA_EFFECT_VTBL_VIBRATION: usize = 0x065F_0B30;
+pub const RVA_EFFECT_VTBL_SLOPE: usize = 0x065F_0B90;
+
 #[inline]
 pub fn base() -> usize {
     BASE.load(Ordering::Acquire)
@@ -6017,6 +6044,38 @@ pub fn remove_scenario_blocking_area_native(handle: i32) {
             std::mem::transmute(b + RVA_REMOVE_SCENARIO_BLOCKING_AREA);
         remove_area(handle);
     }
+}
+
+/// Verified build 1.0.2.1 `PAD::SET_CONTROL_SHAKE` (`0x04BD_F010`) — routes standard controller
+/// vibration through the engine's `ioPad` / Vodka rumble bridge for Xbox, Bluetooth DualSense,
+/// DualShock 4, and any non-USB-HD controller.
+const RVA_SET_PAD_SHAKE: usize = 0x04BD_F010;
+const ENTRY_SET_PAD_SHAKE: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x41, 0x81, 0xF8, 0x00];
+static PAD_SHAKE_VERIFIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_pad_shake(pad_idx: i32, duration_ms: i32, intensity: i32) {
+    let b = base();
+    if b == 0 || intensity <= 0 {
+        return;
+    }
+    let state = PAD_SHAKE_VERIFIED.load(Ordering::Acquire);
+    let ok = if state != 0 {
+        state == 2
+    } else {
+        let matched = unsafe {
+            let ptr = (b + RVA_SET_PAD_SHAKE) as *const u8;
+            is_valid_ptr(ptr as usize)
+                && std::slice::from_raw_parts(ptr, ENTRY_SET_PAD_SHAKE.len()) == ENTRY_SET_PAD_SHAKE
+        };
+        PAD_SHAKE_VERIFIED.store(if matched { 2 } else { 1 }, Ordering::Release);
+        matched
+    };
+    if !ok {
+        return;
+    }
+    let f: unsafe extern "win64" fn(i32, i32, i32) =
+        unsafe { std::mem::transmute(b + RVA_SET_PAD_SHAKE) };
+    unsafe { f(pad_idx, duration_ms.clamp(10, 500), intensity.clamp(0, 255)) };
 }
 
 #[cfg(test)]

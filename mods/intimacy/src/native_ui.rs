@@ -51,6 +51,21 @@ pub const TXT_CLUB_UPSELL_BODY: u32 = 0xBEBE_502B;
 pub const TXT_CLUB_UPSELL_HAPPY: u32 = 0xBEBE_502C;
 pub const TXT_CLUB_UPSELL_STRIP: u32 = 0xBEBE_502D;
 pub const TXT_CLUB_UPSELL_CANCEL: u32 = 0xBEBE_502E;
+pub const TXT_LUCIA_LISTING_TITLE: u32 = 0xBEBE_5030;
+pub const TXT_LUCIA_LISTING_BODY: u32 = 0xBEBE_5031;
+pub const TXT_LUCIA_LISTING_STD: u32 = 0xBEBE_5032;
+pub const TXT_LUCIA_LISTING_VIP: u32 = 0xBEBE_5033;
+pub const TXT_LUCIA_LISTING_PAUSE: u32 = 0xBEBE_5034;
+pub const TXT_INCALL_COUCH_TITLE: u32 = 0xBEBE_5035;
+pub const TXT_INCALL_COUCH_BODY: u32 = 0xBEBE_5036;
+pub const TXT_INCALL_COUCH_LAP: u32 = 0xBEBE_5037;
+pub const TXT_INCALL_COUCH_VIP: u32 = 0xBEBE_5038;
+pub const TXT_INCALL_COUCH_CANCEL: u32 = 0xBEBE_5039;
+pub const TXT_INCALL_STAND_TITLE: u32 = 0xBEBE_5040;
+pub const TXT_INCALL_STAND_BODY: u32 = 0xBEBE_5041;
+pub const TXT_INCALL_STAND_DANCE: u32 = 0xBEBE_5042;
+pub const TXT_INCALL_STAND_VIP: u32 = 0xBEBE_5043;
+pub const TXT_INCALL_STAND_CANCEL: u32 = 0xBEBE_5044;
 
 // Verified `UI_EVENT_CHANNEL_FEED` (`channel == 0`) button event hashes (`0x1427E6650`, `0x1428B9857`).
 const UI_CHANNEL_FEED: u32 = 0;
@@ -84,6 +99,9 @@ const MODAL_KIND_FLIRT: u8 = 3;
 const MODAL_KIND_CLUB_CLOCKIN: u8 = 4;
 const MODAL_KIND_CLUB_OFFER: u8 = 5;
 const MODAL_KIND_CLUB_UPSELL: u8 = 6;
+const MODAL_KIND_LUCIA_LISTING: u8 = 7;
+const MODAL_KIND_INCALL_COUCH: u8 = 8;
+const MODAL_KIND_INCALL_STANDING: u8 = 9;
 
 static MODAL_HANDLE: AtomicU32 = AtomicU32::new(0);
 static MODAL_PENDING_OPEN: AtomicBool = AtomicBool::new(false);
@@ -149,6 +167,18 @@ pub fn register_labels() {
     bbc_mods::pause_entries::set_label(TXT_CLUB_UPSELL_HAPPY, Some(c"Offer Happy Ending (+$250)"));
     bbc_mods::pause_entries::set_label(TXT_CLUB_UPSELL_STRIP, Some(c"Strip / Tease Layer"));
     bbc_mods::pause_entries::set_label(TXT_CLUB_UPSELL_CANCEL, Some(c"Keep Dancing"));
+    bbc_mods::pause_entries::set_label(TXT_LUCIA_LISTING_TITLE, Some(c"FAPPAGES — MY ESCORT LISTING"));
+    bbc_mods::pause_entries::set_label(
+        TXT_LUCIA_LISTING_BODY,
+        Some(c"Manage your Lucia incall listing on Fappages. Clients will message you for private apartment pole shows, couch lap dances, and full VIP sessions."),
+    );
+    bbc_mods::pause_entries::set_label(TXT_LUCIA_LISTING_STD, Some(c"Go Online — Standard Rates ($250-$450)"));
+    bbc_mods::pause_entries::set_label(TXT_LUCIA_LISTING_VIP, Some(c"Go Online — VIP Rates ($400-$750)"));
+    bbc_mods::pause_entries::set_label(TXT_LUCIA_LISTING_PAUSE, Some(c"Pause My Listing (Offline)"));
+    bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_TITLE, Some(c"APARTMENT CLIENT"));
+    bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_CANCEL, Some(c"Not Now"));
+    bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_TITLE, Some(c"APARTMENT CLIENT"));
+    bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_CANCEL, Some(c"Not Now"));
 }
 
 /// Maps a `UI_EVENT_CHANNEL_FEED` hash payload to a `KitchenChoice`.
@@ -373,6 +403,123 @@ pub fn open_club_upsell_modal(bonus_usd: u32, strip_label: &str) {
     tracing::info!("intimacy[club]: queued native VIP booth upsell modal (+${bonus_usd}, strip='{strip_label}')");
 }
 
+/// Queues opening the native 3-choice modal to manage Lucia's own Fappages escort listing tier.
+pub fn open_lucia_listing_modal(status_summary: &str) {
+    if is_modal_open() {
+        return;
+    }
+    if let Ok(b) = std::ffi::CString::new(format!(
+        "Current status: {status_summary}. Choose your Fappages incall rates or pause incoming requests:"
+    )) {
+        bbc_mods::pause_entries::set_label(TXT_LUCIA_LISTING_BODY, Some(Box::leak(b.into_boxed_c_str())));
+    }
+    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    MODAL_FROM_MISSION.store(false, Ordering::Release);
+    MODAL_KIND.store(MODAL_KIND_LUCIA_LISTING, Ordering::Release);
+    MODAL_PENDING_OPEN.store(true, Ordering::Release);
+    crate::undress::request_open_modal(
+        TXT_LUCIA_LISTING_TITLE,
+        TXT_LUCIA_LISTING_BODY,
+        TXT_LUCIA_LISTING_STD,
+        TXT_LUCIA_LISTING_VIP,
+        TXT_LUCIA_LISTING_PAUSE,
+    );
+    tracing::info!("intimacy/fappages: queued native Lucia listing modal ({status_summary})");
+}
+
+/// Queues opening the native 3-choice modal when Lucia interacts with an apartment Couch/Chair
+/// alongside a paying incall client (Private Lap Dance vs Full VIP Session).
+pub fn open_incall_couch_modal(client_name: &str, rate_usd: u32, already_paid_base: bool, upsell_usd: u32) {
+    if is_modal_open() {
+        return;
+    }
+    if let Ok(t) = std::ffi::CString::new(client_name.to_uppercase()) {
+        bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_TITLE, Some(Box::leak(t.into_boxed_c_str())));
+    }
+    if let Ok(b) = std::ffi::CString::new(format!(
+        "{client_name} is ready on your couch. Give him a private lap dance or jump straight into a full VIP session:"
+    )) {
+        bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_BODY, Some(Box::leak(b.into_boxed_c_str())));
+    }
+    let lap_str = if already_paid_base {
+        "Give Private Lap Dance (Bonus Show)".to_owned()
+    } else {
+        format!("Give Private Lap Dance (+${rate_usd})")
+    };
+    let vip_str = if already_paid_base {
+        format!("Full VIP Session — VISF (+${upsell_usd} Upsell)")
+    } else {
+        format!("Full VIP Session — VISF (+${rate_usd})")
+    };
+    if let Ok(l) = std::ffi::CString::new(lap_str) {
+        bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_LAP, Some(Box::leak(l.into_boxed_c_str())));
+    }
+    if let Ok(v) = std::ffi::CString::new(vip_str) {
+        bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_VIP, Some(Box::leak(v.into_boxed_c_str())));
+    }
+    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    MODAL_FROM_MISSION.store(false, Ordering::Release);
+    MODAL_KIND.store(MODAL_KIND_INCALL_COUCH, Ordering::Release);
+    MODAL_PENDING_OPEN.store(true, Ordering::Release);
+    crate::undress::request_open_modal(
+        TXT_INCALL_COUCH_TITLE,
+        TXT_INCALL_COUCH_BODY,
+        TXT_INCALL_COUCH_LAP,
+        TXT_INCALL_COUCH_VIP,
+        TXT_INCALL_COUCH_CANCEL,
+    );
+    tracing::info!(
+        "intimacy[incall]: queued apartment couch modal for '{client_name}' (rate=${rate_usd}, paid_base={already_paid_base})"
+    );
+}
+
+/// Queues opening the native 3-choice modal when Lucia interacts with a paying incall client on
+/// foot in any apartment/house (Private Twerk & Strip Show vs Full VIP VISF Session — works with
+/// or without a stripper pole!).
+pub fn open_incall_standing_modal(client_name: &str, rate_usd: u32, already_paid_base: bool, upsell_usd: u32) {
+    if is_modal_open() {
+        return;
+    }
+    if let Ok(t) = std::ffi::CString::new(client_name.to_uppercase()) {
+        bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_TITLE, Some(Box::leak(t.into_boxed_c_str())));
+    }
+    if let Ok(b) = std::ffi::CString::new(format!(
+        "{client_name} is ready for a private show at your place. Twerk & strip for cash tips, or start a full VIP session:"
+    )) {
+        bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_BODY, Some(Box::leak(b.into_boxed_c_str())));
+    }
+    let dance_str = if already_paid_base {
+        "Private Twerk & Strip Show (+3D Tips)".to_owned()
+    } else {
+        format!("Private Twerk & Strip Show (+${rate_usd} + Tips)")
+    };
+    let vip_str = if already_paid_base {
+        format!("Full VIP Session — VISF (+${upsell_usd} Upsell)")
+    } else {
+        format!("Full VIP Session — VISF (+${rate_usd})")
+    };
+    if let Ok(d) = std::ffi::CString::new(dance_str) {
+        bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_DANCE, Some(Box::leak(d.into_boxed_c_str())));
+    }
+    if let Ok(v) = std::ffi::CString::new(vip_str) {
+        bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_VIP, Some(Box::leak(v.into_boxed_c_str())));
+    }
+    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    MODAL_FROM_MISSION.store(false, Ordering::Release);
+    MODAL_KIND.store(MODAL_KIND_INCALL_STANDING, Ordering::Release);
+    MODAL_PENDING_OPEN.store(true, Ordering::Release);
+    crate::undress::request_open_modal(
+        TXT_INCALL_STAND_TITLE,
+        TXT_INCALL_STAND_BODY,
+        TXT_INCALL_STAND_DANCE,
+        TXT_INCALL_STAND_VIP,
+        TXT_INCALL_STAND_CANCEL,
+    );
+    tracing::info!(
+        "intimacy[incall]: queued apartment standing show modal for '{client_name}' (rate=${rate_usd}, paid_base={already_paid_base})"
+    );
+}
+
 /// Queues opening the game's native Modal Choice Dialog for Mandy's safehouse hangout (`from_mission = false`).
 pub fn open_crib_choice_modal() {
     if is_modal_open() {
@@ -479,6 +626,21 @@ pub fn take_club_offer_choice() -> Option<KitchenChoice> {
 /// Takes any completed player choice from the native Strip Club mid-dance VIP upsell modal.
 pub fn take_club_upsell_choice() -> Option<KitchenChoice> {
     take_choice_for_kind(MODAL_KIND_CLUB_UPSELL)
+}
+
+/// Takes any completed player choice from Lucia's native Fappages listing tier modal.
+pub fn take_lucia_listing_choice() -> Option<KitchenChoice> {
+    take_choice_for_kind(MODAL_KIND_LUCIA_LISTING)
+}
+
+/// Takes any completed player choice from Lucia's apartment couch/chair paying-client modal.
+pub fn take_incall_couch_choice() -> Option<KitchenChoice> {
+    take_choice_for_kind(MODAL_KIND_INCALL_COUCH)
+}
+
+/// Takes any completed player choice from Lucia's apartment standing paying-client modal.
+pub fn take_incall_standing_choice() -> Option<KitchenChoice> {
+    take_choice_for_kind(MODAL_KIND_INCALL_STANDING)
 }
 
 /// Detour of `UIEventBus::Dispatch(bus, uiEvent*)` (`0x14224CD60`).

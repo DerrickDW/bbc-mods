@@ -1,3 +1,24 @@
+## BBC Mods v0.7.59 + BBC Mod Manager v0.3.59 — Patch Notes (HUGE WIP Update)
+
+### VISF — VI Sex Framework (WIP) v0.1.22 (Standalone `v0.1.20-wip`)
+- **NEW (BIG WIP) — Lucia Reversed Escort / Stripper Incall App & Apartment Client Entertainment Loop (Lucia, Mandy & Vicki):**
+  - **Reversed Lucia Fappages Mode (`Take Paying Clients (Earn Cash)` — Default for Lucia):** List **Lucia** directly on **Fappages** (`Row 0: Manage My Escort Listing` via native 3-choice modal: **Standard `$250–$450`**, **VIP High-Roller `$400–$750`**, or **Paused / Offline**) and accept any of **9 paying male clients** requesting **Private Pole Shows**, **Private Couch Lap Dances**, or **Full VIP Incalls** (with periodic ambient incoming client phone alerts + native `Text_Alert` chime). Legacy `Hire Male Escorts (Pay Cash)` mode stays available anytime under **Pause Menu → Mod Settings → Intimacy → Lucia Fappages Mode**.
+  - **Native WhatUp! Acceptance & Apartment Arrival:** Reversed client-to-Lucia WhatUp! chat dispatches clients cleanly through your apartment's verified inside foyer/doorway (works across all **15 safehouses**; when away from home, GPS routes to Crosstown Apartment and the client walks in as soon as you step inside any safehouse).
+  - **Private Apartment Pole Shows & 3D Flying Cash Tips:** Approach your Crosstown apartment stripper pole with a paying client (`[Y / E] Dance on Pole for Client`) — he steps to an open viewing spot, plays `makeitrain`, **throws live 3D `anm_paper` flying dollar bills** toward Lucia, tips real persisted Wallet cash (`+$25–$75`), and pays his full booking rate on completion (`>= 8s`).
+  - **Private Floor / Twerk & Strip Show (Works in ANY Apartment/House Without a Pole):** Stand near any paying client (`[Y / E] Entertain <Name> (Dance / VIP)`) or press **`T`** / **`LB + D-Pad Down`** anytime to perform a private floor/twerk & strip show (`[Y / E]` Next Dance Style, `[X / G]` Strip Top / Naked / Restore, `[B]` Finish Show) with the same live `makeitrain` audience, **3D `anm_paper` cash bills**, live Wallet tips, and full booking payout (`>= 8s`).
+  - **Private Apartment Couch / Chair Lap Dances & Full VIP Upsell:** Interact with any safehouse couch or chair with a paying client for a native 3-choice modal (**Give Private Lap Dance** / **Full VIP Session — VISF** / **Not Now**), using native paired `1m_1f` lap-dance clips directly on your apartment couch/chair (`[Y / E]` Next Move, `[X / G]` VIP Happy Ending `+$250` / Strip, `[B]` Finish & Collect Cash). Completing any VISF scene credits real persisted Green Wallet cash (base rate + optional `+$250` VIP upsell, with anti-double-pay guards and zero deduction on **Send Home**).
+- **Interior Doorway Spawn Fix & Stuck-Spawn Auto-Rescue:**
+  - Fixed Crosstown Story Apartment (`nm16_apt_1_gfa_bespoke`) interior spawn resolution so companions spawn inside the verified open foyer instead of behind the locked front door, added player-side locked-door validation across all safehouses, and added a 4.5s stuck-spawn auto-rescue.
+- **Merged Community PRs (#59 & #70):**
+  - **DualSense & Controller Haptics/Rumble (#59, `Bd105`):** Added PlayStation DualSense support, animation-synced pelvis thrust-impact haptics, 4-level **Controller Rumble** selector (`Off / Low / Medium / High`, default `Low`, in both Intimacy & Chainsaw), WhatUp! deferred transition retry, and 0.5s scene exit delay.
+  - **`CPedGroup` Cache Fallback (#70, `mxft`):** Cached the player's last valid `CPedGroup` handle so companions still join and follow reliably even if `GET_PED_GROUP_INDEX` returns null after an earlier dismissal.
+- **Note:** Major Work-In-Progress (WIP) drop — live-verified on **VODKA** (`128/128` unit tests passing).
+
+### BBC Mod Manager v0.3.59
+- Updated built-in catalog (`v0.7.59`) and universal DLL bundle for **VISF v0.1.22** (`v0.1.20-wip`) + Chainsaw 4-level rumble.
+
+---
+
 ## BBC Mods v0.7.58 + BBC Mod Manager v0.3.58 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.21 (Standalone `v0.1.19-wip`, Baked `.panim` Packs)
