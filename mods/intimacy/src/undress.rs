@@ -2240,14 +2240,24 @@ pub(crate) fn with_natives_lock(f: impl FnOnce()) {
     IN_HOOK.with(|flag| flag.set(false));
 }
 
-/// Pumps the intimacy script-thread command queue directly from `scrThread::UpdateAll` while
-/// all Rockstar `scrThread`s are paused (so no game script is calling `RVA_UNLOCK(RVA_NATIVES_LOCK)`).
-/// Acquires `RVA_NATIVES_LOCK` via `RVA_LOCK`, runs `pump_one_locked`, and releases via `ORIG_UNLOCK`.
+/// Pumps the intimacy script-thread command queue (and safe `tid == 0` escort task/transform
+/// queue) directly from `scrThread::UpdateAll` while zero parallel ped-task workers are running.
+/// Acquires `RVA_NATIVES_LOCK` via `RVA_LOCK`, runs both pumps, and releases via `ORIG_UNLOCK`.
 pub(crate) fn pump_under_natives_lock() {
-    if !HAS_WORK.load(Ordering::Acquire) {
+    let undress_work = HAS_WORK.load(Ordering::Acquire);
+    let escort_t0 = crate::escort::has_tid0_work();
+    if !undress_work && !escort_t0 {
         return;
     }
-    with_natives_lock(|| pump_one_locked(crate::now_ms(), true));
+    with_natives_lock(|| {
+        let now = crate::now_ms();
+        if undress_work {
+            pump_one_locked(now, true);
+        }
+        if escort_t0 || crate::escort::has_tid0_work() {
+            unsafe { crate::escort::pump_tid0_locked(now) };
+        }
+    });
 }
 
 /// Detour of the every-frame main-thread streaming-safe tick (`0x140C4CE10`, same frame site

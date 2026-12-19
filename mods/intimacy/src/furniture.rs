@@ -111,10 +111,26 @@ pub struct CarHoodProfile {
     pub is_trunk: bool,
 }
 
+/// Physical vertical wall, furniture backrest, bed headboard, or car-door plane probed via
+/// synchronous `WorldProbe` rays so live posed heads/torsos/pelvises never clip backward through
+/// walls, couch backs, bed headboards, or car doors.
+#[derive(Clone, Copy, Debug)]
+pub struct BackPlaneProfile {
+    /// World-space point on the physical wall / backrest / headboard surface.
+    pub plane_point: Vec3,
+    /// Horizontal unit normal pointing OUTWARD from the plane into open room space.
+    pub outward: Vec3,
+    /// Minimum body-center clearance margin from the plane (meters).
+    pub margin_m: f32,
+    /// Maximum allowed outward push-out (meters) to keep actors naturally anchored.
+    pub max_push_m: f32,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum CarSceneConstraint {
     Cabin(CarCabinProfile),
     Hood(CarHoodProfile),
+    BackPlane(BackPlaneProfile),
 }
 
 /// Ped world Z sits ~0.965 m above the physical floor plane (`SKEL_L_Toe0 ~ -0.966 m`).
@@ -423,7 +439,7 @@ fn resolve_anchor_with_world_probe(
     hit: &ObbHit,
     kind: FurnitureKind,
     player_pos: Vec3,
-) -> Option<(Vec3, f32, f32, f32)> {
+) -> Option<(Vec3, f32, f32, f32, Option<BackPlaneProfile>)> {
     let mid_x = 0.5 * (hit.bb_min.x + hit.bb_max.x);
     let mid_y = 0.5 * (hit.bb_min.y + hit.bb_max.y);
     let size_x = (hit.bb_max.x - hit.bb_min.x).max(0.05);
@@ -449,29 +465,45 @@ fn resolve_anchor_with_world_probe(
                 p_orig,
                 p_orig.add(long_axis.scale(half_len + 0.70)),
                 WORLD_PROBE_FLAGS_MAP_AND_PROPS,
-            )
-            .is_some();
+            );
             let hit_neg = probe_world_ray(
                 p_orig,
                 p_orig.add(long_axis.scale(-(half_len + 0.70))),
                 WORLD_PROBE_FLAGS_MAP_AND_PROPS,
-            )
-            .is_some();
-            let foot_dir = if hit_pos && !hit_neg {
-                long_axis.scale(-1.0)
-            } else if hit_neg && !hit_pos {
-                long_axis
+            );
+            let (foot_dir, head_plane) = if let (Some(hp), None) = (hit_pos, hit_neg) {
+                let fd = long_axis.scale(-1.0);
+                (
+                    fd,
+                    Some(BackPlaneProfile {
+                        plane_point: hp,
+                        outward: fd,
+                        margin_m: 0.14,
+                        max_push_m: 0.45,
+                    }),
+                )
+            } else if let (None, Some(hn)) = (hit_pos, hit_neg) {
+                (
+                    long_axis,
+                    Some(BackPlaneProfile {
+                        plane_point: hn,
+                        outward: long_axis,
+                        margin_m: 0.14,
+                        max_push_m: 0.45,
+                    }),
+                )
             } else {
                 let to_p = player_pos.sub(center);
-                if to_p.x * long_axis.x + to_p.y * long_axis.y >= 0.0 {
+                let fd = if to_p.x * long_axis.x + to_p.y * long_axis.y >= 0.0 {
                     long_axis
                 } else {
                     long_axis.scale(-1.0)
-                }
+                };
+                (fd, None)
             };
             let anchor = Vec3::new(center.x, center.y, mattress_z + PED_STANDING_HALF_HEIGHT);
             let yaw = yaw_for_local_neg_y(foot_dir);
-            Some((anchor, yaw, mattress_z, hit.world_min_z))
+            Some((anchor, yaw, mattress_z, hit.world_min_z, head_plane))
         }
 
         FurnitureKind::Couch | FurnitureKind::Chair => {
@@ -522,6 +554,17 @@ fn resolve_anchor_with_world_probe(
             if !(0.22..=0.88).contains(&seat_h) {
                 return None;
             }
+            // Probe physical backrest / rear wall behind the cushion so reclining/seated backs & heads never clip.
+            let back_start = Vec3::new(cushion_probe_xy.x, cushion_probe_xy.y, seat_z + 0.38);
+            let back_end = back_start.sub(outward.scale(half_depth + 0.35));
+            let back_plane = probe_world_ray(back_start, back_end, WORLD_PROBE_FLAGS_MAP_AND_PROPS).map(|bh| {
+                BackPlaneProfile {
+                    plane_point: bh,
+                    outward,
+                    margin_m: 0.13,
+                    max_push_m: 0.35,
+                }
+            });
             let seat_adjust = (seat_h - 0.46).clamp(-0.12, 0.18);
             let anchor_xy = seat_xy.add(outward.scale(0.08f32.min(half_depth * 0.25)));
             let anchor = Vec3::new(
@@ -530,7 +573,7 @@ fn resolve_anchor_with_world_probe(
                 floor_z + PED_STANDING_HALF_HEIGHT + seat_adjust,
             );
             let yaw = yaw_for_local_neg_y(outward);
-            Some((anchor, yaw, seat_z, floor_z))
+            Some((anchor, yaw, seat_z, floor_z, back_plane))
         }
 
         FurnitureKind::Table | FurnitureKind::Counter => {
@@ -577,7 +620,7 @@ fn resolve_anchor_with_world_probe(
                     floor_z_player + PED_STANDING_HALF_HEIGHT + height_adjust,
                 );
                 let yaw = yaw_for_local_pos_y(outward);
-                return Some((anchor, yaw, top_z, floor_z_player));
+                return Some((anchor, yaw, top_z, floor_z_player, None));
             }
 
             let outward = outward_face_normal(hit, kind);
@@ -611,7 +654,7 @@ fn resolve_anchor_with_world_probe(
                 floor_z + PED_STANDING_HALF_HEIGHT + height_adjust,
             );
             let yaw = yaw_for_local_pos_y(outward);
-            Some((anchor, yaw, top_z, floor_z))
+            Some((anchor, yaw, top_z, floor_z, None))
         }
 
         _ => None,
@@ -660,7 +703,7 @@ fn scan_crib_furniture(
 
     let mut chosen: Option<FurnitureTarget> = None;
     for &(_score, ent, key64, kind, is_building, ref hit) in candidates.iter().take(6) {
-        if let Some((anchor_pos, anchor_yaw, surface_z, floor_z)) =
+        if let Some((anchor_pos, anchor_yaw, surface_z, floor_z, back_plane)) =
             resolve_anchor_with_world_probe(hit, kind, player_pos)
         {
             let outward = outward_face_normal(hit, kind);
@@ -682,7 +725,7 @@ fn scan_crib_furniture(
                 floor_z,
                 dist_to_player: hit.dist_2d,
                 exit_spots,
-                car_constraint: None,
+                car_constraint: back_plane.map(CarSceneConstraint::BackPlane),
             });
             break;
         }
@@ -1480,7 +1523,12 @@ fn scan_nearby_parked_car(
                 floor_z,
                 dist_to_player: hit.dist_2d,
                 exit_spots,
-                car_constraint: None,
+                car_constraint: Some(CarSceneConstraint::BackPlane(BackPlaneProfile {
+                    plane_point: contact_xy,
+                    outward,
+                    margin_m: 0.12,
+                    max_push_m: 0.40,
+                })),
             })
         }
         _ => None,
@@ -1636,7 +1684,12 @@ fn scan_nearby_wall(
         floor_z,
         dist_to_player: dist,
         exit_spots,
-        car_constraint: None,
+        car_constraint: Some(CarSceneConstraint::BackPlane(BackPlaneProfile {
+            plane_point: hit_w,
+            outward: wall_outward,
+            margin_m: 0.12,
+            max_push_m: 0.45,
+        })),
     })
 }
 
@@ -1966,7 +2019,7 @@ pub fn scan_club_vip_seats(
     for &(_tier, _dist, ent, key64, kind, is_building, ref hit) in candidates.iter().take(32) {
         // Use the seat's own vertical reference so 2nd-floor VIP booth seats probe their own floor!
         let ref_pos = Vec3::new(hit.pos.x, hit.pos.y, hit.world_min_z + 0.90);
-        if let Some((anchor_pos, anchor_yaw, surface_z, floor_z)) =
+        if let Some((anchor_pos, anchor_yaw, surface_z, floor_z, back_plane)) =
             resolve_anchor_with_world_probe(hit, kind, ref_pos)
         {
             let outward = outward_face_normal(hit, kind);
@@ -1983,7 +2036,7 @@ pub fn scan_club_vip_seats(
                 floor_z,
                 dist_to_player: hit.dist_2d,
                 exit_spots,
-                car_constraint: None,
+                car_constraint: back_plane.map(CarSceneConstraint::BackPlane),
             });
             if out.len() >= 16 {
                 break;

@@ -49,7 +49,7 @@ use crate::rva::{
     WORLD_PROBE_FLAGS_MAP_AND_PROPS, add_player_cash_locked,
     add_scenario_blocking_area_native, cam_fade_in_locked, cam_fade_out_locked,
     cam_is_faded_out_locked, clear_cz_group_alert_native, clear_native_objective_text,
-    clear_ped_tasks_immediately_real_locked, clear_ped_tasks_real_locked,
+    clear_ped_tasks_primary_locked, clear_ped_tasks_real_locked,
     clear_player_jump_climb_ped_flags, configure_escort_client_ped_locked,
     disable_player_shift_authorization, dismiss_ambient_ped_native, does_anim_dict_exist_locked,
     enable_player_shift_authorization, entity_bone_world_pos, entity_world_pos, entity_yaw,
@@ -143,6 +143,9 @@ pub struct ClubVenue {
     pub main_floor_ped_z: Option<f32>,
     /// Verified raised stage zones for dancer clearing & local off-stage patron floor heights.
     pub stage_zones: &'static [ClubStageZone],
+    /// Verified native stage pole deck positions extracted from `levels.rpf` (`@0xfbabd7000 #76`
+    /// + `story000_script.rpf@0x3127000 #727`) stored at standing ped Z (`deck_z + 0.965`).
+    pub stage_poles: &'static [Vec3],
     /// Verified MLO private VIP booth seats. When non-empty, private dances strictly use these
     /// verified VIP booths (never falling back to random ground-floor or backstage couches).
     pub vip_booths: &'static [ClubVipBoothSpec],
@@ -166,6 +169,16 @@ pub const JACK_OF_HEARTS_STAGE_ZONES: &[ClubStageZone] = &[
         max: Vec3::new(-697.5, 1210.5, 4.65),
         surrounding_floor_ped_z: 3.56,
     },
+];
+
+/// Verified Jack of Hearts Main Stage brass pole positions (`levels.rpf@0xfbabd7000 #76`,
+/// `deck_z = 3.087`, cross-verified against `story000_script.rpf@0x3127000 #727` scene origins).
+/// Stored at standing ped center Z (`3.087 + 0.965 = 4.052`) so `escort::scan_nearby_stripper_pole`
+/// can refine each onto its exact physical brass cylinder immediately upon clock-in.
+pub const JACK_OF_HEARTS_STAGE_POLES: &[Vec3] = &[
+    Vec3::new(-684.627, 1218.644, 4.052),
+    Vec3::new(-682.212, 1219.638, 4.052),
+    Vec3::new(-683.259, 1218.784, 4.052),
 ];
 
 /// Verified Jack of Hearts 2nd-floor U-shaped private VIP booths (`levels.rpf`
@@ -202,6 +215,7 @@ pub const CLUB_VENUES: &[ClubVenue] = &[ClubVenue {
     upsell_bonus_usd: 250,
     main_floor_ped_z: Some(3.38),
     stage_zones: JACK_OF_HEARTS_STAGE_ZONES,
+    stage_poles: JACK_OF_HEARTS_STAGE_POLES,
     vip_booths: JACK_OF_HEARTS_VIP_BOOTHS,
 }];
 
@@ -893,14 +907,17 @@ unsafe fn clear_stage_strippers_and_block_locked(
         let mut poles_guard = CAPTURED_STAGE_POLES.lock().ok();
         for &(ped, pos, cz_hash, _) in &targets {
             if let Some(ref mut poles) = poles_guard {
-                if let Some(existing) = poles.iter_mut().find(|p| p.dist_2d(pos) < 1.25) {
-                    *existing = Vec3::new(
-                        0.5 * (existing.x + pos.x),
-                        0.5 * (existing.y + pos.y),
-                        0.5 * (existing.z + pos.z),
-                    );
-                } else if poles.len() < 8 {
-                    poles.push(pos);
+                let near_verified = venue.stage_poles.iter().any(|p| p.dist_2d(pos) < 1.25);
+                if !near_verified {
+                    if let Some(existing) = poles.iter_mut().find(|p| p.dist_2d(pos) < 1.25) {
+                        *existing = Vec3::new(
+                            0.5 * (existing.x + pos.x),
+                            0.5 * (existing.y + pos.y),
+                            0.5 * (existing.z + pos.z),
+                        );
+                    } else if poles.len() < 12 {
+                        poles.push(pos);
+                    }
                 }
             }
             if !point_in_any_block_area(&st.scenario_block_areas, pos) {
@@ -1846,6 +1863,9 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                         st.pending_stage_sweep_initial = true;
                         if let Ok(mut poles) = CAPTURED_STAGE_POLES.lock() {
                             poles.clear();
+                            if let Some(venue) = st.venue_idx.and_then(|i| CLUB_VENUES.get(i)) {
+                                poles.extend_from_slice(venue.stage_poles);
+                            }
                         }
                         ON_SHIFT_FLAG.store(true, Ordering::Release);
                         bbc_mods::set_club_stage_unlock(true);
@@ -2762,8 +2782,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             clear_booth_seat_ambient_peds_locked(&mut st, player, cped, &seat, now_ms);
                             let _ = configure_escort_client_ped_locked(cped, false);
                             let _ = remove_ped_from_group_locked(cped);
-                            let _ = clear_ped_tasks_real_locked(player);
-                            let _ = clear_ped_tasks_immediately_real_locked(cped, true);
+                            let _ = clear_ped_tasks_primary_locked(player, true, true, true, true);
+                            let _ = clear_ped_tasks_primary_locked(cped, true, true, true, true);
                         }
                         st.lap_nudge_pos = Vec3::ZERO;
                         st.lap_nudge_yaw = 0.0;
@@ -3100,7 +3120,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             unsafe {
                 let _ = stop_anim_task_locked(c_ped, dh, cm, -4.0);
                 if !in_visf {
-                    let _ = clear_ped_tasks_immediately_real_locked(c_ped, true);
+                    let _ = clear_ped_tasks_primary_locked(c_ped, true, true, true, true);
                 }
             }
         }
@@ -3143,8 +3163,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         // follower AI never interrupts his seated `ped_01` lap-dance clip!
                         unsafe {
                             let _ = remove_ped_from_group_locked(client);
-                            let _ = clear_ped_tasks_real_locked(player);
-                            let _ = clear_ped_tasks_immediately_real_locked(client, true);
+                            let _ = clear_ped_tasks_primary_locked(player, true, true, true, true);
+                            let _ = clear_ped_tasks_primary_locked(client, true, true, true, true);
                         }
                         let ok_f = unsafe {
                             task_scripted_anim_locked(

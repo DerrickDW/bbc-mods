@@ -44,6 +44,7 @@ const RVA_CB2_INVOKE: usize = 0x0279_9220;
 const RVA_CB2_COPY: usize = 0x013B_41F0;
 const RVA_CB_NOOP: usize = 0x0000_4380;
 const RVA_ITEM_DEF: usize = 0x0006_5FB0;
+const RVA_IS_BODY_SLOT: usize = 0x011D_6060;
 const RVA_CLOTH_LOCK: usize = 0x0789_5AB8;
 const RVA_GET_NUDE_TOKEN: usize = 0x03E4_9960;
 const RVA_WHITELIST_ADD: usize = 0x0277_6A40;
@@ -456,6 +457,18 @@ fn worn(ped: usize) -> Vec<WornPiece> {
     out
 }
 
+/// Calls the engine's verified `IsBodySlot(slot_hash)` (`0x1411D6060`, pure sorted binary search)
+/// to distinguish body/skin/grooming slots (`true`, excluded from Wardrobe `CInventory` outfit
+/// ownership checks) from clothing/accessory slots (`false`).
+pub(crate) fn is_body_slot(slot: u32) -> bool {
+    let b = base();
+    if b == 0 || slot == 0 {
+        return false;
+    }
+    let f: extern "win64" fn(u32) -> u8 = unsafe { std::mem::transmute(b + RVA_IS_BODY_SLOT) };
+    f(slot) != 0
+}
+
 /// Applies removals and additions in ONE atomic game clothing request (verified 1.0.2.1 sequence).
 /// Must be called on a script thread while holding `RVA_NATIVES_LOCK`.
 fn put_pieces_atomic(ped: usize, steps: &[Step]) -> Result<(), u8> {
@@ -635,6 +648,136 @@ pub fn refresh_body_normals_on_ped(ped: usize, slot: CharacterSlot) -> Result<bo
     res.map(|()| true)
 }
 
+/// Result of `sync_body_details_on_ped`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyDetailsSync {
+    /// Atomic composer request submitted and all desired body-hair item defs were loaded.
+    Applied,
+    /// Ped already matched all requested pieces/overlays with no missing item defs.
+    UpToDate,
+    /// One or more desired pubic/armpit hair item defs are not loaded in `item_def` yet
+    /// (any other skin/appearance steps were still submitted; caller must retry hair sync).
+    PendingStream,
+}
+
+#[inline]
+fn is_pubic_worn_piece(slot: CharacterSlot, p: &WornPiece) -> bool {
+    p.slot == crate::body_details::SLOT_GENITALHAIR
+        || (!slot.is_male() && p.slot == crate::body_details::SLOT_BODYHAIR)
+        || matches!(
+            p.item,
+            crate::body_details::ITEM_FR1_PUBIC_LIGHT
+                | crate::body_details::ITEM_FR1_PUBIC_NATURAL
+                | crate::body_details::ITEM_FR1_PUBIC_ALT_NAT
+                | crate::body_details::ITEM_FR1_PUBIC_FULL
+                | crate::body_details::ITEM_MR1_PUBIC_STOCK
+                | crate::body_details::ITEM_MR1_PUBIC_LIGHT
+                | crate::body_details::ITEM_MR1_PUBIC_FULL
+        )
+}
+
+#[inline]
+fn is_armpit_worn_piece(p: &WornPiece) -> bool {
+    p.slot == crate::body_details::SLOT_ARMPITHAIR
+        || matches!(
+            p.item,
+            crate::body_details::ITEM_FR1_ARMPIT
+                | crate::body_details::ITEM_MR1_ARMPIT_LIGHT
+                | crate::body_details::ITEM_MR1_ARMPIT_REG
+                | crate::body_details::ITEM_MR1_ARMPIT_THICK
+        )
+}
+
+/// Resolves the loaded `item_def` hash for a non-Default, non-Shaved pubic hair style, falling
+/// back to the stock character pubic item (`0x1058_A252` female / `0x7697_8833` male) when the
+/// variant item isn't streamed yet (since `ResolveStrandHair` applies the exact LOD thickness &
+/// shave-length trim cleanly on top of the stock mesh too).
+fn resolve_loaded_pubic_item(slot: CharacterSlot, style: body_core::PubicHairStyle) -> Option<u32> {
+    let want = crate::body_details::target_pubic_hair_item(slot, style)?;
+    if item_def_exists(want) {
+        return Some(want);
+    }
+    let fallback = if slot.is_male() {
+        crate::body_details::ITEM_MR1_PUBIC_STOCK
+    } else {
+        crate::body_details::ITEM_FR1_PUBIC_NATURAL
+    };
+    if want != fallback && item_def_exists(fallback) {
+        Some(fallback)
+    } else {
+        None
+    }
+}
+
+/// Resolves the loaded `item_def` hash for a non-Default, non-Shaved armpit hair style.
+/// On Jason (`mr1`), `ITEM_MR1_ARMPIT_THICK` (`0x1AD1_D11A`) is frequently unloaded in default
+/// packs while `ITEM_MR1_ARMPIT_REG` (`0xC248_9EF6`) / `ITEM_MR1_ARMPIT_LIGHT` (`0xE63D_C4EA`)
+/// ARE loaded — fall back cleanly so `ResolveStrandHair` still applies `LOD_DEFAULT` (`1.50`).
+fn resolve_loaded_armpit_item(slot: CharacterSlot, style: body_core::ArmpitHairStyle) -> Option<u32> {
+    let want = crate::body_details::target_armpit_hair_item(slot, style)?;
+    if item_def_exists(want) {
+        return Some(want);
+    }
+    if slot.is_male() {
+        for fb in [
+            crate::body_details::ITEM_MR1_ARMPIT_REG,
+            crate::body_details::ITEM_MR1_ARMPIT_LIGHT,
+        ] {
+            if fb != want && item_def_exists(fb) {
+                return Some(fb);
+            }
+        }
+    }
+    None
+}
+
+/// Checks whether a ped's live worn pieces have drifted from the user's selected pubic/armpit hair
+/// style (e.g. after exiting Wardrobe, switching outfits, stripping to Naked, or while waiting for
+/// an item def to stream in). Returns `Some((needs_reapply, non_hair_outfit_sig))`.
+pub fn body_hair_drift_check(
+    ped: usize,
+    slot: CharacterSlot,
+    details: body_core::BodyDetails,
+) -> Option<(bool, u64)> {
+    use body_core::{ArmpitHairStyle, PubicHairStyle};
+
+    if matches!(details.pubic_hair_style, PubicHairStyle::Default)
+        && matches!(details.armpit_hair_style, ArmpitHairStyle::Default)
+    {
+        return Some((false, 0));
+    }
+    let cur = worn(ped);
+    if cur.is_empty() {
+        return None;
+    }
+
+    let mut outfit_sig: u64 = 0xCBF2_9CE4_8422_2325;
+    for p in &cur {
+        if !is_pubic_worn_piece(slot, p) && !is_armpit_worn_piece(p) {
+            outfit_sig ^= ((p.item as u64) << 32) | (p.slot as u64);
+            outfit_sig = outfit_sig.wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+
+    let pubic_drift = match details.pubic_hair_style {
+        PubicHairStyle::Default => false,
+        PubicHairStyle::Shaved => cur.iter().any(|p| is_pubic_worn_piece(slot, p)),
+        style => match resolve_loaded_pubic_item(slot, style) {
+            Some(want) => !cur.iter().any(|p| p.item == want),
+            None => true,
+        },
+    };
+    let armpit_drift = match details.armpit_hair_style {
+        ArmpitHairStyle::Default => false,
+        ArmpitHairStyle::Shaved => cur.iter().any(is_armpit_worn_piece),
+        style => match resolve_loaded_armpit_item(slot, style) {
+            Some(want) => !cur.iter().any(|p| p.item == want),
+            None => true,
+        },
+    };
+    Some((pubic_drift || armpit_drift, outfit_sig))
+}
+
 /// Synchronizes native 3D pubic/armpit hair pieces AND/OR triggers a composer refresh for
 /// live GPU skin overlays (Cellulite, Stretchmarks, Tanlines) and body-hair colors/lengths
 /// in ONE atomic clothing composer request on the script thread.
@@ -645,12 +788,11 @@ pub fn sync_body_details_on_ped(
     refresh_skin: bool,
     refresh_hair: bool,
     refresh_appearance: bool,
-) -> Result<bool, u8> {
+    want_skintone: Option<(u32, u32)>,
+    extra_steps: &[Step],
+) -> Result<BodyDetailsSync, u8> {
     use body_core::{ArmpitHairStyle, PubicHairStyle};
-    use crate::body_details::{
-        SLOT_ARMPITHAIR, SLOT_BODYHAIR, SLOT_GENITALHAIR, target_armpit_hair_item,
-        target_pubic_hair_item,
-    };
+    use crate::body_details::{target_armpit_hair_item, target_pubic_hair_item};
 
     let b = base();
     if b == 0 || !is_valid_ptr(ped) {
@@ -664,27 +806,21 @@ pub fn sync_body_details_on_ped(
         return Err(4);
     }
 
-    let mut steps: Vec<Step> = Vec::with_capacity(8);
+    let mut steps: Vec<Step> = Vec::with_capacity(10);
+    let mut missing_hair_def = false;
 
-    let is_pubic_piece = |p: &WornPiece| -> bool {
-        p.slot == SLOT_GENITALHAIR
-            || (!slot.is_male() && p.slot == SLOT_BODYHAIR)
-            || matches!(
-                p.item,
-                crate::body_details::ITEM_FR1_PUBIC_LIGHT
-                    | crate::body_details::ITEM_FR1_PUBIC_NATURAL
-                    | crate::body_details::ITEM_FR1_PUBIC_ALT_NAT
-                    | crate::body_details::ITEM_FR1_PUBIC_FULL
-                    | crate::body_details::ITEM_MR1_PUBIC_STOCK
-                    | crate::body_details::ITEM_MR1_PUBIC_LIGHT
-                    | crate::body_details::ITEM_MR1_PUBIC_FULL
-            )
-    };
     match details.pubic_hair_style {
         PubicHairStyle::Default => {
             if refresh_hair {
-                for p in cur.iter().filter(|p| is_pubic_piece(p)) {
+                for p in cur.iter().filter(|p| is_pubic_worn_piece(slot, p)) {
                     if !steps.iter().any(|s| s.item == p.item && s.add) {
+                        // Atomic remove + re-add so `req_add` succeeds and `ResolveStrandHair`
+                        // re-evaluates restored stock LOD/length/color.
+                        steps.push(Step {
+                            item: p.item,
+                            variant: p.variant,
+                            add: false,
+                        });
                         steps.push(Step {
                             item: p.item,
                             variant: if p.variant != 0 { p.variant } else { BASE_VARIANT },
@@ -695,7 +831,7 @@ pub fn sync_body_details_on_ped(
             }
         }
         PubicHairStyle::Shaved => {
-            for p in cur.iter().filter(|p| is_pubic_piece(p)) {
+            for p in cur.iter().filter(|p| is_pubic_worn_piece(slot, p)) {
                 steps.push(Step {
                     item: p.item,
                     variant: p.variant,
@@ -704,24 +840,32 @@ pub fn sync_body_details_on_ped(
             }
         }
         style => {
-            if let Some(mut want) = target_pubic_hair_item(slot, style) {
-                if !item_def_exists(want)
-                    && !slot.is_male()
-                    && want == crate::body_details::ITEM_FR1_PUBIC_FULL
-                    && item_def_exists(crate::body_details::ITEM_FR1_PUBIC_NATURAL)
-                {
-                    want = crate::body_details::ITEM_FR1_PUBIC_NATURAL;
-                }
-                if item_def_exists(want) {
-                    let already = cur.iter().any(|p| p.item == want);
-                    for p in cur.iter().filter(|p| is_pubic_piece(p) && p.item != want) {
+            if let Some(primary) = target_pubic_hair_item(slot, style) {
+                if let Some(want) = resolve_loaded_pubic_item(slot, style) {
+                    let existing = cur.iter().find(|p| p.item == want).copied();
+                    for p in cur.iter().filter(|p| is_pubic_worn_piece(slot, p) && p.item != want) {
                         steps.push(Step {
                             item: p.item,
                             variant: p.variant,
                             add: false,
                         });
                     }
-                    if !already || refresh_hair {
+                    if let Some(worn_p) = existing {
+                        if refresh_hair {
+                            // Remove + re-add atomically so `req_add` is never rejected as duplicate
+                            // and `ResolveStrandHair` immediately applies updated LOD/length/color!
+                            steps.push(Step {
+                                item: worn_p.item,
+                                variant: worn_p.variant,
+                                add: false,
+                            });
+                            steps.push(Step {
+                                item: want,
+                                variant: BASE_VARIANT,
+                                add: true,
+                            });
+                        }
+                    } else {
                         steps.push(Step {
                             item: want,
                             variant: BASE_VARIANT,
@@ -729,51 +873,51 @@ pub fn sync_body_details_on_ped(
                         });
                     }
                 } else {
-                    tracing::warn!(
-                        "vi_body [bodyhair]: pubic item {want:#010x} (style={style:?}) not loaded in item_def yet"
-                    );
-                    if refresh_hair {
-                        for p in cur.iter().filter(|p| is_pubic_piece(p)) {
-                            if !steps.iter().any(|s| s.item == p.item && s.add) {
-                                steps.push(Step {
-                                    item: p.item,
-                                    variant: if p.variant != 0 { p.variant } else { BASE_VARIANT },
-                                    add: true,
-                                });
-                            }
-                        }
+                    missing_hair_def = true;
+                    if !slot.is_male() {
+                        request_preload_for_ped(ped, slot);
                     }
+                    tracing::warn!(
+                        "vi_body [bodyhair]: pubic item {primary:#010x} (style={style:?}) not loaded in item_def yet"
+                    );
                 }
             }
         }
     }
 
-    let is_armpit_piece = |p: &WornPiece| -> bool {
-        p.slot == SLOT_ARMPITHAIR
-            || matches!(
-                p.item,
-                crate::body_details::ITEM_FR1_ARMPIT
-                    | crate::body_details::ITEM_MR1_ARMPIT_LIGHT
-                    | crate::body_details::ITEM_MR1_ARMPIT_REG
-                    | crate::body_details::ITEM_MR1_ARMPIT_THICK
-            )
-    };
     match details.armpit_hair_style {
         ArmpitHairStyle::Default => {
             if refresh_hair {
-                for p in cur.iter().filter(|p| is_armpit_piece(p)) {
-                    if !steps.iter().any(|s| s.item == p.item && s.add) {
+                if !slot.is_male() {
+                    // Stock female characters do not wear `ITEM_FR1_ARMPIT`; returning to
+                    // `Default (Stock)` removes it cleanly.
+                    for p in cur.iter().filter(|p| is_armpit_worn_piece(p)) {
                         steps.push(Step {
                             item: p.item,
-                            variant: if p.variant != 0 { p.variant } else { BASE_VARIANT },
-                            add: true,
+                            variant: p.variant,
+                            add: false,
                         });
+                    }
+                } else {
+                    for p in cur.iter().filter(|p| is_armpit_worn_piece(p)) {
+                        if !steps.iter().any(|s| s.item == p.item && s.add) {
+                            steps.push(Step {
+                                item: p.item,
+                                variant: p.variant,
+                                add: false,
+                            });
+                            steps.push(Step {
+                                item: p.item,
+                                variant: if p.variant != 0 { p.variant } else { BASE_VARIANT },
+                                add: true,
+                            });
+                        }
                     }
                 }
             }
         }
         ArmpitHairStyle::Shaved => {
-            for p in cur.iter().filter(|p| is_armpit_piece(p)) {
+            for p in cur.iter().filter(|p| is_armpit_worn_piece(p)) {
                 steps.push(Step {
                     item: p.item,
                     variant: p.variant,
@@ -782,17 +926,33 @@ pub fn sync_body_details_on_ped(
             }
         }
         style => {
-            if let Some(want) = target_armpit_hair_item(slot, style) {
-                if item_def_exists(want) {
-                    let already = cur.iter().any(|p| p.item == want);
-                    for p in cur.iter().filter(|p| is_armpit_piece(p) && p.item != want) {
+            if let Some(primary) = target_armpit_hair_item(slot, style) {
+                if let Some(want) = resolve_loaded_armpit_item(slot, style) {
+                    let existing = cur.iter().find(|p| p.item == want).copied();
+                    for p in cur.iter().filter(|p| is_armpit_worn_piece(p) && p.item != want) {
                         steps.push(Step {
                             item: p.item,
                             variant: p.variant,
                             add: false,
                         });
                     }
-                    if !already || refresh_hair {
+                    if let Some(worn_p) = existing {
+                        if refresh_hair {
+                            // Remove + re-add atomically so cycling Stubble/Light/Regular/Thick or
+                            // color on the same item (`0x86E0_5E94` / `0xE63D_C4EA`) forces
+                            // `ResolveStrandHair` to re-run instead of `req_add` returning 0!
+                            steps.push(Step {
+                                item: worn_p.item,
+                                variant: worn_p.variant,
+                                add: false,
+                            });
+                            steps.push(Step {
+                                item: want,
+                                variant: BASE_VARIANT,
+                                add: true,
+                            });
+                        }
+                    } else {
                         steps.push(Step {
                             item: want,
                             variant: BASE_VARIANT,
@@ -800,10 +960,65 @@ pub fn sync_body_details_on_ped(
                         });
                     }
                 } else {
+                    missing_hair_def = true;
+                    if !slot.is_male() {
+                        request_preload_for_ped(ped, slot);
+                    }
                     tracing::warn!(
-                        "vi_body [bodyhair]: armpit item {want:#010x} (style={style:?}) not loaded in item_def yet"
+                        "vi_body [bodyhair]: armpit item {primary:#010x} (style={style:?}) not loaded in item_def yet"
                     );
                 }
+            }
+        }
+    }
+
+    // Persist independent Chest Hair & Arm Hair + Leg Hair + Full Body Hair state across outfit
+    // swaps and save reloads:
+    // - Both Chest & Arm Hair removed -> strip `SLOT_CHEST_HAIR` + `SLOT_CHEST_HAIR_COLOR`.
+    // - Chest Hair removed, Arm Hair ON -> keep/equip Jason's stock `0xB202_4167` (`chesthairfull_mr1_003`)
+    //   so native 3D arm hair renders while `hook_get_hair_cut_mask` hides 100% of chest strands.
+    // - Chest Hair ON, Arm Hair removed -> keep worn `SLOT_CHEST_HAIR` while `hook_get_hair_cut_mask`
+    //   hides 100% of arm strands.
+    if slot.is_male() {
+        let strip_upper_hair = details.chest_hair_removed && details.arm_hair_removed;
+        let need_arm_carrier = details.chest_hair_removed && !details.arm_hair_removed;
+        for p in &cur {
+            let strip = (strip_upper_hair
+                && matches!(
+                    p.slot,
+                    crate::body_details::SLOT_CHEST_HAIR
+                        | crate::body_details::SLOT_CHEST_HAIR_COLOR
+                ))
+                || (need_arm_carrier
+                    && p.slot == crate::body_details::SLOT_CHEST_HAIR
+                    && p.item != crate::body_details::ITEM_MR1_CHEST_HAIR_STOCK)
+                || (details.leg_hair_removed
+                    && matches!(
+                        p.slot,
+                        crate::body_details::SLOT_LEG_HAIR
+                            | crate::body_details::SLOT_LEG_HAIR_COLOR
+                    ))
+                || (details.full_body_hair_removed
+                    && p.slot == crate::body_details::SLOT_FULL_BODY_HAIR);
+            if strip && !steps.iter().any(|s| s.item == p.item && !s.add) {
+                steps.push(Step {
+                    item: p.item,
+                    variant: p.variant,
+                    add: false,
+                });
+            }
+        }
+        if need_arm_carrier {
+            let carrier = crate::body_details::ITEM_MR1_CHEST_HAIR_STOCK;
+            let already = cur
+                .iter()
+                .any(|p| p.slot == crate::body_details::SLOT_CHEST_HAIR && p.item == carrier);
+            if !already && item_def_exists(carrier) {
+                steps.push(Step {
+                    item: carrier,
+                    variant: BASE_VARIANT,
+                    add: true,
+                });
             }
         }
     }
@@ -837,7 +1052,10 @@ pub fn sync_body_details_on_ped(
             }
         };
         for p in &cur {
-            if is_body_piece(p.item) && !steps.iter().any(|s| s.item == p.item && s.add) {
+            let is_skin = is_body_piece(p.item)
+                || p.slot == crate::body_details::SLOT_BODYUPPERS
+                || p.slot == crate::body_details::SLOT_BODYLOWERS;
+            if is_skin && !steps.iter().any(|s| s.item == p.item && s.add) {
                 steps.push(Step {
                     item: p.item,
                     variant: if p.variant != 0 { p.variant } else { BASE_VARIANT },
@@ -872,8 +1090,50 @@ pub fn sync_body_details_on_ped(
         }
     }
 
+    // Persist / restore the character's chosen `SLOT_SKINTONE` (`0x2B7F_9BC8`) whenever clothing
+    // changes, outfit swaps, showers, or save reloads wipe or revert it.
+    if let Some((want_item, want_var)) = want_skintone {
+        if want_item != 0 && item_def_exists(want_item) {
+            let already = cur
+                .iter()
+                .any(|p| p.slot == crate::body_details::SLOT_SKINTONE && p.item == want_item);
+            if !already {
+                for p in cur
+                    .iter()
+                    .filter(|p| p.slot == crate::body_details::SLOT_SKINTONE && p.item != want_item)
+                {
+                    steps.push(Step {
+                        item: p.item,
+                        variant: p.variant,
+                        add: false,
+                    });
+                }
+                let var = if want_var != 0 { want_var } else { BASE_VARIANT };
+                if !steps.iter().any(|s| s.item == want_item && s.add) {
+                    steps.push(Step {
+                        item: want_item,
+                        variant: var,
+                        add: true,
+                    });
+                }
+            }
+        }
+    }
+
+    // Append any caller-supplied atomic body-slot grooming restore steps (e.g. Wardrobe grooming
+    // guard restoring Hair/Beard/Makeup/Nails/Brows/Lashes/Teeth in the exact same request).
+    for &es in extra_steps {
+        if !steps.iter().any(|s| s.item == es.item && s.add == es.add) {
+            steps.push(es);
+        }
+    }
+
     if steps.is_empty() {
-        return Ok(false);
+        return Ok(if missing_hair_def {
+            BodyDetailsSync::PendingStream
+        } else {
+            BodyDetailsSync::UpToDate
+        });
     }
 
     let res = unsafe {
@@ -884,10 +1144,16 @@ pub fn sync_body_details_on_ped(
         unlock(b + rva::RVA_NATIVES_LOCK);
         r
     };
-    res.map(|()| true)
+    res.map(|()| {
+        if missing_hair_def {
+            BodyDetailsSync::PendingStream
+        } else {
+            BodyDetailsSync::Applied
+        }
+    })
 }
 
-/// Returns the player ped AND any same-character Wardrobe preview/clone ped within 25 m.
+/// Returns the player ped AND any same-character Wardrobe preview/clone ped within 100 m.
 pub(crate) fn target_peds_for_player() -> Vec<(usize, CharacterSlot)> {
     let mut out = Vec::new();
     let Some(pp) = rva::local_player_ped() else {
@@ -909,6 +1175,31 @@ pub(crate) fn target_peds_for_player() -> Vec<(usize, CharacterSlot)> {
         }
     });
     out
+}
+
+/// Returns the live onscreen Safehouse Wardrobe preview clone ped (`ped != player_ped`) for the
+/// active protagonist, if currently spawned.
+pub(crate) fn wardrobe_preview_ped() -> Option<usize> {
+    let pp = rva::local_player_ped()?;
+    target_peds_for_player()
+        .into_iter()
+        .find(|&(ped, _)| ped != pp)
+        .map(|(ped, _)| ped)
+}
+
+/// Target ped list for Body Studio grooming/skin-tone/body-hair `put_pieces_atomic` writes:
+/// - While Safehouse Wardrobe is open (`in_wardrobe == true`), targets ONLY the onscreen Wardrobe
+///   preview clone ped(s) (`ped != player_ped`) and NEVER calls `put_pieces_atomic` on `player_ped`
+///   so native `CInventory` ownership checks and `Save Outfit` stay 100% pristine! Committed edits
+///   are synced onto `player_ped` in one atomic request the moment Safehouse Wardrobe closes.
+/// - Outside Safehouse Wardrobe (Pause Menu / freeroam), targets `player_ped` normally.
+pub(crate) fn target_peds_for_wardrobe_edit() -> Vec<(usize, CharacterSlot)> {
+    let all = target_peds_for_player();
+    if !wardrobe_studio::in_wardrobe() {
+        return all;
+    }
+    let pp = rva::local_player_ped().unwrap_or(0);
+    all.into_iter().filter(|&(ped, _)| ped != pp).collect()
 }
 
 /// Builds the exact atomic step list to make `ped` 100% naked (all 42 clothing/underwear/footwear/
@@ -963,10 +1254,7 @@ fn build_strip_steps(ped: usize, slot: CharacterSlot) -> (Vec<Step>, bool) {
     };
 
     let pubic_pref = crate::body_details::desired_details(slot).pubic_hair_style;
-    let allow_default_pubic = matches!(
-        pubic_pref,
-        body_core::PubicHairStyle::Default | body_core::PubicHairStyle::Natural
-    );
+    let allow_default_pubic = !matches!(pubic_pref, body_core::PubicHairStyle::Shaved);
     match slot {
         CharacterSlot::Lucia => {
             ensure(SLOT_BODYNIPPLES, ITEM_LUCIA_NIPPLES, None);
@@ -1702,7 +1990,16 @@ pub fn tick(now_ms: u64, in_wardrobe: bool, cur_tab: u32, on_body_tab: bool) {
 
         match due_op {
             Some(PendingOp::StripAll { retries, label, .. }) => {
-                let targets = target_peds_for_player();
+                let mut targets = target_peds_for_player();
+                // Hover preview on `OUTFITS -> Naked` MUST ONLY strip the Wardrobe preview clone
+                // ped (never `player_ped`), so scrolling past `Naked` never leaves `player_ped`
+                // stripped when focus moves back to native outfits or `Saved Outfits`.
+                if label == "preview" {
+                    let player_ped = rva::local_player_ped();
+                    if targets.iter().any(|&(p, _)| Some(p) != player_ped) {
+                        targets.retain(|&(p, _)| Some(p) != player_ped);
+                    }
+                }
                 let mut busy = false;
                 let mut waiting_stream = false;
                 let mut applied_peds = 0usize;

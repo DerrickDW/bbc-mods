@@ -933,8 +933,9 @@ pub extern "system" fn hook_scr_update_all(ins_count: u32) {
         orig(ins_count);
     }
 
-    // Always drain pending clothing restoration / toasts even if no script called RVA_NATIVES_LOCK this frame.
-    if crate::undress::has_work() {
+    // Always drain pending clothing restoration, toasts, and safe `tid == 0` dance task/transform
+    // operations at the main-thread `scrThread::UpdateAll` barrier (zero parallel ped-task workers).
+    if crate::undress::has_work() || crate::escort::has_tid0_work() {
         crate::undress::pump_under_natives_lock();
     }
     if crate::audio::has_work() {

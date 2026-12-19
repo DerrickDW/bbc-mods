@@ -236,7 +236,9 @@ extern "C" fn set_stretch_style(i: usize) {
     if let Some(&t) = StretchmarksStyle::ALL.get(i) {
         update_sculpt_draft(|p| {
             p.details.stretchmarks_style = t;
-            if t != StretchmarksStyle::Off && p.details.stretchmarks < 0.05 {
+            if t == StretchmarksStyle::Off {
+                p.details.stretchmarks = 0.0;
+            } else if p.details.stretchmarks < 0.05 {
                 p.details.stretchmarks = 1.0;
             }
         });
@@ -247,14 +249,20 @@ extern "C" fn set_stretch_amt(i: usize) {
     let v = idx_to_unit(i);
     update_sculpt_draft(|p| {
         p.details.stretchmarks = v;
-        if v > 0.0 && p.details.stretchmarks_style == StretchmarksStyle::Off {
+        if v < 0.005 {
+            p.details.stretchmarks = 0.0;
+            p.details.stretchmarks_style = StretchmarksStyle::Off;
+        } else if p.details.stretchmarks_style == StretchmarksStyle::Off {
             p.details.stretchmarks_style = StretchmarksStyle::HipsThighs;
         }
     });
 }
 
 extern "C" fn values_tan_style(ctx: *mut c_void, push: CValuesPush) {
-    for t in TanlinesStyle::ALL { push_str(ctx, push, t.label()); }
+    let is_male = sculpt_slot().is_male();
+    for t in TanlinesStyle::ALL {
+        push_str(ctx, push, t.label_for_gender(is_male));
+    }
 }
 extern "C" fn get_tan_style() -> usize {
     let cur = current_draft_for_sculpt().details.tanlines_style;
@@ -264,7 +272,9 @@ extern "C" fn set_tan_style(i: usize) {
     if let Some(&t) = TanlinesStyle::ALL.get(i) {
         update_sculpt_draft(|p| {
             p.details.tanlines_style = t;
-            if t != TanlinesStyle::Off && p.details.tanlines < 0.05 {
+            if t == TanlinesStyle::Off {
+                p.details.tanlines = 0.0;
+            } else if p.details.tanlines < 0.05 {
                 p.details.tanlines = 1.0;
             }
         });
@@ -275,7 +285,10 @@ extern "C" fn set_tan_amt(i: usize) {
     let v = idx_to_unit(i);
     update_sculpt_draft(|p| {
         p.details.tanlines = v;
-        if v > 0.0 && p.details.tanlines_style == TanlinesStyle::Off {
+        if v < 0.005 {
+            p.details.tanlines = 0.0;
+            p.details.tanlines_style = TanlinesStyle::Off;
+        } else if p.details.tanlines_style == TanlinesStyle::Off {
             p.details.tanlines_style = TanlinesStyle::Bikini;
         }
     });
@@ -409,6 +422,25 @@ extern "C" fn set_armpit_color(i: usize) {
     if let Some(&c) = HairColorChoice::ALL.get(i) {
         update_sculpt_draft(|p| p.details.armpit_hair_color = c);
     }
+}
+
+extern "C" fn values_body_hair_toggle(ctx: *mut c_void, push: CValuesPush) {
+    push_str(ctx, push, "On");
+    push_str(ctx, push, "Off (Shaved)");
+}
+extern "C" fn get_chest_hair_toggle() -> usize {
+    if current_draft_for_sculpt().details.chest_hair_removed { 1 } else { 0 }
+}
+extern "C" fn set_chest_hair_toggle(i: usize) {
+    let removed = i != 0;
+    update_sculpt_draft(|p| p.details.chest_hair_removed = removed);
+}
+extern "C" fn get_arm_hair_toggle() -> usize {
+    if current_draft_for_sculpt().details.arm_hair_removed { 1 } else { 0 }
+}
+extern "C" fn set_arm_hair_toggle(i: usize) {
+    let removed = i != 0;
+    update_sculpt_draft(|p| p.details.arm_hair_removed = removed);
 }
 
 macro_rules! def_morph_slider {
@@ -645,6 +677,8 @@ pub fn register_all() {
     sdk::register_choice(g5, "vi_body.pubic_color", "Pubic Hair Color", "native in-game hair colour set override for pubic hair.", values_hair_color, get_pubic_color, set_pubic_color);
     sdk::register_choice(g5, "vi_body.armpit_style", "Armpit Hair Style", "Native 3D strand armpit hair density (Default, Shaved, Stubble, Light, Regular, Thick).", values_armpit_style, get_armpit_style, set_armpit_style);
     sdk::register_choice(g5, "vi_body.armpit_color", "Armpit Hair Color", "native in-game hair colour set override for armpit hair.", values_hair_color, get_armpit_color, set_armpit_color);
+    sdk::register_choice(g5, "vi_body.chest_hair", "Jason Chest Hair", "Show or hide Jason's 3D chest hair independently of arm hair.", values_body_hair_toggle, get_chest_hair_toggle, set_chest_hair_toggle);
+    sdk::register_choice(g5, "vi_body.arm_hair", "Jason Arm Hair", "Show or hide Jason's 3D arm hair independently of chest hair.", values_body_hair_toggle, get_arm_hair_toggle, set_arm_hair_toggle);
 
     // Tab 6: VI OBody (Real-Time NPC Switcher & Optional World Auto-Distribution)
     let g6 = "OBody: NPC Switcher";

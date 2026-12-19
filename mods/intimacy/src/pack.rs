@@ -53,6 +53,27 @@ impl OralRole {
     }
 }
 
+/// Anatomical contact mode for a stage (`pack.json` optional `"contact_mode"` field).
+/// Guides live pelvic/vaginal shaft aiming, buried-distal anti-protrusion depth clamping,
+/// morph clearance separation, and thrust-impact shockwave detection without false positives
+/// on foreplay, kissing, fingering, or boobjob stages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ContactMode {
+    None = 0,
+    Foreplay = 1,
+    Oral = 2,
+    Vaginal = 3,
+    Anal = 4,
+}
+
+impl ContactMode {
+    #[inline]
+    pub fn is_pelvic_penetration(self) -> bool {
+        matches!(self, Self::Vaginal | Self::Anal)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct BoneTrack {
     pub bone_hash: u32,
@@ -89,6 +110,8 @@ pub struct Stage {
     pub penis_bend_deg: f32,
     pub oral_mouth_open: f32,
     pub oral_role: OralRole,
+    pub contact_mode: ContactMode,
+    pub depth_limit_m: f32,
     pub clip: PanimClip,
 }
 
@@ -115,6 +138,118 @@ impl BoneTrack {
             a.lerp(b, alpha)
         });
         (q, t)
+    }
+
+    /// Smooth C1 cubic interpolation across `(f_prev, f0, f1, f_next)` so 30 fps `.panim`
+    /// keyframes glide naturally at 60+ fps and slow playback speeds without linear stop-start
+    /// corners at thrust reversals. Exact keyframe values are hit at `alpha = 0` and `alpha = 1`.
+    #[inline]
+    pub fn sample_smooth(
+        &self,
+        f0: usize,
+        f1: usize,
+        alpha: f32,
+        looping: bool,
+    ) -> (Option<Quat>, Option<Vec3>) {
+        let t = alpha.clamp(0.0, 1.0);
+        let q = self.rot.as_ref().map(|v| {
+            let n = v.len();
+            if n <= 2 || t <= 1e-5 {
+                return v[f0.min(n - 1)];
+            }
+            if t >= 1.0 - 1e-5 {
+                return v[f1.min(n - 1)];
+            }
+            let i1 = f0.min(n - 1);
+            let i2 = f1.min(n - 1);
+            let i0 = if i1 > 0 {
+                i1 - 1
+            } else if looping {
+                n - 1
+            } else {
+                0
+            };
+            let i3 = if i2 + 1 < n {
+                i2 + 1
+            } else if looping {
+                0
+            } else {
+                n - 1
+            };
+            // Hemisphere-align all 4 control quaternions around `q1` before Catmull-Rom cubic blend
+            // (with tension 0.5 and monotonic safety fallback on sudden >45 deg jumps).
+            let q1 = v[i1];
+            let align = |ref_q: Quat, cand: Quat| -> Quat {
+                let d = ref_q.x * cand.x + ref_q.y * cand.y + ref_q.z * cand.z + ref_q.w * cand.w;
+                if d < 0.0 {
+                    Quat::new(-cand.x, -cand.y, -cand.z, -cand.w)
+                } else {
+                    cand
+                }
+            };
+            let q0 = align(q1, v[i0]);
+            let q2 = align(q1, v[i2]);
+            let q3 = align(q2, v[i3]);
+            let dot12 = q1.x * q2.x + q1.y * q2.y + q1.z * q2.z + q1.w * q2.w;
+            if dot12 < 0.92 {
+                // Large single-frame jump: fall back to exact spherical slerp to avoid cubic overshoot.
+                return q1.slerp(q2, t);
+            }
+            let t2 = t * t;
+            let t3 = t2 * t;
+            let w0 = -0.5 * t3 + t2 - 0.5 * t;
+            let w1 = 1.5 * t3 - 2.5 * t2 + 1.0;
+            let w2 = -1.5 * t3 + 2.0 * t2 + 0.5 * t;
+            let w3 = 0.5 * t3 - 0.5 * t2;
+            Quat::new(
+                q0.x * w0 + q1.x * w1 + q2.x * w2 + q3.x * w3,
+                q0.y * w0 + q1.y * w1 + q2.y * w2 + q3.y * w3,
+                q0.z * w0 + q1.z * w1 + q2.z * w2 + q3.z * w3,
+                q0.w * w0 + q1.w * w1 + q2.w * w2 + q3.w * w3,
+            )
+            .normalize()
+        });
+        let pos = self.trans.as_ref().map(|v| {
+            let n = v.len();
+            if n <= 2 || t <= 1e-5 {
+                return v[f0.min(n - 1)];
+            }
+            if t >= 1.0 - 1e-5 {
+                return v[f1.min(n - 1)];
+            }
+            let i1 = f0.min(n - 1);
+            let i2 = f1.min(n - 1);
+            let i0 = if i1 > 0 {
+                i1 - 1
+            } else if looping {
+                n - 1
+            } else {
+                0
+            };
+            let i3 = if i2 + 1 < n {
+                i2 + 1
+            } else if looping {
+                0
+            } else {
+                n - 1
+            };
+            let p0 = v[i0];
+            let p1 = v[i1];
+            let p2 = v[i2];
+            let p3 = v[i3];
+            let t2 = t * t;
+            let t3 = t2 * t;
+            let w0 = -0.5 * t3 + t2 - 0.5 * t;
+            let w1 = 1.5 * t3 - 2.5 * t2 + 1.0;
+            let w2 = -1.5 * t3 + 2.0 * t2 + 0.5 * t;
+            let w3 = 0.5 * t3 - 0.5 * t2;
+            Vec3::new(
+                p0.x * w0 + p1.x * w1 + p2.x * w2 + p3.x * w3,
+                p0.y * w0 + p1.y * w1 + p2.y * w2 + p3.y * w3,
+                p0.z * w0 + p1.z * w1 + p2.z * w2 + p3.z * w3,
+            )
+        });
+        (q, pos)
     }
 }
 
@@ -518,7 +653,15 @@ pub fn load_pack_dir(dir: &Path) -> Result<AnimPack, String> {
         let inferred_69 = sid_l.contains("69") || lbl_l.contains("69") || sid_l.contains("sixtynine");
         let inferred_f2m = !inferred_m2f
             && !inferred_69
-            && (sid_l.contains("oral") || lbl_l.contains("oral") || sid_l.contains("blowjob") || lbl_l.contains("blowjob"));
+            && (sid_l.contains("oral")
+                || lbl_l.contains("oral")
+                || sid_l.contains("blowjob")
+                || lbl_l.contains("blowjob")
+                || sid_l.contains("deepthroat")
+                || lbl_l.contains("deepthroat")
+                || sid_l.contains("facefuck")
+                || lbl_l.contains("facefuck")
+                || sid_l.contains("hj_lick"));
         let default_oral = if inferred_f2m || inferred_m2f || inferred_69 { 1.0 } else { 0.0 };
         let oral_mouth_open = json_f32_field(obj, "oral_mouth_open").unwrap_or(default_oral).clamp(0.0, 1.5);
         let oral_role = match json_str_field(obj, "oral_role").as_deref() {
@@ -531,6 +674,74 @@ pub fn load_pack_dir(dir: &Path) -> Result<AnimPack, String> {
             _ if oral_mouth_open > 0.005 => OralRole::FemaleToMale,
             _ => OralRole::None,
         };
+        let is_anal = sid_l.contains("anal") || lbl_l.contains("anal");
+        let is_explicit_penetration = sid_l.contains("missionary")
+            || lbl_l.contains("missionary")
+            || sid_l.contains("cowgirl")
+            || lbl_l.contains("cowgirl")
+            || sid_l.contains("doggy")
+            || lbl_l.contains("doggy")
+            || sid_l.contains("spoon")
+            || lbl_l.contains("spoon")
+            || sid_l.contains("ride")
+            || lbl_l.contains("ride")
+            || sid_l.contains("riding")
+            || lbl_l.contains("riding")
+            || sid_l.contains("mating")
+            || sid_l.contains("amazon")
+            || sid_l.contains("prone")
+            || sid_l.contains("lotus")
+            || sid_l.contains("behind")
+            || sid_l.contains("leg_up")
+            || sid_l.contains("bent_over")
+            || sid_l.contains("pinned")
+            || sid_l.contains("wheelbarrow")
+            || sid_l.contains("carry")
+            || sid_l.contains("standing_face")
+            || sid_l.contains("wall_face")
+            || sid_l.contains("seated_sex")
+            || sid_l.contains("bedtime")
+            || sid_l.contains("side_by_side")
+            || sid_l.contains("sideways");
+        let is_foreplay_only = !is_explicit_penetration
+            && (sid_l.contains("boobjob")
+                || lbl_l.contains("boobjob")
+                || sid_l.contains("titjob")
+                || sid_l.contains("handjob")
+                || lbl_l.contains("handjob")
+                || sid_l.contains("kiss")
+                || lbl_l.contains("kiss")
+                || sid_l.contains("foreplay")
+                || lbl_l.contains("foreplay")
+                || sid_l.contains("caress")
+                || lbl_l.contains("caress")
+                || sid_l.contains("nipple")
+                || lbl_l.contains("nipple")
+                || sid_l.contains("finger")
+                || lbl_l.contains("finger")
+                || sid_l.contains("clit")
+                || lbl_l.contains("clit")
+                || sid_l.contains("seduction")
+                || lbl_l.contains("seduction"));
+        let contact_mode = match json_str_field(obj, "contact_mode").as_deref() {
+            Some("none") => ContactMode::None,
+            Some("foreplay") | Some("kiss") | Some("breast") => ContactMode::Foreplay,
+            Some("oral") => ContactMode::Oral,
+            Some("anal") => ContactMode::Anal,
+            Some("vaginal") => ContactMode::Vaginal,
+            _ if oral_role != OralRole::None => ContactMode::Oral,
+            _ if is_anal => ContactMode::Anal,
+            _ if is_foreplay_only => ContactMode::Foreplay,
+            _ => ContactMode::Vaginal,
+        };
+        let default_depth = match contact_mode {
+            ContactMode::Oral => 0.110,
+            ContactMode::Vaginal | ContactMode::Anal => 0.145,
+            _ => 0.145,
+        };
+        let depth_limit_m = json_f32_field(obj, "depth_limit_m")
+            .unwrap_or(default_depth)
+            .clamp(0.06, 0.24);
         let strip = match json_str_field(obj, "strip").as_deref() {
             Some("none") => StripLevel::None,
             Some("bottoms") => StripLevel::BottomsOnly,
@@ -538,7 +749,18 @@ pub fn load_pack_dir(dir: &Path) -> Result<AnimPack, String> {
             Some("top") => StripLevel::Top,
             _ => StripLevel::Full,
         };
-        stages.push(Stage { id: sid, label, default_speed, strip, penis_bend_deg, oral_mouth_open, oral_role, clip });
+        stages.push(Stage {
+            id: sid,
+            label,
+            default_speed,
+            strip,
+            penis_bend_deg,
+            oral_mouth_open,
+            oral_role,
+            contact_mode,
+            depth_limit_m,
+            clip,
+        });
     }
     if stages.is_empty() {
         return Err(format!("{}: no valid stages loaded", manifest_path.display()));
@@ -716,5 +938,51 @@ mod tests {
         assert!(total_stages >= 135, "expected >= 135 stages (89 classic + 46 Lucia), got {total_stages}");
         assert!(m2f_count >= 14, "expected >= 14 male_to_female oral stages, got {m2f_count}");
         assert!(mutual_count >= 2, "expected >= 2 mutual_69 stages, got {mutual_count}");
+    }
+
+    #[test]
+    fn sample_smooth_hits_exact_keyframes_and_stays_normalized() {
+        let tr = BoneTrack {
+            bone_hash: 0x34C5_3E77,
+            rot: Some(vec![
+                Quat::IDENTITY,
+                Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 0.12),
+                Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 0.24),
+                Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 0.12),
+            ]),
+            trans: Some(vec![
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.10, 0.02),
+                Vec3::new(0.0, 0.20, 0.04),
+                Vec3::new(0.0, 0.10, 0.02),
+            ]),
+        };
+        let (q0, t0) = tr.sample_smooth(1, 2, 0.0, true);
+        let (q1, t1) = tr.sample_smooth(1, 2, 1.0, true);
+        let (qm, tm) = tr.sample_smooth(1, 2, 0.5, true);
+        assert!((t0.unwrap().y - 0.10).abs() < 1e-5);
+        assert!((t1.unwrap().y - 0.20).abs() < 1e-5);
+        assert!(tm.unwrap().y > 0.14 && tm.unwrap().y < 0.19, "mid y={}", tm.unwrap().y);
+        let qn = qm.unwrap();
+        let len = (qn.x * qn.x + qn.y * qn.y + qn.z * qn.z + qn.w * qn.w).sqrt();
+        assert!((len - 1.0).abs() < 1e-4);
+        assert!((q0.unwrap().z - tr.rot.as_ref().unwrap()[1].z).abs() < 1e-5);
+        assert!((q1.unwrap().z - tr.rot.as_ref().unwrap()[2].z).abs() < 1e-5);
+    }
+
+    #[test]
+    fn contact_mode_classifies_boobjob_foreplay_oral_and_vaginal_cleanly() {
+        let packs_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("packs");
+        if !packs_root.is_dir() {
+            return;
+        }
+        let bed_extra = load_pack_dir(&packs_root.join("crib_bed_extra")).unwrap();
+        let bj = bed_extra.stages.iter().find(|s| s.id == "06_bed_boobjob").unwrap();
+        assert_eq!(bj.contact_mode, ContactMode::Foreplay, "boobjob must NOT trigger pelvic vaginal lock");
+        let core = load_pack_dir(&packs_root.join("mandy_bedroom_core")).unwrap();
+        let oral = core.stages.iter().find(|s| s.id == "02_kneel_oral").unwrap();
+        let miss = core.stages.iter().find(|s| s.id == "03_missionary_slow").unwrap();
+        assert_eq!(oral.contact_mode, ContactMode::Oral);
+        assert_eq!(miss.contact_mode, ContactMode::Vaginal);
     }
 }

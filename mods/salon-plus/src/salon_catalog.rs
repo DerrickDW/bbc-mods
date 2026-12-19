@@ -1,27 +1,61 @@
-//! Dynamic `CatalogTree` (`[base + 0x0ABB_8E50]`) salon/barbershop discovery, diagnostic dump,
-//! and live All-Salon Hairstyles / Hair Colors / Makeup / Facial Hair merger.
+//! Native `CShopCatalog` (`[base + 0x0ABB_8E50]`) salon/barbershop stock manager & `SHOP_MENU`
+//! observer for `salon_plus.dll`.
+//!
+//! Verified directly against `game_scarlett_master.exe` (build 1.0.2.1) disassembly:
+//! - `CatalogTree + 0x10 / +0x18`: `atArray<CatalogRoot>` (stride `0x28`, `CShopDef`, READ-ONLY here).
+//!   All 18 Male Barbershops share root `0x50D3_744E`, all 18 Female Hair & Makeup Salons share
+//!   root `0x1546_FB62`, and all 9 Nail Salons share root `0x817A_7937`. Each root already holds
+//!   100% of that shop type's native category/subcategory tree — mutating `+0x10` is never needed
+//!   and is intentionally forbidden here so native categories/subcategories are never corrupted.
+//! - `CatalogTree + 0x20 / +0x28`: `atArray<ShopGlobalStock>` (stride `0x18`, binary-searched by
+//!   `0x143E9B3A0`, read by `GetShopTypeItems` `0x143E9B900` & `IsItemInShopStock` `0x143E9B220`).
+//!   Holds universal standard `{ item_key, tab_key }` pairs available at every store of a shop type.
+//! - `CatalogTree + 0x30 / +0x38`: `atArray<ShopStoreOverride>` (stride `0x28`, binary-searched by
+//!   `0x143E9B3F0`, read by `GetStoreOverrides` `0x143E9B890` & `IsItemInShopStock` `0x143E9B220`).
+//!   Holds each individual store's `shop_type_hash` (`+0x04`), location-exclusive `added_items`
+//!   (`+0x08 / +0x10`), and per-store `excluded_items` (`+0x18 / +0x20`).
 //!
 //! Hooks `RVA_CAT_SUBCATS` (`0x03E9_B500`) safely via E9 chaining alongside `bbc_mods.dll`
 //! (`wardrobe.rs`) and `vi_body.dll` (`wardrobe_studio.rs`), never touching Safehouse Wardrobe
-//! roots (`0xD1F7_F979`, `0x5843_69CB`).
+//! roots (`0xD1F7_F979`, `0x5843_69CB`), Clothing Stores, Tattoo Parlors, or Safehouse Mirrors.
 
 use std::collections::{HashMap, HashSet};
-use std::mem::size_of;
+use std::mem::{offset_of, size_of};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
-use crate::clothing::{
-    self, SLOT_BEARD, SLOT_FINGERNAILS, SLOT_MAKEUP_BLUSH, SLOT_MAKEUP_EYELINER,
-    SLOT_MAKEUP_EYESHADOW, SLOT_MAKEUP_LIPSTICK,
-};
 use crate::detour;
 use crate::rva::{
     CAT_WARDROBE_JASON, CAT_WARDROBE_LUCIA, ENTRY_CAT_SUBCATS, ENTRY_UI_PUSH_EVENT,
-    RVA_CAT_SUBCATS, RVA_CATALOG_TREE, RVA_UI_PUSH_EVENT, SHOP_MENU_APP_HASH, base,
-    identify_protagonist, is_valid_ptr, log, lookup_text, now_ms, player_ped, rd,
+    RVA_CAT_SUBCATS, RVA_CATALOG_TREE, RVA_UI_PUSH_EVENT, SHOP_MENU_APP_HASH, base, is_valid_ptr,
+    log, now_ms, rd,
 };
 
-// Verified the Xbox title salon/barbershop/makeup/manicure `CatalogNode` category hashes (`catalog_shop_sp.zmt.xml`).
+// Verified salon/barbershop/manicure/mirror shop-type hashes (`catalog_shop_sp`, `0xCBAF3E8B`).
+pub const SHOP_BARBERSHOP_MALE: u32 = 0x50D3_744E; // All 18 Male Barbershops
+pub const SHOP_SALON_FEMALE: u32 = 0x1546_FB62; // All 18 Female Hair & Makeup Salons
+pub const SHOP_MANICURE_FEMALE: u32 = 0x817A_7937; // All 9 Nail Salons
+pub const SHOP_MIRROR_MALE: u32 = 0xE993_EC0D; // Male Safehouse Mirror (tracked only, never mutated)
+pub const SHOP_MIRROR_FEMALE: u32 = 0xF524_4559; // Female Safehouse Mirror (tracked only, never mutated)
+
+/// Multi-location grooming shop types eligible for "All Styles at Every Salon".
+/// Clothing stores, tattoo parlors, safehouse wardrobes, and safehouse mirrors are never modified.
+const UNLOCKABLE_SALON_TYPES: &[u32] = &[
+    SHOP_BARBERSHOP_MALE,
+    SHOP_SALON_FEMALE,
+    SHOP_MANICURE_FEMALE,
+];
+
+/// All known grooming shop/mirror roots tracked for `is_wardrobe_session()` / activity detection.
+const KNOWN_SALON_ROOTS: &[u32] = &[
+    SHOP_BARBERSHOP_MALE,
+    SHOP_SALON_FEMALE,
+    SHOP_MANICURE_FEMALE,
+    SHOP_MIRROR_MALE,
+    SHOP_MIRROR_FEMALE,
+];
+
+// Verified grooming `CatalogNode` category hashes used solely for read-only salon root discovery.
 pub const NODE_HAIRSTYLE: u32 = 0x30EB_82C6;
 pub const NODE_HAIR_COLOR: u32 = 0x692E_CC91;
 pub const NODE_CREATIVE_STYLES: u32 = 0xCDD0_2A5D;
@@ -47,6 +81,8 @@ const EV_HOTKEY_ACTION: u32 = 0x3710_4AFD;
 const EV_SCREEN_HOTKEY: u32 = 0x7344_6E9B;
 const HK_EXIT_LO: u32 = 0x728E_4B44;
 const HK_EXIT_KEPT: u32 = 0x7D8F_BFBA;
+
+const MAX_STOCK_PAIRS: usize = 16_384;
 
 #[repr(C)]
 struct CatalogRoot {
@@ -81,54 +117,104 @@ struct CatalogNode {
 
 const _: () = assert!(size_of::<CatalogNode>() == 0x38);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SalonGender {
-    Female,
-    Male,
-    Unisex,
+/// Live `CShopGlobalStock` entry at `CatalogTree + 0x20` (count `u16` at `+0x28`).
+/// Verified against `0x143E9B220` (`IsItemInShopStock`), `0x143E9B3A0`, `0x143E9B900`.
+#[repr(C)]
+struct ShopGlobalStock {
+    shop_type_hash: u32,
+    _pad0: u32,
+    items: *mut [u32; 2],
+    num_items: u16,
+    cap_items: u16,
+    _pad1: u32,
 }
 
+const _: () = assert!(size_of::<ShopGlobalStock>() == 0x18);
+const _: () = assert!(offset_of!(ShopGlobalStock, shop_type_hash) == 0x00);
+const _: () = assert!(offset_of!(ShopGlobalStock, items) == 0x08);
+const _: () = assert!(offset_of!(ShopGlobalStock, num_items) == 0x10);
+const _: () = assert!(offset_of!(ShopGlobalStock, cap_items) == 0x12);
+
+/// Live `CShopStoreOverride` entry at `CatalogTree + 0x30` (count `u16` at `+0x38`).
+/// Verified against `0x143E9B220` (`IsItemInShopStock`), `0x143E9B3F0`, `0x143E9B890`.
+#[repr(C)]
+struct ShopStoreOverride {
+    store_hash: u32,
+    shop_type_hash: u32,
+    added_items: *mut [u32; 2],
+    num_added: u16,
+    cap_added: u16,
+    _pad1: u32,
+    excluded_items: *mut [u32; 2],
+    num_excluded: u16,
+    cap_excluded: u16,
+    _pad2: u32,
+}
+
+const _: () = assert!(size_of::<ShopStoreOverride>() == 0x28);
+const _: () = assert!(offset_of!(ShopStoreOverride, store_hash) == 0x00);
+const _: () = assert!(offset_of!(ShopStoreOverride, shop_type_hash) == 0x04);
+const _: () = assert!(offset_of!(ShopStoreOverride, added_items) == 0x08);
+const _: () = assert!(offset_of!(ShopStoreOverride, num_added) == 0x10);
+const _: () = assert!(offset_of!(ShopStoreOverride, excluded_items) == 0x18);
+const _: () = assert!(offset_of!(ShopStoreOverride, num_excluded) == 0x20);
+
 #[derive(Clone, Copy)]
-struct OrigNodeData {
-    kids: *mut *mut CatalogNode,
-    num_kids: u16,
-    cap_kids: u16,
-    items: *mut [u8; 0x18],
+struct OrigGlobalStock {
+    items: *mut [u32; 2],
     num_items: u16,
     cap_items: u16,
 }
 
-// Raw pointers inside `CatalogNode` live in the game's process-lifetime heap.
-unsafe impl Send for OrigNodeData {}
-unsafe impl Sync for OrigNodeData {}
+// Raw pointers inside `ShopGlobalStock` live in the game's process-lifetime catalog heap.
+unsafe impl Send for OrigGlobalStock {}
+unsafe impl Sync for OrigGlobalStock {}
 
 struct SalonCatalogState {
     dumped_sig: u64,
-    merged_sig: u64,
-    merged_enabled: bool,
-    merged_for_male: bool,
-    has_unisex_salon: bool,
+    synced_sig: u64,
+    applied: bool,
     salon_root_hashes: HashSet<u32>,
-    orig_nodes: HashMap<usize, OrigNodeData>,
+    /// Original stock array descriptors per `ShopGlobalStock` entry address (`CatalogTree + 0x20`).
+    orig_global_stocks: HashMap<usize, OrigGlobalStock>,
+    /// Original `num_excluded` counts per `ShopStoreOverride` entry address (`CatalogTree + 0x30`).
+    orig_store_excluded: HashMap<usize, u16>,
+    /// Process-lifetime owned buffers for expanded `ShopGlobalStock` arrays (reused across toggles),
+    /// paired with whether any store-exclusive pair was actually added beyond base stock.
+    merged_buffers: HashMap<u32, (Box<[[u32; 2]]>, bool)>,
+    /// Retired buffers from any prior `CatalogTree` reload, kept alive to avoid UAF.
+    retired_buffers: Vec<Box<[[u32; 2]]>>,
+}
+
+impl SalonCatalogState {
+    fn new() -> Self {
+        let mut salon_root_hashes = HashSet::new();
+        for &h in KNOWN_SALON_ROOTS {
+            salon_root_hashes.insert(h);
+        }
+        Self {
+            dumped_sig: 0,
+            synced_sig: 0,
+            applied: false,
+            salon_root_hashes,
+            orig_global_stocks: HashMap::new(),
+            orig_store_excluded: HashMap::new(),
+            merged_buffers: HashMap::new(),
+            retired_buffers: Vec::new(),
+        }
+    }
 }
 
 static STATE_BOX: Mutex<Option<SalonCatalogState>> = Mutex::new(None);
 
 fn with_state<R>(f: impl FnOnce(&mut SalonCatalogState) -> R) -> R {
     let mut g = STATE_BOX.lock().unwrap_or_else(|e| e.into_inner());
-    let st = g.get_or_insert_with(|| SalonCatalogState {
-        dumped_sig: 0,
-        merged_sig: 0,
-        merged_enabled: false,
-        merged_for_male: false,
-        has_unisex_salon: false,
-        salon_root_hashes: HashSet::new(),
-        orig_nodes: HashMap::new(),
-    });
+    let st = g.get_or_insert_with(SalonCatalogState::new);
     f(st)
 }
 
 static ALL_SALONS_ON: AtomicBool = AtomicBool::new(true);
+static SYNC_DIRTY: AtomicBool = AtomicBool::new(true);
 static ORIG_CAT_SUBCATS: AtomicUsize = AtomicUsize::new(0);
 static ORIG_UI_PUSH_EVENT: AtomicUsize = AtomicUsize::new(0);
 static IN_SHOP_MENU: AtomicBool = AtomicBool::new(false);
@@ -143,6 +229,15 @@ pub fn is_shop_menu_open() -> bool {
     IN_SHOP_MENU.load(Ordering::Acquire)
 }
 
+/// Clears the event-latched `IN_SHOP_MENU` flag whenever the engine's authoritative
+/// `UIApp::IsActive(SHOP_MENU)` (`0x14006E5D0`) reports closed or the player ped respawns.
+pub fn clear_shop_menu_open(reason: &str) {
+    if IN_SHOP_MENU.swap(false, Ordering::AcqRel) {
+        LAST_SHOP_EXIT_MS.store(now_ms(), Ordering::Release);
+        log(&format!("shop: SHOP_MENU closed ({reason})"));
+    }
+}
+
 /// Returns `true` when the active/most-recent `SHOP_MENU` catalog is a Safehouse Wardrobe
 /// (`CAT_WARDROBE_LUCIA` or `CAT_WARDROBE_JASON`) rather than a Salon/Barbershop.
 pub fn is_wardrobe_session() -> bool {
@@ -155,13 +250,22 @@ pub fn is_wardrobe_session() -> bool {
     w_ms > 0 && w_ms >= s_ms
 }
 
+/// Updates the "All Styles at Every Salon" setting safely from any thread (including the
+/// Pause Menu UI thread). Actual `CatalogTree` apply/restore runs strictly on the script thread
+/// under `RVA_NATIVES_LOCK` via `sync_catalog_tree()`.
 pub fn set_all_salons_enabled(on: bool) {
     ALL_SALONS_ON.store(on, Ordering::Release);
-    sync_catalog_tree();
+    SYNC_DIRTY.store(true, Ordering::Release);
 }
 
 pub fn is_all_salons_enabled() -> bool {
     ALL_SALONS_ON.load(Ordering::Acquire)
+}
+
+/// Returns `true` once after `set_all_salons_enabled()` flips the switch so the script thread
+/// applies or restores stock immediately on its next tick instead of waiting 3 seconds.
+pub fn take_sync_dirty() -> bool {
+    SYNC_DIRTY.swap(false, Ordering::AcqRel)
 }
 
 pub fn last_salon_activity_ms() -> u64 {
@@ -202,198 +306,263 @@ pub fn install_hooks(game_base: usize) {
     }
 }
 
-fn node_hash_label(h: u32) -> String {
+fn shop_type_label(h: u32) -> &'static str {
     match h {
-        NODE_HAIRSTYLE => "Hairstyle".to_string(),
-        NODE_HAIR_COLOR => "Hair Color".to_string(),
-        NODE_CREATIVE_STYLES => "Creative Styles".to_string(),
-        NODE_MAKEUP => "Makeup".to_string(),
-        NODE_MANICURE => "Manicure".to_string(),
-        NODE_FACIAL_HAIR => "Facial Hair Style".to_string(),
-        NODE_FACIAL_HAIR_COLOR => "Facial Hair Color".to_string(),
-        NODE_SHAVES => "Shaves".to_string(),
-        _ => lookup_text(h).unwrap_or_else(|| format!("{h:#010x}")),
+        SHOP_BARBERSHOP_MALE => "Barbershop(Male)",
+        SHOP_SALON_FEMALE => "Salon(Female)",
+        SHOP_MANICURE_FEMALE => "NailSalon(Female)",
+        SHOP_MIRROR_MALE => "Mirror(Male)",
+        SHOP_MIRROR_FEMALE => "Mirror(Female)",
+        _ => "Salon",
     }
 }
 
-/// Recursively finds all `CatalogNode*` inside a subtree whose `hash` is in `GROOMING_NODE_HASHES`.
-fn find_grooming_nodes(node_ptr: usize, depth: usize, out: &mut Vec<(u32, usize)>) {
+/// Read-only check for whether a `CatalogNode` subtree contains any grooming category node.
+fn subtree_has_grooming_node(node_ptr: usize, depth: usize) -> bool {
     if !is_valid_ptr(node_ptr) || depth > 5 {
-        return;
+        return false;
     }
-    let Some(h) = rd::<u32>(node_ptr) else { return };
+    let Some(h) = rd::<u32>(node_ptr) else {
+        return false;
+    };
     if (h & 0xFFFF_F000) == 0xBEBE_6000 || h == 0xBEBE_3000 {
-        return;
+        return false;
     }
     if GROOMING_NODE_HASHES.contains(&h) {
-        out.push((h, node_ptr));
-        return; // Don't recurse past the category root when collecting top-level grooming category nodes.
+        return true;
     }
     let kids_ptr = rd::<usize>(node_ptr + 0x18).unwrap_or(0);
     let num_kids = rd::<u16>(node_ptr + 0x20).unwrap_or(0) as usize;
     if is_valid_ptr(kids_ptr) {
         for i in 0..num_kids.min(64) {
             if let Some(child) = rd::<usize>(kids_ptr + i * 8) {
-                find_grooming_nodes(child, depth + 1, out);
-            }
-        }
-    }
-}
-
-/// Collects all `[u8; 0x18]` `ItemRef`s directly on `node_ptr` and any child subcategories,
-/// keyed by `sub_node_hash` (`0` = directly on the category node itself).
-fn collect_subtree_items(
-    node_ptr: usize,
-    depth: usize,
-    sub_hash: u32,
-    out: &mut HashMap<u32, (Option<[u8; 13]>, Vec<[u8; 0x18]>)>,
-    orig_nodes: &HashMap<usize, OrigNodeData>,
-) {
-    if !is_valid_ptr(node_ptr) || depth > 5 {
-        return;
-    }
-    let (kids_ptr, num_kids, items_ptr, num_items) = if let Some(orig) = orig_nodes.get(&node_ptr) {
-        (
-            orig.kids as usize,
-            orig.num_kids as usize,
-            orig.items as usize,
-            orig.num_items as usize,
-        )
-    } else {
-        (
-            rd::<usize>(node_ptr + 0x18).unwrap_or(0),
-            rd::<u16>(node_ptr + 0x20).unwrap_or(0) as usize,
-            rd::<usize>(node_ptr + 0x28).unwrap_or(0),
-            rd::<u16>(node_ptr + 0x30).unwrap_or(0) as usize,
-        )
-    };
-    let meta = rd::<[u8; 13]>(node_ptr + 4);
-    if is_valid_ptr(items_ptr) && num_items > 0 {
-        let entry = out.entry(sub_hash).or_insert((meta, Vec::new()));
-        if entry.0.is_none() {
-            entry.0 = meta;
-        }
-        for i in 0..num_items.min(2048) {
-            if let Some(raw) = rd::<[u8; 0x18]>(items_ptr + i * 0x18) {
-                let key = item_ref_key(&raw);
-                if key != (0, 0) && !entry.1.iter().any(|r| item_ref_key(r) == key) {
-                    entry.1.push(raw);
+                if subtree_has_grooming_node(child, depth + 1) {
+                    return true;
                 }
             }
         }
     }
-    if is_valid_ptr(kids_ptr) && num_kids > 0 {
-        for i in 0..num_kids.min(64) {
-            if let Some(child) = rd::<usize>(kids_ptr + i * 8) {
-                if let Some(ch) = rd::<u32>(child) {
-                    collect_subtree_items(child, depth + 1, ch, out, orig_nodes);
-                }
+    false
+}
+
+/// Pure union of base `ShopGlobalStock` pairs with per-store exclusive `added_items` pairs.
+/// Preserves exact original base order, ignores zero item keys, and deduplicates `(item_key, tab_key)`.
+/// Returns `(merged_pairs, added_any_from_stores)`.
+fn merge_stock_pairs(
+    base_pairs: &[[u32; 2]],
+    store_added_lists: &[&[[u32; 2]]],
+) -> (Vec<[u32; 2]>, bool) {
+    let mut out = Vec::with_capacity(base_pairs.len());
+    let mut seen: HashSet<[u32; 2]> = HashSet::with_capacity(base_pairs.len());
+    for &pair in base_pairs {
+        if pair[0] == 0 {
+            continue;
+        }
+        if seen.insert(pair) {
+            out.push(pair);
+        }
+    }
+    let mut added_any = false;
+    for list in store_added_lists {
+        for &pair in *list {
+            if pair[0] == 0 {
+                continue;
+            }
+            if seen.insert(pair) {
+                out.push(pair);
+                added_any = true;
             }
         }
     }
+    (out, added_any)
 }
 
-#[inline]
-fn item_ref_key(raw: &[u8; 0x18]) -> (u32, u32) {
-    let h0 = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
-    let h1 = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
-    (h0, h1)
-}
-
-fn classify_salon_gender(
-    grooming_nodes: &[(u32, usize)],
-    orig_nodes: &HashMap<usize, OrigNodeData>,
-) -> SalonGender {
-    let has_makeup = grooming_nodes
-        .iter()
-        .any(|&(h, _)| matches!(h, NODE_MAKEUP | NODE_MANICURE));
-    let has_facial = grooming_nodes
-        .iter()
-        .any(|&(h, _)| matches!(h, NODE_FACIAL_HAIR | NODE_FACIAL_HAIR_COLOR | NODE_SHAVES));
-    if has_makeup && !has_facial {
-        return SalonGender::Female;
+fn read_pairs_safe(ptr: usize, count: usize) -> Vec<[u32; 2]> {
+    if !is_valid_ptr(ptr) || count == 0 {
+        return Vec::new();
     }
-    if has_facial && !has_makeup {
-        return SalonGender::Male;
-    }
-    if has_makeup && has_facial {
-        return SalonGender::Unisex;
-    }
-    // Fallback: inspect `ItemDef` slots of items inside the root's grooming nodes.
-    let mut saw_makeup = false;
-    let mut saw_beard = false;
-    for &(_, ptr) in grooming_nodes {
-        let mut items = HashMap::new();
-        collect_subtree_items(ptr, 0, 0, &mut items, orig_nodes);
-        for (_, (_, refs)) in items {
-            for r in refs.iter().take(16) {
-                let (h0, h1) = item_ref_key(r);
-                for h in [h0, h1] {
-                    if let Some(sl) = clothing::item_def_slot(h) {
-                        if matches!(
-                            sl,
-                            SLOT_MAKEUP_BLUSH
-                                | SLOT_MAKEUP_EYELINER
-                                | SLOT_MAKEUP_EYESHADOW
-                                | SLOT_MAKEUP_LIPSTICK
-                                | SLOT_FINGERNAILS
-                        ) {
-                            saw_makeup = true;
-                        } else if sl == SLOT_BEARD {
-                            saw_beard = true;
-                        }
-                    }
-                }
-            }
+    let n = count.min(MAX_STOCK_PAIRS);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        if let Some(pair) = rd::<[u32; 2]>(ptr + i * size_of::<[u32; 2]>()) {
+            out.push(pair);
         }
     }
-    match (saw_makeup, saw_beard) {
-        (true, false) => SalonGender::Female,
-        (false, true) => SalonGender::Male,
-        _ => SalonGender::Unisex,
-    }
+    out
 }
 
-fn backup_node_if_needed(st: &mut SalonCatalogState, node_ptr: usize) {
-    if st.orig_nodes.contains_key(&node_ptr) || !is_valid_ptr(node_ptr) {
-        return;
-    }
-    unsafe {
-        let n = &*(node_ptr as *const CatalogNode);
-        st.orig_nodes.insert(
-            node_ptr,
-            OrigNodeData {
-                kids: n.kids,
-                num_kids: n.num_kids,
-                cap_kids: n.cap_kids,
-                items: n.items,
-                num_items: n.num_items,
-                cap_items: n.cap_items,
-            },
-        );
-    }
-}
-
-fn restore_all_nodes(st: &mut SalonCatalogState) {
-    for (&node_ptr, orig) in &st.orig_nodes {
-        if !is_valid_ptr(node_ptr) {
+fn restore_all_stock(st: &mut SalonCatalogState) -> (usize, usize) {
+    let mut restored_global = 0usize;
+    for (&entry_ptr, orig) in &st.orig_global_stocks {
+        if !is_valid_ptr(entry_ptr) {
             continue;
         }
         unsafe {
-            let n = &mut *(node_ptr as *mut CatalogNode);
-            n.kids = orig.kids;
-            n.num_kids = orig.num_kids;
-            n.cap_kids = orig.cap_kids;
-            n.items = orig.items;
-            n.num_items = orig.num_items;
-            n.cap_items = orig.cap_items;
+            let entry = &mut *(entry_ptr as *mut ShopGlobalStock);
+            entry.items = orig.items;
+            entry.num_items = orig.num_items;
+            entry.cap_items = orig.cap_items;
         }
+        restored_global += 1;
     }
-    st.merged_enabled = false;
+
+    let mut restored_exclusions = 0usize;
+    for (&store_ptr, &orig_num_excluded) in &st.orig_store_excluded {
+        if !is_valid_ptr(store_ptr) {
+            continue;
+        }
+        unsafe {
+            let store = &mut *(store_ptr as *mut ShopStoreOverride);
+            store.num_excluded = orig_num_excluded;
+        }
+        restored_exclusions += 1;
+    }
+
+    st.applied = false;
+    (restored_global, restored_exclusions)
 }
 
-/// Scans `CatalogTree` (`[base + 0x0ABB_8E50]`), dumps every discovered salon catalog once for
-/// verification, and merges/restores grooming `CatalogNode`s according to `ALL_SALONS_ON`.
+/// Core table-level apply/restore operating directly on `ShopGlobalStock` (`+0x20`) and
+/// `ShopStoreOverride` (`+0x30`), separated for deterministic unit testing and runtime reuse.
+fn sync_tables_in_state(
+    st: &mut SalonCatalogState,
+    sig: u64,
+    global_ptr: usize,
+    global_cnt: usize,
+    store_ptr: usize,
+    store_cnt: usize,
+    want_unlock: bool,
+) -> Option<String> {
+    // If the game reloaded a brand-new CatalogTree in memory, discard stale entry pointers.
+    if st.synced_sig != 0 && st.synced_sig != sig {
+        st.orig_global_stocks.clear();
+        st.orig_store_excluded.clear();
+        for (_, (buf, _)) in st.merged_buffers.drain() {
+            st.retired_buffers.push(buf);
+        }
+        st.applied = false;
+        st.dumped_sig = 0;
+    }
+
+    if st.synced_sig == sig && st.applied == want_unlock {
+        return None;
+    }
+
+    if !want_unlock {
+        let msg = if st.applied {
+            let (rg, re) = restore_all_stock(st);
+            Some(format!(
+                "catalog: All Styles at Every Salon OFF -> restored stock ({rg} shop_types, {re} store exclusions); CShopDef untouched"
+            ))
+        } else {
+            None
+        };
+        st.synced_sig = sig;
+        return msg;
+    }
+
+    // Group matching grooming stores by `shop_type_hash` (`+0x04` of `ShopStoreOverride`).
+    let mut stores_by_type: HashMap<u32, Vec<usize>> = HashMap::new();
+    if is_valid_ptr(store_ptr) && store_cnt > 0 {
+        for i in 0..store_cnt.min(4096) {
+            let entry_ptr = store_ptr + i * size_of::<ShopStoreOverride>();
+            let Some(stype) = rd::<u32>(entry_ptr + offset_of!(ShopStoreOverride, shop_type_hash))
+            else {
+                continue;
+            };
+            if UNLOCKABLE_SALON_TYPES.contains(&stype) {
+                stores_by_type.entry(stype).or_default().push(entry_ptr);
+            }
+        }
+    }
+
+    let mut summaries = Vec::new();
+    let mut cleared_exclusions = 0usize;
+
+    for i in 0..global_cnt.min(1024) {
+        let g_ptr = global_ptr + i * size_of::<ShopGlobalStock>();
+        let Some(stype) = rd::<u32>(g_ptr + offset_of!(ShopGlobalStock, shop_type_hash)) else {
+            continue;
+        };
+        if !UNLOCKABLE_SALON_TYPES.contains(&stype) {
+            continue;
+        }
+
+        // Back up original `ShopGlobalStock` descriptor once per CatalogTree signature.
+        let orig = *st.orig_global_stocks.entry(g_ptr).or_insert_with(|| unsafe {
+            let g = &*(g_ptr as *const ShopGlobalStock);
+            OrigGlobalStock {
+                items: g.items,
+                num_items: g.num_items,
+                cap_items: g.cap_items,
+            }
+        });
+
+        let matching_stores = stores_by_type.get(&stype).map(Vec::as_slice).unwrap_or(&[]);
+
+        // Clear any per-store `excluded_items` on matching grooming stores (backed up for restore).
+        for &s_ptr in matching_stores {
+            let orig_excl = *st.orig_store_excluded.entry(s_ptr).or_insert_with(|| {
+                rd::<u16>(s_ptr + offset_of!(ShopStoreOverride, num_excluded)).unwrap_or(0)
+            });
+            if orig_excl > 0 {
+                unsafe {
+                    let s = &mut *(s_ptr as *mut ShopStoreOverride);
+                    s.num_excluded = 0;
+                }
+                cleared_exclusions += 1;
+            }
+        }
+
+        // Build or reuse the merged `[item_key, tab_key]` slice for this shop type.
+        let (merged_slice, added_any) = st.merged_buffers.entry(stype).or_insert_with(|| {
+            let base_pairs = read_pairs_safe(orig.items as usize, orig.num_items as usize);
+            let mut store_lists: Vec<Vec<[u32; 2]>> = Vec::with_capacity(matching_stores.len());
+            for &s_ptr in matching_stores {
+                let added_ptr =
+                    rd::<usize>(s_ptr + offset_of!(ShopStoreOverride, added_items)).unwrap_or(0);
+                let num_added =
+                    rd::<u16>(s_ptr + offset_of!(ShopStoreOverride, num_added)).unwrap_or(0)
+                        as usize;
+                if is_valid_ptr(added_ptr) && num_added > 0 {
+                    store_lists.push(read_pairs_safe(added_ptr, num_added));
+                }
+            }
+            let refs: Vec<&[[u32; 2]]> = store_lists.iter().map(Vec::as_slice).collect();
+            let (merged, added_any) = merge_stock_pairs(&base_pairs, &refs);
+            (merged.into_boxed_slice(), added_any)
+        });
+
+        let new_len = merged_slice.len().min(u16::MAX as usize) as u16;
+        if *added_any && new_len > 0 {
+            unsafe {
+                let g = &mut *(g_ptr as *mut ShopGlobalStock);
+                g.items = merged_slice.as_mut_ptr();
+                g.num_items = new_len;
+                g.cap_items = new_len;
+            }
+        }
+
+        summaries.push(format!(
+            "{}({stype:#010x}: base={}, stores={}, unlocked={})",
+            shop_type_label(stype),
+            orig.num_items,
+            matching_stores.len(),
+            new_len
+        ));
+    }
+
+    st.synced_sig = sig;
+    st.applied = true;
+    Some(format!(
+        "catalog: All Styles at Every Salon ON -> {} (cleared_exclusions={cleared_exclusions}; CShopDef untouched)",
+        summaries.join(", ")
+    ))
+}
+
+/// Scans `CatalogTree` (`[base + 0x0ABB_8E50]`) strictly on the script thread while
+/// `RVA_NATIVES_LOCK` is held: discovers grooming roots read-only, logs a one-time summary,
+/// and applies or restores `ShopGlobalStock` (`+0x20`) + `ShopStoreOverride` (`+0x30`).
 pub fn sync_catalog_tree() {
     let b = base();
     if b == 0 {
@@ -405,296 +574,83 @@ pub fn sync_catalog_tree() {
     if !is_valid_ptr(tree) {
         return;
     }
-    let Some(roots_ptr) = rd::<usize>(tree + 0x10) else {
-        return;
-    };
+
+    let roots_ptr = rd::<usize>(tree + 0x10).unwrap_or(0);
     let num_roots = rd::<u16>(tree + 0x18).unwrap_or(0) as usize;
-    if !is_valid_ptr(roots_ptr) || num_roots == 0 || num_roots > 4096 {
+    let global_ptr = rd::<usize>(tree + 0x20).unwrap_or(0);
+    let global_cnt = rd::<u16>(tree + 0x28).unwrap_or(0) as usize;
+    let store_ptr = rd::<usize>(tree + 0x30).unwrap_or(0);
+    let store_cnt = rd::<u16>(tree + 0x38).unwrap_or(0) as usize;
+
+    if !is_valid_ptr(roots_ptr)
+        || num_roots == 0
+        || num_roots > 4096
+        || !is_valid_ptr(global_ptr)
+        || global_cnt == 0
+        || global_cnt > 1024
+    {
         return;
     }
 
-    let active_is_male = player_ped()
-        .and_then(|p| {
-            let w: Vec<u32> = clothing::worn(p).into_iter().map(|x| x.item).collect();
-            identify_protagonist(p, &w)
-        })
-        .is_some_and(|slot| slot.is_male());
+    let want_unlock = ALL_SALONS_ON.load(Ordering::Acquire);
+    let sig = (tree as u64).rotate_left(7)
+        ^ ((global_ptr as u64) << 16)
+        ^ (global_cnt as u64)
+        ^ ((store_ptr as u64).rotate_left(23))
+        ^ ((store_cnt as u64) << 32);
 
-    let want_merge = ALL_SALONS_ON.load(Ordering::Acquire);
-    let sig = ((roots_ptr as u64) << 16) ^ (num_roots as u64);
+    let log_lines: Vec<String> = with_state(|st| {
+        let mut lines = Vec::new();
 
-    with_state(|st| {
-        if st.dumped_sig == sig
-            && st.merged_sig == sig
-            && st.merged_enabled == want_merge
-            && (!want_merge || !st.has_unisex_salon || st.merged_for_male == active_is_male)
-        {
-            return;
-        }
-
-        // First discover every salon/barber/makeup CatalogRoot in CatalogTree.
-        let mut salons: Vec<(u32, SalonGender, Vec<(u32, usize)>)> = Vec::new();
-        for i in 0..num_roots {
-            let r_ptr = roots_ptr + i * size_of::<CatalogRoot>();
-            let Some(root_hash) = rd::<u32>(r_ptr) else { continue };
-            if root_hash == CAT_WARDROBE_LUCIA || root_hash == CAT_WARDROBE_JASON {
-                continue;
-            }
-            let kids_ptr = rd::<usize>(r_ptr + 0x08).unwrap_or(0);
-            let num_kids = rd::<u16>(r_ptr + 0x10).unwrap_or(0) as usize;
-            if !is_valid_ptr(kids_ptr) || num_kids == 0 {
-                continue;
-            }
-            let mut gnodes = Vec::new();
-            for k in 0..num_kids.min(64) {
-                if let Some(child) = rd::<usize>(kids_ptr + k * 8) {
-                    find_grooming_nodes(child, 0, &mut gnodes);
-                }
-            }
-            if !gnodes.is_empty() {
-                let gender = classify_salon_gender(&gnodes, &st.orig_nodes);
-                st.salon_root_hashes.insert(root_hash);
-                salons.push((root_hash, gender, gnodes));
-            }
-        }
-
-        // One-time detailed diagnostic dump per CatalogTree signature.
+        // One-time read-only discovery & diagnostic dump per CatalogTree signature.
         if st.dumped_sig != sig {
             st.dumped_sig = sig;
-            log(&format!(
-                "catalog: scanned CatalogTree roots={num_roots}, discovered {} salon/barber roots",
-                salons.len()
+            let mut discovered = Vec::new();
+            for i in 0..num_roots {
+                let r_ptr = roots_ptr + i * size_of::<CatalogRoot>();
+                let Some(root_hash) = rd::<u32>(r_ptr) else {
+                    continue;
+                };
+                if root_hash == CAT_WARDROBE_LUCIA || root_hash == CAT_WARDROBE_JASON {
+                    continue;
+                }
+                let kids_ptr = rd::<usize>(r_ptr + 0x08).unwrap_or(0);
+                let num_kids = rd::<u16>(r_ptr + 0x10).unwrap_or(0) as usize;
+                if !is_valid_ptr(kids_ptr) || num_kids == 0 {
+                    continue;
+                }
+                let mut is_grooming = false;
+                for k in 0..num_kids.min(64) {
+                    if let Some(child) = rd::<usize>(kids_ptr + k * 8) {
+                        if subtree_has_grooming_node(child, 0) {
+                            is_grooming = true;
+                            break;
+                        }
+                    }
+                }
+                if is_grooming {
+                    st.salon_root_hashes.insert(root_hash);
+                    discovered.push(root_hash);
+                }
+            }
+            lines.push(format!(
+                "catalog: scanned CShopCatalog roots={num_roots}, global_stock={global_cnt}, store_overrides={store_cnt}, grooming_roots={} (all_salons={})",
+                discovered.len(),
+                if want_unlock { "On" } else { "Off" }
             ));
-            for (rhash, gender, gnodes) in &salons {
-                let rname = lookup_text(*rhash).unwrap_or_default();
-                let mut parts = Vec::new();
-                for &(nh, nptr) in gnodes {
-                    let mut sub = HashMap::new();
-                    collect_subtree_items(nptr, 0, 0, &mut sub, &st.orig_nodes);
-                    let total_items: usize = sub.values().map(|(_, v)| v.len()).sum();
-                    parts.push(format!(
-                        "{}({:#010x}: {} subs, {} items)",
-                        node_hash_label(nh),
-                        nh,
-                        sub.len(),
-                        total_items
-                    ));
-                }
-                log(&format!(
-                    "  salon root={rhash:#010x} '{rname}' gender={gender:?} -> {}",
-                    parts.join(", ")
-                ));
-                // Log up to 2 sample ItemRefs per grooming category for the first 3 salon roots.
-                for &(nh, nptr) in gnodes.iter().take(4) {
-                    let mut sub = HashMap::new();
-                    collect_subtree_items(nptr, 0, 0, &mut sub, &st.orig_nodes);
-                    if let Some((&sh, (_, refs))) = sub.iter().next() {
-                        for raw in refs.iter().take(2) {
-                            let w: [u32; 6] = [
-                                u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]),
-                                u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]),
-                                u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]),
-                                u32::from_le_bytes([raw[12], raw[13], raw[14], raw[15]]),
-                                u32::from_le_bytes([raw[16], raw[17], raw[18], raw[19]]),
-                                u32::from_le_bytes([raw[20], raw[21], raw[22], raw[23]]),
-                            ];
-                            let sl0 = clothing::item_def_slot(w[0]).unwrap_or(0);
-                            let sl1 = clothing::item_def_slot(w[1]).unwrap_or(0);
-                            let t0 = lookup_text(w[0]).unwrap_or_default();
-                            let t1 = lookup_text(w[1]).unwrap_or_default();
-                            log(&format!(
-                                "    sample {} sub={sh:#010x}: [{:#010x},{:#010x},{:#010x},{:#010x},{:#010x},{:#010x}] sl0={sl0:#010x} sl1={sl1:#010x} txt='{t0}'/'{t1}'",
-                                node_hash_label(nh),
-                                w[0], w[1], w[2], w[3], w[4], w[5]
-                            ));
-                        }
-                    }
-                }
-            }
         }
 
-        if !want_merge {
-            if st.merged_enabled {
-                restore_all_nodes(st);
-                log("catalog: All Styles at Every Salon OFF -> restored stock salon catalogs");
-            }
-            st.merged_sig = sig;
-            return;
+        if let Some(msg) =
+            sync_tables_in_state(st, sig, global_ptr, global_cnt, store_ptr, store_cnt, want_unlock)
+        {
+            lines.push(msg);
         }
-
-        if salons.is_empty() {
-            st.merged_sig = sig;
-            return;
-        }
-
-        // Build per-gender union pools for each grooming category hash:
-        // (gender_bucket: bool /* is_male */, cat_hash: u32) -> Map<sub_hash, (meta, Vec<ItemRef>)>
-        let mut pools: HashMap<(bool, u32), HashMap<u32, (Option<[u8; 13]>, Vec<[u8; 0x18]>)>> =
-            HashMap::new();
-
-        for &(_, gender, ref gnodes) in &salons {
-            for &(cat_hash, node_ptr) in gnodes {
-                let mut local = HashMap::new();
-                collect_subtree_items(node_ptr, 0, 0, &mut local, &st.orig_nodes);
-                // Decide which gender bucket(s) this grooming category contributes to.
-                let targets: &[bool] = match cat_hash {
-                    NODE_MAKEUP => &[false],
-                    NODE_FACIAL_HAIR | NODE_FACIAL_HAIR_COLOR | NODE_SHAVES => &[true],
-                    _ => match gender {
-                        SalonGender::Female => &[false],
-                        SalonGender::Male => &[true],
-                        SalonGender::Unisex => &[active_is_male],
-                    },
-                };
-                for &is_m in targets {
-                    let bucket = pools.entry((is_m, cat_hash)).or_default();
-                    for (sub_h, (meta, refs)) in &local {
-                        let e = bucket.entry(*sub_h).or_insert((*meta, Vec::new()));
-                        if e.0.is_none() {
-                            e.0 = *meta;
-                        }
-                        for r in refs {
-                            let k = item_ref_key(r);
-                            if !e.1.iter().any(|x| item_ref_key(x) == k) {
-                                e.1.push(*r);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Apply merged pools onto every matching grooming node in every salon root.
-        let mut updated_nodes = 0usize;
-        for &(_, gender, ref gnodes) in &salons {
-            for &(cat_hash, node_ptr) in gnodes {
-                let is_m = match cat_hash {
-                    NODE_MAKEUP => false,
-                    NODE_FACIAL_HAIR | NODE_FACIAL_HAIR_COLOR | NODE_SHAVES => true,
-                    _ => match gender {
-                        SalonGender::Female => false,
-                        SalonGender::Male => true,
-                        SalonGender::Unisex => active_is_male,
-                    },
-                };
-                let Some(pool) = pools.get(&(is_m, cat_hash)) else {
-                    continue;
-                };
-                if pool.is_empty() {
-                    continue;
-                }
-
-                backup_node_if_needed(st, node_ptr);
-                let orig = st.orig_nodes[&node_ptr];
-
-                // Case 1: direct items on the category node itself (`sub_hash == 0`).
-                if let Some((_, direct_refs)) = pool.get(&0) {
-                    if direct_refs.len() > orig.num_items as usize {
-                        let leaked: &'static mut [[u8; 0x18]] =
-                            Box::leak(direct_refs.clone().into_boxed_slice());
-                        let len = leaked.len().min(u16::MAX as usize) as u16;
-                        unsafe {
-                            let n = &mut *(node_ptr as *mut CatalogNode);
-                            n.items = leaked.as_mut_ptr();
-                            n.num_items = len;
-                            n.cap_items = len;
-                        }
-                        updated_nodes += 1;
-                    }
-                }
-
-                // Case 2: subcategories (`sub_hash != 0`) under this category node.
-                let sub_entries: Vec<(u32, Option<[u8; 13]>, Vec<[u8; 0x18]>)> = pool
-                    .iter()
-                    .filter(|&(&sh, _)| sh != 0)
-                    .map(|(&sh, (m, v))| (sh, *m, v.clone()))
-                    .collect();
-                if !sub_entries.is_empty() {
-                    let mut existing_kids: Vec<*mut CatalogNode> = Vec::new();
-                    let mut existing_map: HashMap<u32, usize> = HashMap::new();
-                    if is_valid_ptr(orig.kids as usize) {
-                        for i in 0..(orig.num_kids as usize).min(64) {
-                            if let Some(cp) = rd::<usize>(orig.kids as usize + i * 8) {
-                                if is_valid_ptr(cp) {
-                                    if let Some(ch) = rd::<u32>(cp) {
-                                        existing_map.insert(ch, cp);
-                                    }
-                                    existing_kids.push(cp as *mut CatalogNode);
-                                }
-                            }
-                        }
-                    }
-
-                    let mut kids_grew = false;
-                    for (sh, meta_opt, refs) in sub_entries {
-                        if refs.is_empty() {
-                            continue;
-                        }
-                        if let Some(&child_ptr) = existing_map.get(&sh) {
-                            backup_node_if_needed(st, child_ptr);
-                            let c_orig = st.orig_nodes[&child_ptr];
-                            if refs.len() > c_orig.num_items as usize {
-                                let leaked: &'static mut [[u8; 0x18]] =
-                                    Box::leak(refs.into_boxed_slice());
-                                let len = leaked.len().min(u16::MAX as usize) as u16;
-                                unsafe {
-                                    let cn = &mut *(child_ptr as *mut CatalogNode);
-                                    cn.items = leaked.as_mut_ptr();
-                                    cn.num_items = len;
-                                    cn.cap_items = len;
-                                }
-                                updated_nodes += 1;
-                            }
-                        } else {
-                            // Synthesize missing subcategory node with merged real ItemRefs.
-                            let leaked_items: &'static mut [[u8; 0x18]] =
-                                Box::leak(refs.into_boxed_slice());
-                            let len = leaked_items.len().min(u16::MAX as usize) as u16;
-                            let new_node = Box::leak(Box::new(CatalogNode {
-                                hash: sh,
-                                meta: meta_opt.unwrap_or([0u8; 13]),
-                                _pad0: [0u8; 7],
-                                kids: std::ptr::null_mut(),
-                                num_kids: 0,
-                                cap_kids: 0,
-                                _pad1: 0,
-                                items: leaked_items.as_mut_ptr(),
-                                num_items: len,
-                                cap_items: len,
-                                _pad2: 0,
-                            }));
-                            existing_kids.push(new_node as *mut CatalogNode);
-                            kids_grew = true;
-                            updated_nodes += 1;
-                        }
-                    }
-
-                    if kids_grew {
-                        let leaked_kids: &'static mut [*mut CatalogNode] =
-                            Box::leak(existing_kids.into_boxed_slice());
-                        let klen = leaked_kids.len().min(u16::MAX as usize) as u16;
-                        unsafe {
-                            let n = &mut *(node_ptr as *mut CatalogNode);
-                            n.kids = leaked_kids.as_mut_ptr();
-                            n.num_kids = klen;
-                            n.cap_kids = klen;
-                        }
-                    }
-                }
-            }
-        }
-
-        st.merged_sig = sig;
-        st.merged_enabled = true;
-        st.merged_for_male = active_is_male;
-        st.has_unisex_salon = salons.iter().any(|&(_, g, _)| g == SalonGender::Unisex);
-        log(&format!(
-            "catalog: merged all-salon styles (salons={}, updated_nodes={}, active_male={active_is_male}, unisex={})",
-            salons.len(),
-            updated_nodes,
-            st.has_unisex_salon
-        ));
+        lines
     });
+
+    for line in log_lines {
+        log(&line);
+    }
 }
 
 /// Detour of `RVA_CAT_SUBCATS` (`0x03E9_B500`).
@@ -713,7 +669,10 @@ unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: 
     if is_salon {
         let prev = LAST_SALON_CAT_HASH.swap(catalog, Ordering::AcqRel);
         if prev != catalog || now.saturating_sub(LAST_SALON_CAT_MS.load(Ordering::Relaxed)) > 5000 {
-            log(&format!("salon: entered/queried salon catalog {catalog:#010x}"));
+            log(&format!(
+                "salon: entered/queried salon catalog {catalog:#010x} (all_salons={})",
+                if is_all_salons_enabled() { "On" } else { "Off" }
+            ));
         }
         LAST_SALON_CAT_MS.store(now, Ordering::Release);
     }
@@ -739,7 +698,10 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev: usize)
             let p2 = words[2];
             let is_exit = (ev_id == EV_ITEM_SELECTED && (p2 == HK_EXIT_LO || p2 == HK_EXIT_KEPT))
                 || ((ev_id == EV_HOTKEY_ACTION || ev_id == EV_SCREEN_HOTKEY)
-                    && (p1 == HK_EXIT_LO || p1 == HK_EXIT_KEPT || p2 == HK_EXIT_LO || p2 == HK_EXIT_KEPT));
+                    && (p1 == HK_EXIT_LO
+                        || p1 == HK_EXIT_KEPT
+                        || p2 == HK_EXIT_LO
+                        || p2 == HK_EXIT_KEPT));
             if is_exit {
                 if IN_SHOP_MENU.swap(false, Ordering::AcqRel) {
                     log("shop: SHOP_MENU closed");
@@ -752,8 +714,265 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev: usize)
     }
     let orig = ORIG_UI_PUSH_EVENT.load(Ordering::Acquire);
     if orig != 0 {
-        let f: unsafe extern "win64" fn(usize, u32, usize) =
-            unsafe { std::mem::transmute(orig) };
+        let f: unsafe extern "win64" fn(usize, u32, usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(mgr, channel, ev) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn merge_stock_pairs_preserves_order_and_deduplicates() {
+        let tab = 0xD3B3_60C4;
+        let base = [[0x1111, tab], [0x2222, tab], [0, tab]];
+        let store1 = [[0x2222, tab], [0x3333, tab], [0x3333, 0x9999]];
+        let store2 = [[0x3333, tab], [0x4444, tab], [0, 0]];
+        let (merged, added_any) = merge_stock_pairs(&base, &[&store1, &store2]);
+        assert!(added_any);
+        assert_eq!(
+            merged,
+            vec![
+                [0x1111, tab],
+                [0x2222, tab],
+                [0x3333, tab],
+                [0x3333, 0x9999],
+                [0x4444, tab],
+            ]
+        );
+        let (same, added_same) = merge_stock_pairs(&base, &[&[[0x1111, tab]]]);
+        assert!(!added_same);
+        assert_eq!(same, vec![[0x1111, tab], [0x2222, tab]]);
+    }
+
+    #[test]
+    fn sync_tables_unlocks_salons_only_and_restores_bit_for_bit() {
+        let tab = 0xD3B3_60C4;
+        let mut barber_base = vec![[0x1001, tab], [0x1002, tab]];
+        let mut salon_base = vec![[0x2001, tab]];
+        let mut cloth_base = vec![[0x9001, tab]];
+        let mut mirror_base = vec![[0x8001, tab]];
+
+        let mut barber_store1_add = vec![[0x1010, tab], [0x1011, tab]];
+        let mut barber_store1_excl = vec![[0x1002, tab]];
+        let mut barber_store2_add = vec![[0x1011, tab], [0x1020, tab]];
+        let mut salon_store1_add = vec![[0x2010, tab]];
+        let mut cloth_store1_add = vec![[0x9099, tab]];
+        let mut cloth_store1_excl = vec![[0x9001, tab]];
+
+        let orig_barber_ptr = barber_base.as_mut_ptr();
+        let orig_salon_ptr = salon_base.as_mut_ptr();
+        let orig_cloth_ptr = cloth_base.as_mut_ptr();
+        let orig_mirror_ptr = mirror_base.as_mut_ptr();
+
+        let mut globals = vec![
+            ShopGlobalStock {
+                shop_type_hash: SHOP_BARBERSHOP_MALE,
+                _pad0: 0,
+                items: orig_barber_ptr,
+                num_items: barber_base.len() as u16,
+                cap_items: barber_base.len() as u16,
+                _pad1: 0,
+            },
+            ShopGlobalStock {
+                shop_type_hash: SHOP_SALON_FEMALE,
+                _pad0: 0,
+                items: orig_salon_ptr,
+                num_items: salon_base.len() as u16,
+                cap_items: salon_base.len() as u16,
+                _pad1: 0,
+            },
+            ShopGlobalStock {
+                shop_type_hash: 0x9D28_EA9C, // Clothing Shop — must NEVER be touched
+                _pad0: 0,
+                items: orig_cloth_ptr,
+                num_items: cloth_base.len() as u16,
+                cap_items: cloth_base.len() as u16,
+                _pad1: 0,
+            },
+            ShopGlobalStock {
+                shop_type_hash: SHOP_MIRROR_MALE, // Safehouse Mirror — must NEVER be touched
+                _pad0: 0,
+                items: orig_mirror_ptr,
+                num_items: mirror_base.len() as u16,
+                cap_items: mirror_base.len() as u16,
+                _pad1: 0,
+            },
+        ];
+
+        let mut stores = vec![
+            ShopStoreOverride {
+                store_hash: 0x9A09_7AB9,
+                shop_type_hash: SHOP_BARBERSHOP_MALE,
+                added_items: barber_store1_add.as_mut_ptr(),
+                num_added: barber_store1_add.len() as u16,
+                cap_added: barber_store1_add.len() as u16,
+                _pad1: 0,
+                excluded_items: barber_store1_excl.as_mut_ptr(),
+                num_excluded: barber_store1_excl.len() as u16,
+                cap_excluded: barber_store1_excl.len() as u16,
+                _pad2: 0,
+            },
+            ShopStoreOverride {
+                store_hash: 0xBB62_3326,
+                shop_type_hash: SHOP_BARBERSHOP_MALE,
+                added_items: barber_store2_add.as_mut_ptr(),
+                num_added: barber_store2_add.len() as u16,
+                cap_added: barber_store2_add.len() as u16,
+                _pad1: 0,
+                excluded_items: std::ptr::null_mut(),
+                num_excluded: 0,
+                cap_excluded: 0,
+                _pad2: 0,
+            },
+            ShopStoreOverride {
+                store_hash: 0xEA39_64AC,
+                shop_type_hash: SHOP_SALON_FEMALE,
+                added_items: salon_store1_add.as_mut_ptr(),
+                num_added: salon_store1_add.len() as u16,
+                cap_added: salon_store1_add.len() as u16,
+                _pad1: 0,
+                excluded_items: std::ptr::null_mut(),
+                num_excluded: 0,
+                cap_excluded: 0,
+                _pad2: 0,
+            },
+            ShopStoreOverride {
+                store_hash: 0x64C9_E6B1,
+                shop_type_hash: 0x9D28_EA9C, // Clothing store — must NEVER be touched
+                added_items: cloth_store1_add.as_mut_ptr(),
+                num_added: cloth_store1_add.len() as u16,
+                cap_added: cloth_store1_add.len() as u16,
+                _pad1: 0,
+                excluded_items: cloth_store1_excl.as_mut_ptr(),
+                num_excluded: cloth_store1_excl.len() as u16,
+                cap_excluded: cloth_store1_excl.len() as u16,
+                _pad2: 0,
+            },
+        ];
+
+        let mut st = SalonCatalogState::new();
+        let sig = 0x1234_5678_9ABC_DEF0u64;
+
+        // 1. Starting OFF makes zero mutations.
+        assert!(
+            sync_tables_in_state(
+                &mut st,
+                sig,
+                globals.as_mut_ptr() as usize,
+                globals.len(),
+                stores.as_mut_ptr() as usize,
+                stores.len(),
+                false,
+            )
+            .is_none()
+        );
+        assert_eq!(globals[0].items, orig_barber_ptr);
+        assert_eq!(globals[0].num_items, 2);
+        assert_eq!(stores[0].num_excluded, 1);
+        assert!(st.orig_global_stocks.is_empty());
+
+        // 2. Turning ON promotes all matching store exclusives and clears matching exclusions.
+        let msg_on = sync_tables_in_state(
+            &mut st,
+            sig,
+            globals.as_mut_ptr() as usize,
+            globals.len(),
+            stores.as_mut_ptr() as usize,
+            stores.len(),
+            true,
+        );
+        assert!(msg_on.is_some());
+        assert_eq!(globals[0].num_items, 5); // 2 base + 3 unique exclusives
+        let barber_merged =
+            unsafe { std::slice::from_raw_parts(globals[0].items, globals[0].num_items as usize) };
+        assert_eq!(
+            barber_merged,
+            &[
+                [0x1001, tab],
+                [0x1002, tab],
+                [0x1010, tab],
+                [0x1011, tab],
+                [0x1020, tab],
+            ]
+        );
+        assert_eq!(globals[1].num_items, 2); // 1 base + 1 exclusive
+        assert_eq!(stores[0].num_excluded, 0); // barber exclusion cleared while ON
+        assert_eq!(stores[0].num_added, 2); // per-store added_items untouched
+        // Non-salon Clothing Shop & Safehouse Mirror must remain 100% untouched!
+        assert_eq!(globals[2].items, orig_cloth_ptr);
+        assert_eq!(globals[2].num_items, 1);
+        assert_eq!(stores[3].num_excluded, 1);
+        assert_eq!(globals[3].items, orig_mirror_ptr);
+        assert_eq!(globals[3].num_items, 1);
+
+        let first_merged_ptr = globals[0].items;
+
+        // 3. Turning OFF restores every pointer, count, cap, and exclusion bit-for-bit!
+        let msg_off = sync_tables_in_state(
+            &mut st,
+            sig,
+            globals.as_mut_ptr() as usize,
+            globals.len(),
+            stores.as_mut_ptr() as usize,
+            stores.len(),
+            false,
+        );
+        assert!(msg_off.is_some());
+        assert_eq!(globals[0].items, orig_barber_ptr);
+        assert_eq!(globals[0].num_items, 2);
+        assert_eq!(globals[0].cap_items, 2);
+        assert_eq!(globals[1].items, orig_salon_ptr);
+        assert_eq!(globals[1].num_items, 1);
+        assert_eq!(stores[0].num_excluded, 1);
+        assert_eq!(stores[0].num_added, 2);
+
+        // 4. Toggling ON again reuses the cached buffer cleanly (zero extra heap leak).
+        assert!(
+            sync_tables_in_state(
+                &mut st,
+                sig,
+                globals.as_mut_ptr() as usize,
+                globals.len(),
+                stores.as_mut_ptr() as usize,
+                stores.len(),
+                true,
+            )
+            .is_some()
+        );
+        assert_eq!(globals[0].items, first_merged_ptr);
+        assert_eq!(globals[0].num_items, 5);
+        assert_eq!(stores[0].num_excluded, 0);
+
+        // 5. CatalogTree reload (`sig2 != sig`) clears stale backups without mutating old entries.
+        let sig2 = sig ^ 0xFF;
+        assert!(
+            sync_tables_in_state(
+                &mut st,
+                sig2,
+                globals.as_mut_ptr() as usize,
+                globals.len(),
+                stores.as_mut_ptr() as usize,
+                stores.len(),
+                false,
+            )
+            .is_none()
+        );
+        assert!(st.orig_global_stocks.is_empty());
+        assert!(!st.applied);
+    }
+
+    #[test]
+    fn launcher_root_resolves_vodka_and_larp_layouts() {
+        assert_eq!(
+            crate::rva::launcher_root_from_exe(Path::new(r"C:\Games\vodka-test\vodka.exe")),
+            Some(PathBuf::from(r"C:\Games\vodka-test"))
+        );
+        assert_eq!(
+            crate::rva::launcher_root_from_exe(Path::new(r"C:\Games\Larp\bin\larp.exe")),
+            Some(PathBuf::from(r"C:\Games\Larp"))
+        );
     }
 }

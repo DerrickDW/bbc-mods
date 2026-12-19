@@ -704,6 +704,8 @@ fn start_scene(
         penis_bend_deg,
         oral_mouth_open,
         oral_role,
+        contact_mode,
+        depth_limit_m,
         clips,
     ) = {
         let Ok(guard) = packs().lock() else { return false };
@@ -753,6 +755,8 @@ fn start_scene(
             stage.penis_bend_deg,
             stage.oral_mouth_open,
             stage.oral_role,
+            stage.contact_mode,
+            stage.depth_limit_m,
             stage.clip.actors.clone(),
         )
     };
@@ -776,6 +780,8 @@ fn start_scene(
         penis_bend_deg,
         oral_mouth_open,
         oral_role,
+        contact_mode,
+        depth_limit_m,
         car_constraint,
         false,
     ) {
@@ -1079,6 +1085,8 @@ fn switch_stage(delta: isize) {
         penis_bend_deg,
         oral_mouth_open,
         oral_role,
+        contact_mode,
+        depth_limit_m,
         clips,
     ) = {
         let Ok(guard) = packs().lock() else { return };
@@ -1106,6 +1114,8 @@ fn switch_stage(delta: isize) {
             st.penis_bend_deg,
             st.oral_mouth_open,
             st.oral_role,
+            st.contact_mode,
+            st.depth_limit_m,
             st.clip.actors.clone(),
         )
     };
@@ -1121,6 +1131,8 @@ fn switch_stage(delta: isize) {
         penis_bend_deg,
         oral_mouth_open,
         oral_role,
+        contact_mode,
+        depth_limit_m,
         car_constraint,
         true,
     ) {
@@ -1345,6 +1357,7 @@ fn tick_frame() {
             return;
         }
         skeleton::advance_clock(dt, speed);
+        camera::update_collision_probe();
         if skeleton::take_cabin_auto_dirty() {
             if let Some((ped0, pos0, yaw0)) = skeleton::actor_world_transform(0) {
                 undress::update_locked_target(ped0, pos0, yaw0);
@@ -1413,10 +1426,16 @@ fn tick_frame() {
     }
 
     let kb_move_held = foreground && active && !game_paused && keys.action_held(&binds, keybinds::Action::MoveMod);
-    let want_mouse = foreground
+    let pole_cam_orbit = foreground
+        && !active
+        && !game_paused
+        && !native_ui::is_modal_open()
+        && escort::is_pole_cam_active();
+    let want_mouse = (foreground
         && active
         && !game_paused
-        && ((camera::enabled() && camera::mode() == camera::CamMode::Orbit) || kb_move_held);
+        && ((camera::enabled() && camera::mode() == camera::CamMode::Orbit) || kb_move_held))
+        || pole_cam_orbit;
     mouse::set_capture(want_mouse);
 
     let fappages_book_visible = !active && !game_paused && fappages::wants_book_prompt();
@@ -1700,6 +1719,31 @@ fn tick_frame() {
                     if !escort::nudge_active_pole_dance(dxyz, dyaw, false) {
                         let _ = strip_club::nudge_active_lap_dance(dxyz, dyaw, false);
                     }
+                }
+            } else if pole_cam_orbit {
+                // Native `camScriptDirector` third-person pole camera orbit (Mouse + Wheel, Right Stick + LT/RT)
+                let (mdx, mdy, mwheel) = mouse::take_deltas();
+                let mut dyaw = 0.0f32;
+                let mut dpitch = 0.0f32;
+                let mut ddist = 0.0f32;
+                if mdx != 0 {
+                    dyaw += (mdx as f32) * 0.0042;
+                }
+                if mdy != 0 {
+                    dpitch += (mdy as f32) * 0.0034;
+                }
+                if mwheel != 0 {
+                    ddist -= (mwheel as f32 / 120.0) * 0.14;
+                }
+                if pad.connected() && !binds.any_action_mod_held(&pad) {
+                    let (rx, ry) = pad.right_stick();
+                    let (lt, rt) = pad.triggers();
+                    dyaw += rx * 2.1 * dt;
+                    dpitch += ry * 1.45 * dt;
+                    ddist += (lt - rt) * 1.2 * dt;
+                }
+                if dyaw != 0.0 || dpitch != 0.0 || ddist != 0.0 {
+                    escort::adjust_pole_cam_orbit(dyaw, dpitch, ddist);
                 }
             }
         }
@@ -2286,6 +2330,14 @@ fn register_switches() {
     });
     register(Switch {
         group: "Intimacy",
+        key: "intimacy.auto_size_align",
+        label: "Auto Size & Clip Alignment",
+        help: "Live VICBBE/OBody-aware torso/limb clearance, vaginal/oral shaft aiming, and anti-protrusion depth guard.",
+        get: skeleton::auto_size_align_enabled,
+        set: skeleton::set_auto_size_align_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
         key: "intimacy.scene_camera",
         label: "Scene Orbit & POV Camera",
         help: "Allow F6 / L1+R1 / LB+RB to cycle Free Orbit, Jason POV, Mandy POV, and Close-Up camera angles during scenes.",
@@ -2708,12 +2760,6 @@ pub fn install(base: usize) {
         ENABLED.store(true, Ordering::Relaxed);
     }
 
-    BASE.store(base, Ordering::Release);
-    if let Err(e) = verify_all_entries(base) {
-        tracing::warn!("intimacy: entry-byte check failed ({e}) — 0/3 hooks placed (different game build?)");
-        return;
-    }
-
     let hooks: &[(&str, usize, &[u8], usize, &AtomicUsize)] = &[
         (
             "crSkeleton::Update",
@@ -3025,23 +3071,32 @@ pub fn install(base: usize) {
         ),
     ];
 
-    let mut placed = 0usize;
     let total_hooks = hooks.len() + 2;
+    BASE.store(base, Ordering::Release);
+    if let Err(e) = verify_all_entries(base) {
+        tracing::warn!(
+            "intimacy: entry-byte check failed ({e}) — 0/{total_hooks} hooks placed (different game build?)"
+        );
+        return;
+    }
+
+    let mut placed = 0usize;
     for &(name, rva, entry, hook_fn, orig) in hooks {
         match bbc_mods::host::detour(base + rva, entry, hook_fn, orig) {
             Ok(()) => placed += 1,
             Err(e) => tracing::warn!("intimacy: failed to hook {name} (+{rva:#x}): {e}"),
         }
     }
-    match install_or_chain_detour(
+    let push_was_hooked = !rva::check_bytes(base + RVA_UI_SCRIPT_EVENT_PUSH, ENTRY_UI_SCRIPT_EVENT_PUSH);
+    match bbc_mods::host::detour(
         base + RVA_UI_SCRIPT_EVENT_PUSH,
         ENTRY_UI_SCRIPT_EVENT_PUSH,
         phone::hook_ui_script_event_push as *const () as usize,
         &phone::ORIG_UI_SCRIPT_EVENT_PUSH,
     ) {
-        Ok(chained) => {
+        Ok(()) => {
             placed += 1;
-            if chained {
+            if push_was_hooked {
                 tracing::info!("intimacy: chained UIScriptEventMgr::PushEvent (+{RVA_UI_SCRIPT_EVENT_PUSH:#x}) cleanly ahead of existing detour");
             }
         }
@@ -3082,72 +3137,6 @@ pub fn install(base: usize) {
         HAPTICS_NAMES[DS_HAPTICS_CHOICE.load(Ordering::Acquire)],
         DS_TRIGGERS_ON.load(Ordering::Acquire),
     );
-}
-
-/// Installs an inline detour on `target` if its entry bytes are pristine, OR chains cleanly onto an
-/// existing detour (such as `wardrobe.rs` on `UIScriptEventMgr::PushEvent`), supporting both:
-/// 1. `larp_loader::detour`'s 5-byte relative jump `E9 <rel32>` to a relay slot `[FF 25 00 00 00 00 <u64 hook>]`, and
-/// 2. an inline 14-byte `FF 25 00 00 00 00 <u64 hook>` jump directly at `target`.
-/// Saves the previous hook pointer into `original` and atomically replaces the 8-byte jump slot.
-/// Returns `Ok(true)` if chained onto an existing detour, `Ok(false)` if freshly detoured.
-fn install_or_chain_detour(
-    target: usize,
-    expected_entry: &[u8],
-    hook_fn: usize,
-    original: &AtomicUsize,
-) -> Result<bool, String> {
-    if rva::check_bytes(target, expected_entry) {
-        bbc_mods::host::detour(target, expected_entry, hook_fn, original)?;
-        return Ok(false);
-    }
-    const ABS_JMP: &[u8; 6] = &[0xFF, 0x25, 0x00, 0x00, 0x00, 0x00];
-    let jmp_site = if rva::check_bytes(target, ABS_JMP) {
-        target
-    } else if unsafe { rva::rd::<u8>(target) } == Some(0xE9) {
-        let rel32 = unsafe { rva::rd::<i32>(target + 1) }
-            .ok_or_else(|| format!("failed reading E9 rel32 at {target:#x}"))?;
-        let relay = (target + 5).wrapping_add_signed(rel32 as isize);
-        if !rva::is_valid_ptr(relay) || !rva::check_bytes(relay, ABS_JMP) {
-            return Err(format!("E9 relay {relay:#x} does not begin with FF 25 00 00 00 00"));
-        }
-        relay
-    } else {
-        return Err("target prologue matches neither expected bytes, E9 relay, nor FF 25 detour".to_owned());
-    };
-    let prev = unsafe { rva::rd::<usize>(jmp_site + 6) }.unwrap_or(0);
-    if !rva::is_valid_ptr(prev) {
-        return Err(format!("existing detour target {prev:#x} at {jmp_site:#x}+6 is invalid"));
-    }
-    original.store(prev, Ordering::Release);
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetCurrentProcess() -> *mut std::ffi::c_void;
-        fn VirtualProtect(
-            addr: *const std::ffi::c_void,
-            size: usize,
-            new_protect: u32,
-            old_protect: *mut u32,
-        ) -> i32;
-        fn FlushInstructionCache(
-            process: *mut std::ffi::c_void,
-            base: *const std::ffi::c_void,
-            size: usize,
-        ) -> i32;
-    }
-    const PAGE_EXECUTE_READWRITE: u32 = 0x40;
-    let slot = (jmp_site + 6) as *mut usize;
-    let mut old_prot: u32 = 0;
-    if unsafe { VirtualProtect(slot as *const _, std::mem::size_of::<usize>(), PAGE_EXECUTE_READWRITE, &mut old_prot) } == 0 {
-        return Err(format!("VirtualProtect failed at {jmp_site:#x}+6"));
-    }
-    unsafe {
-        std::ptr::write_volatile(slot, hook_fn);
-        let _ = FlushInstructionCache(GetCurrentProcess(), jmp_site as *const _, 14);
-        let mut ignored: u32 = 0;
-        let _ = VirtualProtect(slot as *const _, std::mem::size_of::<usize>(), old_prot, &mut ignored);
-    }
-    Ok(true)
 }
 
 #[cfg(test)]
@@ -3217,6 +3206,8 @@ mod anchor_filter_tests {
                     penis_bend_deg: 0.0,
                     oral_mouth_open: 0.0,
                     oral_role: crate::pack::OralRole::None,
+                    contact_mode: crate::pack::ContactMode::Vaginal,
+                    depth_limit_m: 0.145,
                     clip: crate::pack::PanimClip { fps: 30.0, frame_count: 1, duration: 0.0, looping: true, actors: Vec::new() },
                 })
                 .collect();

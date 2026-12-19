@@ -1,3 +1,132 @@
+## BBC Mods v0.7.58 + BBC Mod Manager v0.3.58 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.21 (Standalone `v0.1.19-wip`, Baked `.panim` Packs)
+- **Complete Non-Bed Animation Clipping, Alignment & Hand-Placement Polish (All 9 Non-Bed Packs — `79` Updated `.panim` Files):**
+  - Completed the full sequential motion-strip audit and smooth periodic `.panim` keyframe + rigid-body whole-loop alignment pass across all **9 remaining non-bed packs** (`crib_couch`, `lucia_furniture_pleasure`, `crib_chair`, `crib_table`, `lucia_table_pleasure`, `public_wall`, `lucia_wall_pleasure`, `car_front`, `car_rear` — completing all **14 / 14 packs** alongside the 5 locked Bed packs from `v0.7.54` / `v0.7.57`).
+  - **Couch Packs (`crib_couch`, `lucia_furniture_pleasure`):** Fixed penis belly poke-through and butt/thigh arm-slicing in `07_couch_clit_reverse_cg`; cleared hand-through-knee clipping in `02_sofa_cowgirl_slow` and `07_couch_sitting_slow`; seated floating shoulder/back/head hands cleanly onto skin in `08_couch_sofa_romantic`, `04_sofa_reverse_cg`, `03_sofa_cowgirl_fast`, and `01_couch_cunnilingus`; and resolved thigh/calf/wrist overlaps in `02_couch_romantic_kiss`, `09_couch_sideways`, and `10_couch_lap_ride`.
+  - **Chair Pack (`crib_chair`):** Eliminated self hand/forearm-through-thigh clipping in `01_chair_oral_sit` and `02_chair_deepthroat`; cleared back-in-chest and shin-through-thigh overlap in `07_chair_reverse_cg`; cleared forearm-in-torso clipping and reduced seated thigh overlap in `04_chair_cowgirl` and `05_chair_cg_lean_back`; and cleared shin-through-shin clipping in `08_chair_bent_over`.
+  - **Table & Counter Packs (`crib_table`, `lucia_table_pleasure`):** Fixed forearm-through-thigh slicing in `02_table_fingering`, self hand-through-head clipping in `04_table_cunnilingus_fng`, head-in-groin/thigh clipping in `03_table_cunnilingus` and `05_table_edge_cunnilingus`, and heavy torso/butt/thigh overlap in `07_table_leg_up` and `06_table_romantic_miss`.
+  - **Wall Packs (`public_wall`, `lucia_wall_pleasure`):** Eliminated torso/pelvis arm-slicing in `02_wall_clit_tease` and `03_wall_fingering`; seated both floating hands onto her hips/thighs and cleared deep head burial in `04_wall_cunnilingus`; cleared forearm-through-shin slicing in `06_wall_seduction_kiss`; and reduced torso/butt/thigh overlap in `01_wall_kiss_breasts`, `08_wall_kneeling`, and `12_wall_seduction`.
+  - **Car Packs (`car_front`, `car_rear`):** Cleared back-in-chest and shin-in-thigh overlap in `08_car_front_reverse_cg`; cleared hand-in-knee/calf clipping in `06_car_rear_sit_close`, `03_car_rear_cowgirl`, and `04_car_rear_low_ride`; cleared hand/wrist mashing in `07_car_rear_sideways`; and reduced seated thigh/torso overlap in `06_car_front_cowgirl` and `07_car_front_lean_back`.
+  - **Live-verified in-game** on **VODKA** across all 14 animation packs.
+
+### BBC Mod Manager v0.3.58
+- Updated built-in catalog (`v0.7.58`) and universal DLL + baked `.panim` bundle for **VISF v0.1.21** (`v0.1.19-wip`).
+
+---
+
+## BBC Mods v0.7.57 + BBC Mod Manager v0.3.57 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.20 (Standalone `v0.1.18-wip`, Baked `.panim` Packs)
+- **Bed Pack Animation Clipping, Hand-Placement & Oral/Fingering Polish (`124` Updated `.panim` Files):**
+  - Completed a full per-stage visual audit and smooth periodic `.panim` keyframe refinement pass across the **4 remaining Bed packs** (`billyy_extended`, `crib_bed_extra`, `lucia_femdom_riding`, `lucia_pleasure_bed` — 44 stages, alongside locked `mandy_bedroom_core` for all 5 Bed packs) plus updated exact-mesh keyframe passes across the other 9 packs.
+  - **Fingering & Clit-Rub Placement (`lucia_pleasure_bed`):** Re-targeted active fingering/clit hands onto the real `sixng-core` vulva/clit skin surface with an outward knuckle guard — fixing pubic-bone/belly stabbing in `04_romantic_fingering` and `05_deep_fingering`, off-target thigh drift in `13_spooning_clit_rub`, and clit/breast hand placement in `02_foreplay_clit_caress`, while fixing belly poke-through in `07_cunnilingus_clit`, `08_kneel_cunnilingus_slow`, and `09_kneel_cunnilingus_deep`.
+  - **BJ + Handjob & Sideways Oral Alignment (`billyy_extended`):** Fixed `06_laying_oral` sideways cheek poke-through via smooth periodic neck/head alignment, wrapped the female curled left hand directly onto the base/mid shaft instead of gripping empty air, and seated Jason's left hand onto her head.
+  - **Shin/Leg Gripping, Hovering Hands & Thigh Pass-Through (`billyy_extended`, `lucia_femdom_riding`, `crib_bed_extra`):** Added C-cup finger-bone calf wrapping so both hands hold Jason's calves cleanly in `08_amazon` and `11_amazon_press_fast`; added wrist contact-flatten + hover-hand snap so Jason's hands rest on her upper back/shoulders and Valeria's brace hand sits flush on his thigh in `05_sixty_nine`; cleared the prone thigh forearm pass-through in `02_side_by_side`; and refined `09_bedtime_slow` / `10_bedtime_fast`.
+- **Honest WIP Note — Further Refinement Still Needed:**
+  - **Some animations still need further refinement.** Minor edge cases remain in a few bed clips (e.g. brief rear-angle elbow overlap in `05_sixty_nine` and minor residual contact tweaks), and the **9 non-bed packs** (`crib_couch`, `lucia_furniture_pleasure`, `crib_chair`, `crib_table`, `lucia_table_pleasure`, `public_wall`, `lucia_wall_pleasure`, `car_front`, `car_rear`) have received the improved automated exact-mesh keyframe bake but have **not** yet had their individual stage-by-stage visual audit and hand-placement pass. Those will continue to be refined in upcoming updates.
+
+### BBC Mod Manager v0.3.57
+- Updated built-in catalog (`v0.7.57`) and universal DLL + baked `.panim` bundle for **VISF v0.1.20** (`v0.1.18-wip`).
+
+---
+
+## BBC Mods v0.7.56 + BBC Mod Manager v0.3.56 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.19 & Universal Payload (`bbc_mods.dll`)
+- **Fixed VISF Aborting Hook Installation (`0/46` Hooks) When Another Launcher or Mod Already Detoured a Shared Function (Fixes `VISF#17`, `VISF#22`, `VISF#25`):**
+  - Updated `verify_all_entries`, `verify_prompt_prologues`, and `vehicle_num_seats` to accept recognized external detours on shared game functions — such as **`ReqApply` (`+0x27782f0`)** hooked by standalone character-swap / Vicki mods in `mods\` or **`Native::GET_GAME_TIMER` (`+0x3e85810`)** hooked by `larp-amd` (`route.rs`) and third-party native-hook plugins — and chain cleanly instead of aborting all 46 VISF hooks, while keeping a `>= 50%` pristine-entry build-identity guardrail and logging `found=[..]` vs `expected=[..]` bytes on real mismatches.
+  - Expanded universal loader external-detour chaining (`payload/src/larp_loader.rs`) with `FF 25 [rip+disp32]` indirect-jump chaining (without mutating the external pointer slot), `EB F9` hotpatch chaining, and `PAGE_GUARD | PAGE_NOACCESS` memory-query safety alongside existing `E9`, `FF 25 [rip+0]`, and `mov rax; jmp rax` chaining.
+  - Unified `UIScriptEventMgr::PushEvent` onto the shared `bbc_mods::host::detour` chain path and fixed the hook-abort log total (`0/46`).
+  - Unit-tested and live-verified in-game on **VODKA** both clean and with simulated pre-hooks on `Native::GET_GAME_TIMER` and `ReqApply`.
+
+### BBC Mod Manager v0.3.56
+- Updated built-in catalog (`v0.7.56`) and universal DLL bundle for **VISF v0.1.19**.
+
+---
+
+## BBC Mods v0.7.55 + BBC Mod Manager v0.3.55 — Patch Notes
+
+### VI CBBE — Body Studio & VI OBody v1.4.4 (`mods/vi_body.dll`)
+- **Fixed Safehouse Wardrobe Outfit Saving Locked (`"Current outfit can't be saved"` / Padlock `🔒`, Fixes `#62`):**
+  - Separated the injected `OUTFITS -> Naked` (`0xBEBE_90A0`) catalog node onto its own dedicated standard-clothing (`0x04D4_C7F4`) non-worn item buffer instead of sharing `Body Studio`'s multi-tab clothing & accessory pool.
+  - Hooked `GET_CATALOG_ITEMS` (`0x143E9B7A0`) and `GET_CATALOG_ITEMS_BY_HASH` (`0x143E9BF10`) to live-filter `OUTFITS -> Naked` against all currently worn pieces/variants on both the player ped and Wardrobe preview clone, fixing outfit saving on both Jason and Lucia when wearing tops, bottoms, shoes, and any accessories (hats, glasses, necklaces, earrings, watches, bracelets).
+- **Fixed Wardrobe Grooming & Skin Tone Persistence:**
+  - Restricted Body Studio `put_pieces_atomic` writes during active Safehouse Wardrobe sessions strictly to the onscreen Wardrobe preview clone ped (`ped != player_ped`), syncing committed edits to `player_ped` cleanly on Wardrobe exit so `ShopController` / `OUTFIT_TBL` never desyncs when saving outfits.
+  - Added `IsBodySlot` (`0x1411D6060`) Wardrobe grooming guard & post-Wardrobe sync so hair, Clean Shaven, makeup, and skin tone persist cleanly across clothing edits and save/load transitions.
+
+### Salon Plus v0.1.2 (`mods/salon_plus.dll`)
+- **Fixed Hair Reverting After Save & Load + Preview-Only Wardrobe Protection:**
+  - Fixed `is_shop_menu_active()` to use the verified 3-arg `UIApp::IsActive` (`0x14006E5D0`) signature `(entries, count, app_hash)` so exiting Wardrobe via Back/Esc no longer leaves `SHOP_MENU` latched open.
+  - Added `last_player_ped` respawn tracking so loading a saved game never mistakes the newly spawned ped's default hair for a live Body Studio edit and immediately restores saved salon/Body Studio hairstyles onto the loaded character.
+  - Scoped live in-Wardrobe grooming restores strictly to the onscreen preview clone ped while keeping `player_ped` untouched until Wardrobe closes.
+
+### BBC Mod Manager v0.3.55
+- Updated built-in catalog (`v0.7.55`) and universal DLL bundle for **VI CBBE v1.4.4** and **Salon Plus v0.1.2**.
+
+---
+
+## BBC Mods v0.7.54 + BBC Mod Manager v0.3.54 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.18 (`bbc_mods.dll` + Baked `.panim` Packs)
+- **Animation Clipping & Hand-Placement Polish (Keyframes + Live Alignment):**
+  - Baked smooth, periodic, loop-safe `.panim` keyframe adjustments across all `14` packs (`135` stages), with full per-stage clipping and hand-placement refinement focused on **`mandy_bedroom_core`** (eliminating self wrist-through-shin/ankle clipping in `04_missionary_fast` and `02_kneel_oral`, fixing hip/thumb hand placement in `08_doggystyle_slow` and `09_doggystyle_fast`, keeping hands at hip height in `06_cowgirl`, reducing foot-on-bicep clipping in `07_reverse_cowgirl`, refining upper-back/shoulder hand placement in `01_kiss_foreplay`, and improving leg/hand cradling in `10_spooning` and `11_standing_face`).
+  - Calibrated oral shaft lock to the exact measured `sixng-core` lip midpoint (`(-0.019, +0.098, 0.0)` in `SKEL_Head`) so kneeling oral aligns centered on the lips instead of drifting into the cheek/nose.
+  - Added contact-preserving VI CBBE / OBody body-morph separation caps (`Oral 1.2 cm`, `Vaginal/Anal 3.2 cm`, `Foreplay 4.0 cm`, `Straddle Z 2.8 cm`), distal penis depth/tuck clamping, smooth `WorldProbe` scene camera wall/furniture collision clamping, wall/car-side back-plane clearance, and a Pause Menu toggle (**Auto Size & Clip Alignment**), while removing aggressive per-frame arm/leg flinging so baked keyframes play smoothly with zero shoulder twisting.
+  - Fixed dance/twerk task clearing crash by moving dispatch onto the `scrThread::UpdateAll` (`tid == 0`) barrier (Fixes `#63`).
+- **Honest WIP Note — Remaining Animation Packs Still To Be Polished:**
+  - **Not all animation packs and clipping / hand misplacement issues are fixed yet.** While `mandy_bedroom_core` received full per-stage refinement and all 14 packs received an initial smooth baseline keyframe pass, several other packs (extra bed, couch, chair, table, car, wall, and Lucia packs) have **not** yet been individually audited and polished per stage and can still show clipping or hand misplacement. Those remaining packs will be tackled in follow-up updates.
+
+### Salon Plus v0.1.1 (`mods/salon_plus.dll`)
+- Fixed salon exclusive unlock & restoration using native `CShopGlobalStock` & `CShopStoreOverride` (Fixes `#58`).
+
+### BBC Mod Manager v0.3.54
+- Updated built-in catalog (`v0.7.54`) and universal DLL + baked `.panim` bundle for **VISF v0.1.18** and **Salon Plus v0.1.1**.
+
+---
+
+## BBC Mods v0.7.53 + BBC Mod Manager v0.3.53 — Patch Notes
+
+### VI CBBE — Body Studio & VI OBody v1.4.3 (`mods/vi_body.dll`)
+- **Fixed Eye Color Swapping (Procedural Eye Override + Variation Cache Bypass):**
+  - Hooked `SubmitPedEyes` (`0x0512_8FF0`) to clear the per-ped `t136` procedural eye preset index (`v49 = -1`) for tracked story protagonists whenever a non-Default `EyeColor` is selected, preventing Jason's stock procedural blue preset (`0xa1c395d3`) from overriding `diffusetex` while preserving full native corneal refraction, pupil dilation, sclera tinting, and instant revert to `Default`.
+  - Salted `HashVariationItems` (`0x01C7_5040`) deterministically on appearance/hair changes so `ResolvePieceAssets` and `BindCompTextures` always stream and bind the selected iris texture cleanly.
+- **Separated Jason Chest Hair & Arm Hair:**
+  - Added independent **`Chest Hair`** and **`Arm Hair`** toggles on Jason driven natively on GPU via `GetHairCutMask` (`0x0556_7FB0`) using disjoint verified `SLOT_BODYUPPERS` subgroup masks so you can keep chest hair without arm hair or arm hair without chest hair without touching armpit strands.
+- **Fixed Skin Tone Persistence & Save-Reload Safety:**
+  - Persisted selected `SLOT_SKINTONE` across clothing changes, outfit swaps, and save reloads with a post-spawn settle delay to prevent overlapping async ped compose crashes on save load.
+- **Unlocked Unisex Makeup for Jason, `Clear All Makeup` & Jason Clean Shaven:**
+  - Unlocked full mix-and-match makeup options (eyeshadow, eyeliner, foundation, blush, lipstick, lip gloss, lip liner) on Jason alongside Lucia, Mandy, and Vicki.
+  - Added a 1-click **`Clear All Makeup`** option for both male and female characters and fixed **`Clean Shaven`** on Jason so beards/stubble remove completely.
+- **Fixed Cellulite/Stretchmarks Separation & Male / Dark-Skin Tanlines:**
+  - Separated Cellulite and Stretchmarks onto pure single-layer Mode-6 presets so adjusting stretchmarks no longer forces cellulite to 100%.
+  - Added verified male-only tanline & sunburn silhouettes for Jason and calibrated Mode-4 melanin contrast for dark skin tones.
+
+### BBC Mod Manager v0.3.53
+- Updated built-in catalog (`v0.7.53`) and universal DLL bundle for **VI CBBE v1.4.3**.
+
+---
+
+## BBC Mods v0.7.52 + BBC Mod Manager v0.3.52 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.17 (`bbc_mods.dll`)
+- **Native Stripper Pole Dance Overhaul (13 Verified Native Moves + Lucia's Own Pole Practice):**
+  - Replaced legacy misaligned pole animations with **13 native GTA 6 stripper pole moves** (`scripted@businesses@strip_club@joh@pole_dancer`, `club_joh_vip_pole_dancer`, `delights@pole_dancer`, `ambient@scenarios@prop@stripperpole`) anchored natively via `TASK_SCRIPTED_ANIMATION` (`ANIM_FLAG_EXTRACT_INITIAL_OFFSET` + clip mover extraction) so hands, legs, and feet grip the brass pole cleanly with zero clipping or floating.
+  - Added **Lucia's native pole-practice routine** (`scripted@safehouse@vig@ch3@ig1_stripper_pole_interaction` / `pole_dance_practice_lucia`) with exact triangulated scene-origin pole alignment working on both apartment poles and Jack of Hearts club stages.
+- **Native `camScriptDirector` Third-Person Pole Orbit Camera:**
+  - Added a dedicated native `DEFAULT_SCRIPTED_CAMERA` (`0x0192_86A9`) third-person orbit camera during pole dancing, preventing `camFollowPedCamera` / `camCollision` from zooming in on low nightclub stage canopies or triggering near-camera ped alpha flashing during high pole climbs.
+  - Initializes smoothly at your current viewing angle and natural indoor third-person distance (`1.55–1.95 m`, `44°–48°` FOV), supports 360° orbit + zoom on **Controller** (Right Stick + `LT`/`RT`) and **KB+M** (Mouse + Scroll Wheel), clamps cleanly below overhead canopies while stepping past brass poles, yields on First-Person toggle, and eases back cleanly on dismount.
+- **Safehouse Furniture Prompts Toggle (#53):**
+  - Added a Pause Menu toggle under **Mod Settings → VISF** to enable/disable apartment & safehouse furniture prompts.
+
+### VI CBBE — Body Studio & VI OBody (`mods/vi_body.dll`)
+- Synced armpit hair apply/visibility/arms-up preview and distinct **Natural** vs **Full Thick Bush** pubic hair styles (`VICBBE 130317b`).
+
+### BBC Mod Manager v0.3.52
+- Updated built-in catalog (`v0.7.52`) and universal DLL bundle for **VISF v0.1.17**.
+
+---
+
 ## BBC Mods v0.7.51 + BBC Mod Manager v0.3.51 — Patch Notes
 
 ### VI CBBE — Body Studio & VI OBody v1.4.2 (`mods/vi_body.dll`)

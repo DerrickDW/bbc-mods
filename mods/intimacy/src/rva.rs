@@ -85,6 +85,29 @@ pub const ENTRY_SECMO_INIT_NODE_FLAGS: &[u8] =
 pub const RVA_PROPAGATE_FRAME: usize = 0x00F5_1CB0;
 pub const ENTRY_PROPAGATE_FRAME: &[u8] = &[0x56, 0x57, 0x48, 0x81, 0xEC, 0xF8, 0x00, 0x00, 0x00];
 
+/// `TryGetViewModeController() -> ctl` (`0x145073C20`, verified in `first-person/src/lib.rs`).
+/// `[ctl + 0x98]` (`u32`) = cam mode (`0` third person, `1` cinematic, `2` native first person);
+/// `[ctl + 0xD9]` (`u8`) = `1` when 4th-slot `first-person` mod view is active.
+pub const RVA_TRY_GET_VIEW_MODE_CTL: usize = 0x0507_3C20;
+pub const ENTRY_TRY_GET_VIEW_MODE_CTL: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0xA7, 0x00, 0x00, 0x00, 0x84, 0xC0];
+
+/// Native `camGameplayDirector*` global (`0x1499FECE8`, verified in `first-person/src/lib.rs` & `chainsaw/src/rva.rs`).
+pub const RVA_CAM_GAMEPLAY_DIRECTOR: usize = 0x099F_ECE8;
+/// Native `camScriptDirector` & `DEFAULT_SCRIPTED_CAMERA` (`0x0192_86A9`) RVAs
+/// (verified against 1.0.2.1 `game_scarlett_master.exe` in `vi-body/src/wardrobe_cam.rs`).
+pub const RVA_GET_SCRIPT_DIRECTOR: usize = 0x04EE_7630;
+pub const RVA_CAM_CREATE: usize = 0x05A7_34C0;
+pub const RVA_CAM_DEACTIVATE: usize = 0x05A7_3450;
+pub const RVA_DOES_CAM_EXIST: usize = 0x03CE_3B70;
+pub const RVA_SET_CAM_COORD: usize = 0x05DA_D4B0;
+pub const RVA_SET_CAM_FOV: usize = 0x05DA_D420;
+pub const RVA_SET_CAM_NEAR_CLIP: usize = 0x03CD_E840;
+pub const RVA_POINT_CAM_AT_COORD: usize = 0x03CE_0260;
+pub const RVA_SET_CAM_ACTIVE: usize = 0x03CD_EA40;
+pub const RVA_RENDER_SCRIPT_CAMS: usize = 0x05B7_EB50;
+pub const CAM_META_DEFAULT_SCRIPTED: u32 = 0x0192_86A9;
+
 /// `aud_speech_line_play_q(line, params) -> u64` (`0x141AA9BB0`).
 pub const RVA_AUD_SPEECH_PLAY: usize = 0x01AA_9BB0;
 pub const ENTRY_AUD_SPEECH_PLAY: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55];
@@ -626,8 +649,17 @@ pub const ENTRY_CAM_IS_FADED_IN: &[u8] = &[0x48, 0x83, 0xEC, 0x28, 0xE8, 0x37, 0
 pub const RVA_CLEAR_PED_TASKS_IMM: usize = 0x04AA_4B50;
 pub const ENTRY_CLEAR_PED_TASKS_IMM: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40];
 
-/// Real `TASK::CLEAR_PED_TASKS` inner (`0x1444F75D0`, wrapper `0x1444BD4D0`, takes `CPed*` directly):
-/// calls `0x145C79E80(ped, 0, 1)` (`CPedIntelligence` task-tree clear) + `0x141C97AE0(eventGroup, -1)`.
+/// Real `TASK::CLEAR_PED_TASKS` inner (`0x1444F74C0`, wrapper `0x1444BD540`, hash `0x73B08EDD443F0130`):
+/// `(ped_ref16: *const EntityRef16, clear_non_temp_events: u8, clear_primary: u8, clear_secondary: u8, reset_motion: u8)`
+/// calls `0x145C79E80(ped, clear_primary, clear_secondary)` (graceful `MakeAbortable` + task quit without
+/// freeing `CTask*` mid-update), optionally clears non-temp events (`0x1409C4A90`) and resets locomotion
+/// desired speed (`0x145419180`), and clears event group (`0x141C97AE0`).
+pub const RVA_CLEAR_PED_TASKS_PRIMARY: usize = 0x044F_74C0;
+pub const ENTRY_CLEAR_PED_TASKS_PRIMARY: &[u8] =
+    &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x8B];
+
+/// `TASK::CLEAR_PED_SECONDARY_TASK` inner (`0x1444F75D0`, wrapper `0x1444BD4D0`, hash `0x06DF28F8E8931309`,
+/// takes `CPed*` directly): calls `0x145C79E80(ped, 0, 1)` (secondary task tree only) + `0x141C97AE0(eventGroup, -1)`.
 pub const RVA_CLEAR_PED_TASKS: usize = 0x044F_75D0;
 pub const ENTRY_CLEAR_PED_TASKS: &[u8] =
     &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x85, 0xC9, 0x74, 0x3E, 0x48, 0x89];
@@ -891,6 +923,9 @@ pub const TASK_ID_ENTER_VEHICLE: u32 = 0x30;
 /// Verified `CTaskVehicleGoToPointWithAvoidanceAutomobile` script task ID passed to `GiveVehicleDriveTask`
 /// (`0x145C3A770: mov dword ptr [rsp + 0x30], 0xcd`) and polled via `GET_SCRIPT_TASK_STATUS(ped, 0xCD)` (`0x044F_5070`).
 pub const TASK_ID_VEHICLE_DRIVE_TO_COORD: u32 = 0xCD;
+/// Verified `CTaskScriptedAnimation` script task ID passed to `GivePedTask` inside `TASK::TASK_SCRIPTED_ANIMATION`
+/// (`0x1444F2D54: mov r8d, 0x97`) and polled via `GET_SCRIPT_TASK_STATUS(ped, 0x97)`.
+pub const TASK_ID_SCRIPTED_ANIM: u32 = 0x97;
 /// Verified `TASK::GET_SCRIPT_TASK_STATUS(const EntityRef16* ped_ref, u32 script_task_id) -> i32`
 /// (`0x1444F5070`, wrapper `0x1444BF470`, hash `0x79CD772A880E4147`).
 /// Returns `0` (Waiting) or `1` (Performing) while active, `7` when finished/not running.
@@ -1076,9 +1111,27 @@ pub const ENTRY_REMOVE_ANIM_DICT: &[u8] =
 pub const RVA_GET_ANIM_CLIP: usize = 0x0139_6220;
 pub const ENTRY_GET_ANIM_CLIP: &[u8] =
     &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x40];
+/// Verified `crClip::GetInitialTransform(Mat34V* out, crClip* clip, f32 phase, u8 include_mover)`
+/// (`0x1408248E0`, called by `CTaskScriptedAnimation` at `0x144A3E256` when `AF_EXTRACT_INITIAL_OFFSET` is set).
+pub const RVA_CLIP_GET_INITIAL_TRANSFORM: usize = 0x0082_48E0;
+pub const ENTRY_CLIP_GET_INITIAL_TRANSFORM: &[u8] =
+    &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0xC5, 0xF8, 0x29];
 pub const RVA_TASK_SCRIPTED_ANIM: usize = 0x044F_2930;
 pub const ENTRY_TASK_SCRIPTED_ANIM: &[u8] =
     &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57];
+
+/// Verified `CTaskScriptedAnimation` `flags1` bits (`params.raw[0x38]` -> `[CTaskScriptedAnimation + 0x500]`,
+/// verified directly from `0x144A3BFE6`, `0x144A3DFF1`, `0x144A3E574`, `0x144A3E66D` on 1.0.2.1):
+pub const ANIM_FLAG_LOOPING: u64 = 1 << 0;
+pub const ANIM_FLAG_HOLD_LAST_FRAME: u64 = 1 << 1;
+pub const ANIM_FLAG_NOT_INTERRUPTABLE: u64 = 1 << 3;
+/// Enables kinematic physics override & per-frame ped push-out reset flags (`[ped_reset+0x220]` / `+0x234 |= 0x10000000`).
+pub const ANIM_FLAG_OVERRIDE_PHYSICS: u64 = 1 << 8;
+/// Extracts the clip's authored initial mover offset via `crClip::GetInitialTransform` (`0x0082_48E0`)
+/// and composes it with `initial_pos` / `initial_rot` (`scene_origin * clip_initial_mover`).
+pub const ANIM_FLAG_EXTRACT_INITIAL_OFFSET: u64 = 1 << 11;
+/// Sets kinematic physics ped reset flag (`[ped_reset+0x237] |= 0x10`).
+pub const ANIM_FLAG_USE_KINEMATIC_PHYSICS: u64 = 1 << 15;
 
 /// Verified native bottom-center Mission Objectives (`uiObjectivesDataProvider`, live-proven in `mod-burglary`).
 pub const RVA_OBJ_PROVIDER_PTR: usize = 0x09E2_4DE8;
@@ -1315,6 +1368,153 @@ pub fn check_bytes(addr: usize, expected: &[u8]) -> bool {
     slice == expected
 }
 
+fn is_committed_exec(addr: usize, len: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
+        PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
+    };
+    const EXEC_MASK: u32 =
+        PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    let Some(end) = addr.checked_add(len) else {
+        return false;
+    };
+    if !is_valid_ptr(addr) {
+        return false;
+    }
+    let mut mbi = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
+    let got = unsafe {
+        VirtualQuery(
+            addr as *const std::ffi::c_void,
+            mbi.as_mut_ptr(),
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    if got == 0 {
+        return false;
+    }
+    let mbi = unsafe { mbi.assume_init() };
+    let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
+    mbi.State == MEM_COMMIT
+        && (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0
+        && (mbi.Protect & EXEC_MASK) != 0
+        && region_end >= end
+}
+
+fn is_committed_read(addr: usize, len: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
+        PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE,
+        PAGE_WRITECOPY, VirtualQuery,
+    };
+    const READ_MASK: u32 = PAGE_READONLY
+        | PAGE_READWRITE
+        | PAGE_WRITECOPY
+        | PAGE_EXECUTE_READ
+        | PAGE_EXECUTE_READWRITE
+        | PAGE_EXECUTE_WRITECOPY;
+    let Some(end) = addr.checked_add(len) else {
+        return false;
+    };
+    if !is_valid_ptr(addr) {
+        return false;
+    }
+    let mut mbi = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
+    let got = unsafe {
+        VirtualQuery(
+            addr as *const std::ffi::c_void,
+            mbi.as_mut_ptr(),
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    if got == 0 {
+        return false;
+    }
+    let mbi = unsafe { mbi.assume_init() };
+    let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
+    mbi.State == MEM_COMMIT
+        && (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0
+        && (mbi.Protect & READ_MASK) != 0
+        && region_end >= end
+}
+
+/// Detects whether `addr` already holds a valid external detour placed by another mod or launcher
+/// (e.g. `protagonist-swap-mod` on `ReqApply`, or `larp-amd` / `PalmHook` / `Viper` / `x3GPS` on
+/// `Native::GET_GAME_TIMER`) so `verify_all_entries` accepts it and `bbc_mods::host::detour` can
+/// chain cleanly ahead of it instead of aborting VISF initialization.
+pub fn detect_external_detour_kind(addr: usize) -> Option<(&'static str, usize)> {
+    const ABS_JMP: [u8; 6] = [0xFF, 0x25, 0, 0, 0, 0];
+    if !is_committed_exec(addr, 5) {
+        return None;
+    }
+    let cur5 = unsafe { std::slice::from_raw_parts(addr as *const u8, 5) };
+    // 1) 5-byte `E9 <rel32>` jump to committed executable memory.
+    if cur5[0] == 0xE9 {
+        let rel = i32::from_le_bytes([cur5[1], cur5[2], cur5[3], cur5[4]]);
+        let dest = (addr + 5).wrapping_add_signed(rel as isize);
+        if dest == addr || !is_committed_exec(dest, 1) {
+            return None;
+        }
+        if is_committed_exec(dest, 14) {
+            let hdr = unsafe { std::slice::from_raw_parts(dest as *const u8, 14) };
+            if hdr[0..6] == ABS_JMP {
+                let inner = u64::from_le_bytes(hdr[6..14].try_into().ok()?) as usize;
+                if inner == dest || !is_committed_exec(inner, 1) {
+                    return None;
+                }
+            }
+        }
+        return Some(("E9 rel32", dest));
+    }
+    // 2) `FF 25 00 00 00 00 <u64>` (14-byte abs indirect) or `FF 25 <rip32>` (6-byte RIP indirect).
+    if cur5[0] == 0xFF && cur5[1] == 0x25 && is_committed_exec(addr, 6) {
+        let cur6 = unsafe { std::slice::from_raw_parts(addr as *const u8, 6) };
+        let disp = i32::from_le_bytes([cur6[2], cur6[3], cur6[4], cur6[5]]);
+        if disp == 0 {
+            if is_committed_exec(addr, 14) {
+                let cur14 = unsafe { std::slice::from_raw_parts(addr as *const u8, 14) };
+                let dest = u64::from_le_bytes(cur14[6..14].try_into().ok()?) as usize;
+                if dest != addr && is_committed_exec(dest, 1) {
+                    return Some(("FF25 abs", dest));
+                }
+            }
+        } else {
+            let slot_addr = (addr + 6).wrapping_add_signed(disp as isize);
+            if is_committed_read(slot_addr, 8) {
+                let dest = unsafe { (slot_addr as *const u64).read_unaligned() } as usize;
+                if dest != addr && is_committed_exec(dest, 1) {
+                    return Some(("FF25 rip", dest));
+                }
+            }
+        }
+    }
+    // 3) 12-byte `48 B8 <u64> FF E0` (`mov rax, imm64; jmp rax`).
+    if cur5[0] == 0x48 && cur5[1] == 0xB8 && is_committed_exec(addr, 12) {
+        let cur12 = unsafe { std::slice::from_raw_parts(addr as *const u8, 12) };
+        if cur12[10] == 0xFF && cur12[11] == 0xE0 {
+            let dest = u64::from_le_bytes(cur12[2..10].try_into().ok()?) as usize;
+            if dest != addr && is_committed_exec(dest, 1) {
+                return Some(("mov rax; jmp rax", dest));
+            }
+        }
+    }
+    // 4) 2-byte `EB F9` hotpatch short jump back 5 bytes to `E9 <rel32>`.
+    if cur5[0] == 0xEB && cur5[1] == 0xF9 {
+        if let Some(jump_site) = addr.checked_sub(5)
+            && is_committed_exec(jump_site, 5)
+        {
+            let pre5 = unsafe { std::slice::from_raw_parts(jump_site as *const u8, 5) };
+            if pre5[0] == 0xE9 {
+                let rel = i32::from_le_bytes([pre5[1], pre5[2], pre5[3], pre5[4]]);
+                let dest = addr.wrapping_add_signed(rel as isize);
+                if dest != addr && dest != jump_site && is_committed_exec(dest, 1) {
+                    return Some(("EB F9 hotpatch", dest));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Checks all required entry-byte signatures before installing any hook.
 /// (`aud_speech_line_play_q` is checked separately because diagnostics builds of `apps/larp` may hook it.)
 pub fn verify_all_entries(b: usize) -> Result<(), String> {
@@ -1330,6 +1530,7 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("CAnimDirectorComponentSecMo::SyncNodeFlags", RVA_SECMO_SYNC_NODE_FLAGS, ENTRY_SECMO_SYNC_NODE_FLAGS),
         ("CAnimDirectorComponentSecMo::InitNodeFlags", RVA_SECMO_INIT_NODE_FLAGS, ENTRY_SECMO_INIT_NODE_FLAGS),
         ("camManager::PropagateFrame", RVA_PROPAGATE_FRAME, ENTRY_PROPAGATE_FRAME),
+        ("TryGetViewModeController", RVA_TRY_GET_VIEW_MODE_CTL, ENTRY_TRY_GET_VIEW_MODE_CTL),
         ("scrThread::UpdateAll", RVA_SCR_UPDATE_ALL, ENTRY_SCR_UPDATE_ALL),
         ("scrFiberScheduler::DrainPending", RVA_SCR_FIBER_DRAIN, ENTRY_SCR_FIBER_DRAIN),
         ("CConversationDirector::Update", RVA_CONV_DIR_UPDATE, ENTRY_CONV_DIR_UPDATE),
@@ -1389,6 +1590,7 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("camInterface::IsFadedOut", RVA_CAM_IS_FADED_OUT, ENTRY_CAM_IS_FADED_OUT),
         ("camInterface::IsFadedIn", RVA_CAM_IS_FADED_IN, ENTRY_CAM_IS_FADED_IN),
         ("ClearPedTasksImm", RVA_CLEAR_PED_TASKS_IMM, ENTRY_CLEAR_PED_TASKS_IMM),
+        ("ClearPedTasksPrimary", RVA_CLEAR_PED_TASKS_PRIMARY, ENTRY_CLEAR_PED_TASKS_PRIMARY),
         ("ClearPedTasks", RVA_CLEAR_PED_TASKS, ENTRY_CLEAR_PED_TASKS),
         ("ClearPedTasksImmReal", RVA_CLEAR_PED_TASKS_IMM_REAL, ENTRY_CLEAR_PED_TASKS_IMM_REAL),
         ("StopAnimTask", RVA_STOP_ANIM_TASK, ENTRY_STOP_ANIM_TASK),
@@ -1418,9 +1620,8 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("UIItemCreator::CreateAndInsertUIItem", RVA_UI_ITEM_CREATOR_CREATE_ITEM, ENTRY_UI_ITEM_CREATOR_CREATE_ITEM),
         ("UIItemCreator::ClearUIItems", RVA_UI_ITEM_CREATOR_CLEAR_ITEMS, ENTRY_UI_ITEM_CREATOR_CLEAR_ITEMS),
         ("GetUIContainerInterfaceId", RVA_UI_GET_CONTAINER_IFACE_ID, ENTRY_UI_GET_CONTAINER_IFACE_ID),
-        // Note: `UIScriptEventMgr::PushEvent` (`0x01B9_6760`) may already carry `wardrobe.rs`'s 14-byte
-        // `FF 25 00 00 00 00 <addr>` detour; `lib.rs::install_or_chain_detour` verifies either pristine
-        // entry bytes or a valid `FF 25` jump and chains cleanly onto it.
+        // Note: `UIScriptEventMgr::PushEvent` (`0x01B9_6760`) may already carry `wardrobe.rs`'s
+        // detour or an external mod's jump; `bbc_mods::host::detour` chains cleanly ahead of it.
         ("parStructure::RegisterStatic", RVA_PAR_REGISTER_STATIC, ENTRY_PAR_REGISTER_STATIC),
         ("CreateParDataModelNode", RVA_CREATE_PAR_DATAMODEL_NODE, ENTRY_CREATE_PAR_DATAMODEL_NODE),
         ("CParDataModelNode::Bind", RVA_PAR_DATAMODEL_BIND, ENTRY_PAR_DATAMODEL_BIND),
@@ -1498,6 +1699,7 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("STREAMING::HAS_ANIM_DICT_LOADED", RVA_HAS_ANIM_DICT_LOADED, ENTRY_HAS_ANIM_DICT_LOADED),
         ("STREAMING::REMOVE_ANIM_DICT", RVA_REMOVE_ANIM_DICT, ENTRY_REMOVE_ANIM_DICT),
         ("fwAnimManager::GetClip", RVA_GET_ANIM_CLIP, ENTRY_GET_ANIM_CLIP),
+        ("crClip::GetInitialTransform", RVA_CLIP_GET_INITIAL_TRANSFORM, ENTRY_CLIP_GET_INITIAL_TRANSFORM),
         ("TASK::TASK_SCRIPTED_ANIMATION", RVA_TASK_SCRIPTED_ANIM, ENTRY_TASK_SCRIPTED_ANIM),
         ("uiObjectives::SetObjectiveString", RVA_OBJ_SET_STRING, ENTRY_OBJ_SET_STRING),
         ("uiObjectives::ShowObjective", RVA_OBJ_SHOW, ENTRY_OBJ_SHOW),
@@ -1557,10 +1759,41 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("GetPedCzHash", RVA_GET_PED_CZ_HASH, ENTRY_GET_PED_CZ_HASH),
         ("SetCzGroupAlerted", RVA_SET_CZ_GROUP_ALERTED, ENTRY_SET_CZ_GROUP_ALERTED),
     ];
+    let mut pristine_count = 0usize;
+    let mut external_detours: Vec<(&str, usize, &str, usize)> = Vec::new();
     for &(name, rva, expected) in table {
-        if !check_bytes(b + rva, expected) {
-            return Err(format!("{name} at +{rva:#x} prologue mismatch"));
+        let addr = b + rva;
+        if check_bytes(addr, expected) {
+            pristine_count += 1;
+        } else if let Some((kind, dest)) = detect_external_detour_kind(addr) {
+            external_detours.push((name, rva, kind, dest));
+        } else {
+            let show_len = expected.len().min(16);
+            let found = if is_committed_read(addr, show_len) {
+                unsafe { std::slice::from_raw_parts(addr as *const u8, show_len) }.to_vec()
+            } else {
+                Vec::new()
+            };
+            return Err(format!(
+                "{name} at +{rva:#x} prologue mismatch (found={found:02x?}, expected={:02x?})",
+                &expected[..show_len]
+            ));
         }
+    }
+    // Build-identity safety rail: even if an unrelated binary somehow contained valid jump
+    // instructions, build 1.0.2.1 must still match exact pristine prologues on the vast majority
+    // of the table.
+    if pristine_count * 2 < table.len() {
+        return Err(format!(
+            "too few pristine 1.0.2.1 prologues ({pristine_count}/{}, {} externally detoured)",
+            table.len(),
+            external_detours.len()
+        ));
+    }
+    for (name, rva, kind, dest) in external_detours {
+        tracing::info!(
+            "intimacy: {name} (+{rva:#x}) already externally detoured ({kind} -> {dest:#x}); will chain cleanly"
+        );
     }
     SPEECH_API_VERIFIED.store(true, Ordering::Release);
     Ok(())
@@ -2206,7 +2439,8 @@ pub fn vehicle_num_seats(veh: usize) -> Option<u32> {
     if b == 0 || !is_vehicle_live(veh) {
         return None;
     }
-    if !check_bytes(b + RVA_VEH_GET_NUM_SEATS, ENTRY_VEH_GET_NUM_SEATS) {
+    let addr = b + RVA_VEH_GET_NUM_SEATS;
+    if !check_bytes(addr, ENTRY_VEH_GET_NUM_SEATS) && detect_external_detour_kind(addr).is_none() {
         return None;
     }
     let f: unsafe extern "system" fn(usize) -> u32 =
@@ -2376,8 +2610,40 @@ pub unsafe fn clear_ped_tasks_immediately_locked(ped: usize) {
     unsafe { f(&r) };
 }
 
-/// Clears `CPed*`'s active primary/secondary/scripted task tree via the game's real
-/// `TASK::CLEAR_PED_TASKS` (`0x044F_75D0`, wrapper `0x1444BD4D0`). Must hold `RVA_NATIVES_LOCK`.
+/// Gracefully aborts `CPed*`'s primary and/or secondary tasks via the game's real
+/// `TASK::CLEAR_PED_TASKS` (`0x044F_74C0`, wrapper `0x1444BD540`, hash `0x73B08EDD443F0130`).
+/// Unlike `CLEAR_PED_TASKS_IMMEDIATELY` (`0x01C9_7670`), this uses `MakeAbortable` + graceful quit
+/// instead of calling `aiTaskTree::DeleteTask` / freeing `CTask*` mid-frame. Must hold `RVA_NATIVES_LOCK`.
+pub unsafe fn clear_ped_tasks_primary_locked(
+    ped: usize,
+    clear_non_temp_events: bool,
+    clear_primary: bool,
+    clear_secondary: bool,
+    reset_motion: bool,
+) -> bool {
+    let b = base();
+    if b == 0 || !is_ped_live(ped) {
+        return false;
+    }
+    let Some(r) = (unsafe { entity_to_ref16_locked(ped) }) else {
+        return false;
+    };
+    let f: unsafe extern "win64" fn(*const EntityRef16, u8, u8, u8, u8) =
+        unsafe { std::mem::transmute(b + RVA_CLEAR_PED_TASKS_PRIMARY) };
+    unsafe {
+        f(
+            &r,
+            u8::from(clear_non_temp_events),
+            u8::from(clear_primary),
+            u8::from(clear_secondary),
+            u8::from(reset_motion),
+        );
+    }
+    true
+}
+
+/// Clears `CPed*`'s active secondary task tree via `TASK::CLEAR_PED_SECONDARY_TASK`
+/// (`0x044F_75D0`, wrapper `0x1444BD4D0`, hash `0x06DF28F8E8931309`). Must hold `RVA_NATIVES_LOCK`.
 pub unsafe fn clear_ped_tasks_real_locked(ped: usize) -> bool {
     let b = base();
     if b == 0 || !is_ped_live(ped) {
@@ -2861,6 +3127,160 @@ pub unsafe fn cam_is_faded_in_locked() -> bool {
     }
     let f: unsafe extern "system" fn() -> u8 = unsafe { std::mem::transmute(b + RVA_CAM_IS_FADED_IN) };
     unsafe { f() != 0 }
+}
+
+/// Returns `true` when the player is intentionally in First Person view (either native mode `2`
+/// or the 4th-slot `first-person` mod view `[ctl + 0xD9] == 1`).
+pub fn is_first_person_view_active() -> bool {
+    let b = base();
+    if b == 0 {
+        return false;
+    }
+    let f: unsafe extern "system" fn() -> usize =
+        unsafe { std::mem::transmute(b + RVA_TRY_GET_VIEW_MODE_CTL) };
+    let ctl = unsafe { f() };
+    if !is_valid_ptr(ctl) {
+        return false;
+    }
+    let mode = unsafe { rd::<u32>(ctl + 0x98) }.unwrap_or(0);
+    let slot4 = unsafe { rd::<u8>(ctl + 0xD9) }.unwrap_or(0);
+    mode == 2 || slot4 == 1
+}
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+struct AlignedCamVec4([f32; 4]);
+
+/// Reads the live gameplay camera's `(world_pos, forward, fov_deg)` from `g_camGameplayDirector + 0x180`.
+pub fn gameplay_cam_frame() -> Option<(Vec3, Vec3, f32)> {
+    let b = base();
+    if b == 0 {
+        return None;
+    }
+    let dir = unsafe { rd::<usize>(b + RVA_CAM_GAMEPLAY_DIRECTOR) }?;
+    if !is_valid_ptr(dir) {
+        return None;
+    }
+    let frame = dir + 0x180;
+    let raw_pos = unsafe { rd::<[u32; 4]>(frame + 0x30) }?;
+    let raw_fwd = unsafe { rd::<[f32; 3]>(frame + 0x10) }?;
+    let fov = unsafe { rd::<f32>(frame + 0x50) }?;
+    let pos = crate::math::unpack_world_pos(raw_pos);
+    let fwd = Vec3::new(raw_fwd[0], raw_fwd[1], raw_fwd[2]);
+    if !pos.x.is_finite()
+        || !pos.y.is_finite()
+        || !pos.z.is_finite()
+        || !fwd.x.is_finite()
+        || !fwd.y.is_finite()
+        || !fwd.z.is_finite()
+        || !fov.is_finite()
+    {
+        return None;
+    }
+    Some((pos, fwd, fov))
+}
+
+/// Returns `true` if script camera handle `cam_id` still exists (`0x143CE3B70`).
+pub unsafe fn script_cam_exists_locked(cam_id: i32) -> bool {
+    if cam_id < 0 {
+        return false;
+    }
+    let b = base();
+    if b == 0 {
+        return false;
+    }
+    let f: extern "win64" fn(i32) -> u8 = unsafe { std::mem::transmute(b + RVA_DOES_CAM_EXIST) };
+    f(cam_id) != 0
+}
+
+/// Creates a native `DEFAULT_SCRIPTED_CAMERA` (`0x0192_86A9`) owned by `camScriptDirector`.
+pub unsafe fn script_cam_create_locked() -> i32 {
+    let b = base();
+    if b == 0 {
+        return -1;
+    }
+    let get_dir: extern "win64" fn() -> usize =
+        unsafe { std::mem::transmute(b + RVA_GET_SCRIPT_DIRECTOR) };
+    let dir = get_dir();
+    if !is_valid_ptr(dir) {
+        return -1;
+    }
+    let create_fn: extern "win64" fn(usize, u32) -> i32 =
+        unsafe { std::mem::transmute(b + RVA_CAM_CREATE) };
+    let id = create_fn(dir, CAM_META_DEFAULT_SCRIPTED);
+    if id >= 0 && unsafe { script_cam_exists_locked(id) } {
+        id
+    } else {
+        -1
+    }
+}
+
+/// Updates a native `DEFAULT_SCRIPTED_CAMERA`'s position, look-at coordinate, FOV, and near clip.
+pub unsafe fn script_cam_configure_locked(
+    cam_id: i32,
+    pos: Vec3,
+    look_at: Vec3,
+    fov_deg: f32,
+    near_clip: f32,
+) {
+    let b = base();
+    if b == 0 || cam_id < 0 {
+        return;
+    }
+    let p = AlignedCamVec4([pos.x, pos.y, pos.z, 0.0]);
+    let l = AlignedCamVec4([look_at.x, look_at.y, look_at.z, 0.0]);
+    let set_coord: extern "win64" fn(i32, *const AlignedCamVec4, u8) =
+        unsafe { std::mem::transmute(b + RVA_SET_CAM_COORD) };
+    let set_fov: extern "win64" fn(i32, f32) = unsafe { std::mem::transmute(b + RVA_SET_CAM_FOV) };
+    let set_near: extern "win64" fn(i32, f32) =
+        unsafe { std::mem::transmute(b + RVA_SET_CAM_NEAR_CLIP) };
+    let point_at: extern "win64" fn(i32, *const AlignedCamVec4) =
+        unsafe { std::mem::transmute(b + RVA_POINT_CAM_AT_COORD) };
+    set_coord(cam_id, &p, 1);
+    set_fov(cam_id, fov_deg);
+    set_near(cam_id, near_clip);
+    point_at(cam_id, &l);
+}
+
+/// Activates or deactivates a native `camScriptedCamera` (`SET_CAM_ACTIVE`, `0x143CDEA40`).
+pub unsafe fn script_cam_set_active_locked(cam_id: i32, active: bool) {
+    let b = base();
+    if b == 0 || cam_id < 0 {
+        return;
+    }
+    let f: extern "win64" fn(i32, u8) = unsafe { std::mem::transmute(b + RVA_SET_CAM_ACTIVE) };
+    f(cam_id, u8::from(active));
+}
+
+/// Hands rendering to or from `camScriptDirector` (`RENDER_SCRIPT_CAMS`, `0x145B7EB50`).
+pub unsafe fn script_cam_render_locked(render: bool, ease: bool, ease_time_ms: i32) {
+    let b = base();
+    if b == 0 {
+        return;
+    }
+    let f: extern "win64" fn(u8, u8, i32, u8, u8, i32) =
+        unsafe { std::mem::transmute(b + RVA_RENDER_SCRIPT_CAMS) };
+    f(u8::from(render), u8::from(ease), ease_time_ms, 1, 0, 0);
+}
+
+/// Destroys a native `camScriptedCamera` owned by `camScriptDirector` (`0x145A73450`).
+pub unsafe fn script_cam_destroy_locked(cam_id: i32) {
+    if cam_id < 0 || !unsafe { script_cam_exists_locked(cam_id) } {
+        return;
+    }
+    let b = base();
+    if b == 0 {
+        return;
+    }
+    let get_dir: extern "win64" fn() -> usize =
+        unsafe { std::mem::transmute(b + RVA_GET_SCRIPT_DIRECTOR) };
+    let dir = get_dir();
+    if !is_valid_ptr(dir) {
+        return;
+    }
+    let deact: extern "win64" fn(usize, i32) =
+        unsafe { std::mem::transmute(b + RVA_CAM_DEACTIVATE) };
+    deact(dir, cam_id);
 }
 
 /// Posts a native in-game Type 1 on-screen feed toast (`0x14225C6F0`, verified against `game_scarlett_master.exe`).
@@ -4769,6 +5189,102 @@ pub unsafe fn task_scripted_anim_locked(
     Some(clip_ptr)
 }
 
+/// Evaluates `clip_ptr`'s authored initial mover translation (`Mat34V::col3`) at `phase = 0.0` via
+/// the verified `crClip::GetInitialTransform` (`0x0082_48E0`, `include_mover = 1`).
+pub unsafe fn clip_initial_mover_pos_locked(clip_ptr: usize) -> Option<Vec3> {
+    let b = base();
+    if b == 0 || !is_valid_ptr(clip_ptr) {
+        return None;
+    }
+    #[repr(C, align(16))]
+    struct Mat34V([f32; 16]);
+    let mut out = Mat34V([0.0; 16]);
+    let f: unsafe extern "win64" fn(*mut [f32; 16], usize, f32, u8) =
+        unsafe { std::mem::transmute(b + RVA_CLIP_GET_INITIAL_TRANSFORM) };
+    unsafe { f(&mut out.0, clip_ptr, 0.0, 1) };
+    let v = Vec3::new(out.0[12], out.0[13], out.0[14]);
+    if v.x.is_finite()
+        && v.y.is_finite()
+        && v.z.is_finite()
+        && v.x.abs() <= 25.0
+        && v.y.abs() <= 25.0
+        && v.z.abs() <= 25.0
+    {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+/// Dispatches `TASK::TASK_SCRIPTED_ANIMATION` (`0x044F_2930`) anchored at a native world scene
+/// origin `(origin_pos, origin_yaw_rad)` (verified directly in `CTaskScriptedAnimation::ctor`
+/// `0x144A4EE77..0x144A4F10B`: `params.raw[0x58..0x64]` = `initial_pos` and
+/// `params.raw[0x68..0x74]` = `(0, 0, yaw_rad)`). When `origin_pos != (0, 0, 0)`, the engine
+/// sets `m_InitialTransform` (`[task + 0x860]`) and `byte [task + 0xB28] = 0x18`; combined with
+/// `ANIM_FLAG_EXTRACT_INITIAL_OFFSET | ANIM_FLAG_OVERRIDE_PHYSICS | ANIM_FLAG_USE_KINEMATIC_PHYSICS`,
+/// the engine composes `scene_origin * clip_initial_mover` and runs native mover motion directly
+/// around the pole without freezing the ped.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn task_scripted_anim_at_origin_locked(
+    ped: usize,
+    dict_hash: u32,
+    clip_hash: u32,
+    duration_ms: i32,
+    flags1: u64,
+    flags2: u64,
+    blend_in_sec: f32,
+    blend_out_sec: f32,
+    origin_pos: Vec3,
+    origin_yaw_rad: f32,
+) -> Option<usize> {
+    let b = base();
+    if b == 0
+        || !is_valid_ptr(ped)
+        || dict_hash == 0
+        || clip_hash == 0
+        || !origin_pos.x.is_finite()
+        || !origin_pos.y.is_finite()
+        || !origin_pos.z.is_finite()
+        || !origin_yaw_rad.is_finite()
+    {
+        return None;
+    }
+    let clip_ptr = unsafe { get_anim_clip_locked(dict_hash, clip_hash) };
+    if !is_valid_ptr(clip_ptr) {
+        return None;
+    }
+    let ent_ref = unsafe { entity_to_ref16_locked(ped)? };
+    let mut params = ScriptedAnimParams { raw: [0u8; 0x90] };
+    unsafe {
+        let p = params.raw.as_mut_ptr();
+        std::ptr::write_unaligned(p.add(0x08) as *mut u32, dict_hash);
+        std::ptr::write_unaligned(p.add(0x0C) as *mut u32, clip_hash);
+        std::ptr::write_unaligned(p.add(0x10) as *mut f32, 0.0f32);
+        std::ptr::write_unaligned(p.add(0x14) as *mut f32, 1.0f32);
+        std::ptr::write_unaligned(p.add(0x18) as *mut f32, 1.0f32);
+        std::ptr::write_unaligned(p.add(0x1C) as *mut u32, 0u32);
+        std::ptr::write_unaligned(p.add(0x20) as *mut f32, blend_in_sec);
+        std::ptr::write_unaligned(p.add(0x24) as *mut f32, blend_out_sec);
+        std::ptr::write_unaligned(p.add(0x28) as *mut i32, duration_ms);
+        std::ptr::write_unaligned(p.add(0x38) as *mut u64, flags1);
+        std::ptr::write_unaligned(p.add(0x40) as *mut u64, flags2);
+        std::ptr::write_unaligned(p.add(0x50) as *mut f32, blend_out_sec);
+        // Native scene origin (`[rdi + 0x50..0x5B]` = `params.raw[0x58..0x63]`)
+        std::ptr::write_unaligned(p.add(0x58) as *mut f32, origin_pos.x);
+        std::ptr::write_unaligned(p.add(0x5C) as *mut f32, origin_pos.y);
+        std::ptr::write_unaligned(p.add(0x60) as *mut f32, origin_pos.z);
+        // Native scene orientation Euler DEGREES (`[rdi + 0x60..0x6B]` = `params.raw[0x68..0x73]`,
+        // live-verified to 0.04 deg across 7 pole clips: passing 2.157 produced +2.19 deg and 2.359 produced +2.38 deg).
+        std::ptr::write_unaligned(p.add(0x68) as *mut f32, 0.0f32);
+        std::ptr::write_unaligned(p.add(0x6C) as *mut f32, 0.0f32);
+        std::ptr::write_unaligned(p.add(0x70) as *mut f32, origin_yaw_rad.to_degrees());
+    }
+    let f: unsafe extern "win64" fn(*const EntityRef16, *const ScriptedAnimParams) =
+        unsafe { std::mem::transmute(b + RVA_TASK_SCRIPTED_ANIM) };
+    unsafe { f(&ent_ref, &params) };
+    Some(clip_ptr)
+}
+
 #[repr(C, align(16))]
 struct Align16Vec4([f32; 4]);
 
@@ -5560,4 +6076,90 @@ pub fn set_pad_shake(pad_idx: i32, duration_ms: i32, intensity: i32) {
     let f: unsafe extern "win64" fn(i32, i32, i32) =
         unsafe { std::mem::transmute(b + RVA_SET_PAD_SHAKE) };
     unsafe { f(pad_idx, duration_ms.clamp(10, 500), intensity.clamp(0, 255)) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, PAGE_NOACCESS, VirtualAlloc, VirtualProtect,
+    };
+
+    #[test]
+    fn detects_all_supported_external_detour_shapes_and_rejects_garbage() {
+        let page = unsafe {
+            VirtualAlloc(std::ptr::null(), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE)
+        };
+        assert!(!page.is_null());
+        let base = page as usize;
+
+        unsafe {
+            // Executable dummy destination (`ret`) at +0x800.
+            let dest = base + 0x800;
+            *(dest as *mut u8) = 0xC3;
+
+            // 1) E9 rel32 at +0x100 -> +0x800.
+            let t_e9 = base + 0x100;
+            let rel = i32::try_from(dest as i64 - (t_e9 + 5) as i64).unwrap();
+            *(t_e9 as *mut u8) = 0xE9;
+            std::ptr::copy_nonoverlapping(rel.to_le_bytes().as_ptr(), (t_e9 + 1) as *mut u8, 4);
+            assert_eq!(detect_external_detour_kind(t_e9), Some(("E9 rel32", dest)));
+
+            // 2) FF 25 00 00 00 00 <u64> at +0x200 -> +0x800.
+            let t_ff25 = base + 0x200;
+            std::ptr::copy_nonoverlapping([0xFF, 0x25, 0, 0, 0, 0].as_ptr(), t_ff25 as *mut u8, 6);
+            std::ptr::copy_nonoverlapping((dest as u64).to_le_bytes().as_ptr(), (t_ff25 + 6) as *mut u8, 8);
+            assert_eq!(detect_external_detour_kind(t_ff25), Some(("FF25 abs", dest)));
+
+            // 3) FF 25 <rip32> at +0x300 reading pointer slot at +0x380 -> +0x800.
+            let t_rip = base + 0x300;
+            let slot = base + 0x380;
+            (slot as *mut u64).write_unaligned(dest as u64);
+            let disp = i32::try_from(slot as i64 - (t_rip + 6) as i64).unwrap();
+            *(t_rip as *mut u8) = 0xFF;
+            *((t_rip + 1) as *mut u8) = 0x25;
+            std::ptr::copy_nonoverlapping(disp.to_le_bytes().as_ptr(), (t_rip + 2) as *mut u8, 4);
+            assert_eq!(detect_external_detour_kind(t_rip), Some(("FF25 rip", dest)));
+
+            // 4) 48 B8 <u64> FF E0 at +0x400 -> +0x800.
+            let t_mov = base + 0x400;
+            *(t_mov as *mut u8) = 0x48;
+            *((t_mov + 1) as *mut u8) = 0xB8;
+            std::ptr::copy_nonoverlapping((dest as u64).to_le_bytes().as_ptr(), (t_mov + 2) as *mut u8, 8);
+            *((t_mov + 10) as *mut u8) = 0xFF;
+            *((t_mov + 11) as *mut u8) = 0xE0;
+            assert_eq!(detect_external_detour_kind(t_mov), Some(("mov rax; jmp rax", dest)));
+
+            // 5) EB F9 hotpatch at +0x505 -> E9 at +0x500 -> +0x800.
+            let pre = base + 0x500;
+            let t_hot = base + 0x505;
+            let hrel = i32::try_from(dest as i64 - (pre + 5) as i64).unwrap();
+            *(pre as *mut u8) = 0xE9;
+            std::ptr::copy_nonoverlapping(hrel.to_le_bytes().as_ptr(), (pre + 1) as *mut u8, 4);
+            *(t_hot as *mut u8) = 0xEB;
+            *((t_hot + 1) as *mut u8) = 0xF9;
+            assert_eq!(detect_external_detour_kind(t_hot), Some(("EB F9 hotpatch", dest)));
+
+            // 6) Normal non-detour prologue at +0x600 must NOT match.
+            let t_norm = base + 0x600;
+            std::ptr::copy_nonoverlapping(ENTRY_REQ_APPLY.as_ptr(), t_norm as *mut u8, ENTRY_REQ_APPLY.len());
+            assert_eq!(detect_external_detour_kind(t_norm), None);
+
+            // 7) E9 jumping to unmapped/invalid target must NOT match.
+            let t_bad_e9 = base + 0x700;
+            *(t_bad_e9 as *mut u8) = 0xE9;
+            std::ptr::copy_nonoverlapping(0x7000_0000i32.to_le_bytes().as_ptr(), (t_bad_e9 + 1) as *mut u8, 4);
+            assert_eq!(detect_external_detour_kind(t_bad_e9), None);
+
+            // 8) FF 25 pointing to NOACCESS page must NOT match.
+            let noacc = VirtualAlloc(std::ptr::null(), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+            assert!(!noacc.is_null());
+            let mut old = 0u32;
+            VirtualProtect(noacc, 0x1000, PAGE_NOACCESS, &mut old);
+            let t_noacc = base + 0x740;
+            std::ptr::copy_nonoverlapping([0xFF, 0x25, 0, 0, 0, 0].as_ptr(), t_noacc as *mut u8, 6);
+            std::ptr::copy_nonoverlapping((noacc as u64).to_le_bytes().as_ptr(), (t_noacc + 6) as *mut u8, 8);
+            assert_eq!(detect_external_detour_kind(t_noacc), None);
+        }
+    }
 }
