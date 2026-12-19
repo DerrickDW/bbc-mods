@@ -254,7 +254,8 @@ mod tests {
         assert_eq!(restore(mark, &mut other), 0);
         assert_eq!(other.cursor, 0);
         std::fs::remove_file(path).unwrap();
-        std::fs::remove_dir(dir).unwrap();
+        // Windows 上刚删除的文件可能还在删除队列里（目录短暂非空）：目录清理本身不作断言。
+        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]

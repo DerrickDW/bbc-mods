@@ -37,6 +37,7 @@ use crate::detour;
 use crate::face_lips;
 use crate::hair_makeup::{self, GroomCategory};
 use crate::rva::{self, base, is_valid_ptr, rd};
+use crate::sdk::tr;
 use crate::state;
 use crate::wardrobe_cam::{self, ZoomZone};
 use crate::wardrobe_naked;
@@ -302,36 +303,36 @@ const FEMALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::Groom(GroomCategory::TattooBack),
     WardrobeRowKind::Groom(GroomCategory::TattooLeftLeg),
     WardrobeRowKind::Groom(GroomCategory::TattooRightLeg),
-    WardrobeRowKind::Morph("gcbreasts", "Breasts"),
-    WardrobeRowKind::Morph("gcbreastheight", "Breast Height"),
-    WardrobeRowKind::Morph("gcbreastspacing", "Breast Space"),
-    WardrobeRowKind::Morph("gccleavage", "Cleavage"),
-    WardrobeRowKind::Morph("gcplasticbreasts", "Breast Round"),
-    WardrobeRowKind::Morph("gcbutt", "Butt Size"),
-    WardrobeRowKind::Morph("gchipwidth", "Hip Width"),
-    WardrobeRowKind::Morph("gchipheight", "Hip Height"),
-    WardrobeRowKind::Morph("gcweightbelly", "Waist / Belly"),
-    WardrobeRowKind::Morph("gcweightmuffin", "Love Handles"),
-    WardrobeRowKind::Morph("gcweighthip", "Hip Fullness"),
-    WardrobeRowKind::Morph("gcweightthigh", "Thigh Fullness"),
-    WardrobeRowKind::Morph("gcweightcalf", "Calf Fullness"),
-    WardrobeRowKind::Morph("gcweightbutt", "Butt Softness"),
-    WardrobeRowKind::Morph("gcweightchest", "Chest Fullness"),
-    WardrobeRowKind::Morph("gcmusclebelly", "Abs Muscle"),
-    WardrobeRowKind::Morph("gcmusclemuffin", "Obliques Muscle"),
-    WardrobeRowKind::Morph("gcmusclebutt", "Glutes Muscle"),
-    WardrobeRowKind::Morph("gcmusclethigh", "Thigh / Quad Muscle"),
-    WardrobeRowKind::Morph("gcmusclecalf", "Calf Muscle"),
-    WardrobeRowKind::Morph("gcmusclechest", "Chest Muscle"),
-    WardrobeRowKind::Morph("gcmuscleshoulder", "Shoulders Muscle"),
-    WardrobeRowKind::Morph("gcweightshoulder", "Shoulder Width"),
-    WardrobeRowKind::Morph("gcmuscleback", "Back / Lats Muscle"),
-    WardrobeRowKind::Morph("gcweightback", "Back Fullness"),
-    WardrobeRowKind::Morph("gcmuscleneck", "Neck / Traps"),
-    WardrobeRowKind::Morph("gcmuscleupperarm", "Upper Arm Muscle"),
-    WardrobeRowKind::Morph("gcweightupperarm", "Upper Arm Fullness"),
-    WardrobeRowKind::Morph("gcmuscleforearm", "Forearms Muscle"),
-    WardrobeRowKind::Morph("gcweightforearm", "Forearm Fullness"),
+    WardrobeRowKind::Morph("gcbreasts", "胸部"),
+    WardrobeRowKind::Morph("gcbreastheight", "胸部高度"),
+    WardrobeRowKind::Morph("gcbreastspacing", "胸部间距"),
+    WardrobeRowKind::Morph("gccleavage", "乳沟"),
+    WardrobeRowKind::Morph("gcplasticbreasts", "胸部圆润"),
+    WardrobeRowKind::Morph("gcbutt", "臀部大小"),
+    WardrobeRowKind::Morph("gchipwidth", "臀部宽度"),
+    WardrobeRowKind::Morph("gchipheight", "臀部高度"),
+    WardrobeRowKind::Morph("gcweightbelly", "腰部 / 腹部"),
+    WardrobeRowKind::Morph("gcweightmuffin", "腰侧赘肉"),
+    WardrobeRowKind::Morph("gcweighthip", "臀部饱满度"),
+    WardrobeRowKind::Morph("gcweightthigh", "大腿饱满度"),
+    WardrobeRowKind::Morph("gcweightcalf", "小腿饱满度"),
+    WardrobeRowKind::Morph("gcweightbutt", "臀部柔软度"),
+    WardrobeRowKind::Morph("gcweightchest", "胸部饱满度"),
+    WardrobeRowKind::Morph("gcmusclebelly", "腹肌"),
+    WardrobeRowKind::Morph("gcmusclemuffin", "腹斜肌"),
+    WardrobeRowKind::Morph("gcmusclebutt", "臀部肌肉"),
+    WardrobeRowKind::Morph("gcmusclethigh", "大腿 / 股四头肌"),
+    WardrobeRowKind::Morph("gcmusclecalf", "小腿肌肉"),
+    WardrobeRowKind::Morph("gcmusclechest", "胸肌"),
+    WardrobeRowKind::Morph("gcmuscleshoulder", "肩部肌肉"),
+    WardrobeRowKind::Morph("gcweightshoulder", "肩宽"),
+    WardrobeRowKind::Morph("gcmuscleback", "背部 / 背阔肌"),
+    WardrobeRowKind::Morph("gcweightback", "背部饱满度"),
+    WardrobeRowKind::Morph("gcmuscleneck", "颈部 / 斜方肌"),
+    WardrobeRowKind::Morph("gcmuscleupperarm", "上臂肌肉"),
+    WardrobeRowKind::Morph("gcweightupperarm", "上臂饱满度"),
+    WardrobeRowKind::Morph("gcmuscleforearm", "前臂肌肉"),
+    WardrobeRowKind::Morph("gcweightforearm", "前臂饱满度"),
     WardrobeRowKind::BreastBone,
     WardrobeRowKind::ButtBone,
     WardrobeRowKind::WaistBone,
@@ -414,28 +415,28 @@ const MALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::Groom(GroomCategory::TattooBack),
     WardrobeRowKind::Groom(GroomCategory::TattooLeftLeg),
     WardrobeRowKind::Groom(GroomCategory::TattooRightLeg),
-    WardrobeRowKind::Morph("gcmusclechest", "Pecs / Chest Muscle"),
-    WardrobeRowKind::Morph("gcweightchest", "Chest Fullness"),
-    WardrobeRowKind::Morph("gcmuscleshoulder", "Shoulders Muscle"),
-    WardrobeRowKind::Morph("gcweightshoulder", "Shoulder Width"),
-    WardrobeRowKind::Morph("gcmuscleback", "Back / Lats Muscle"),
-    WardrobeRowKind::Morph("gcweightback", "Back Fullness"),
-    WardrobeRowKind::Morph("gcmuscleneck", "Neck / Traps"),
-    WardrobeRowKind::Morph("gcmuscleupperarm", "Upper Arm Muscle"),
-    WardrobeRowKind::Morph("gcmusclebiceps", "Biceps Peak"),
-    WardrobeRowKind::Morph("gcmuscletriceps", "Triceps"),
-    WardrobeRowKind::Morph("gcmuscleforearm", "Forearms"),
-    WardrobeRowKind::Morph("gcmusclebelly", "Abs / Core"),
-    WardrobeRowKind::Morph("gcmusclemuffin", "Obliques"),
-    WardrobeRowKind::Morph("gcweightbelly", "Belly / Waist"),
-    WardrobeRowKind::Morph("gcweightmuffin", "Love Handles"),
-    WardrobeRowKind::Morph("gcmusclebutt", "Glutes Muscle"),
-    WardrobeRowKind::Morph("gcbutt", "Butt Shape"),
-    WardrobeRowKind::Morph("gchipwidth", "Hip Width"),
-    WardrobeRowKind::Morph("gcmusclethigh", "Thigh / Quad Muscle"),
-    WardrobeRowKind::Morph("gcweightthigh", "Thigh Fullness"),
-    WardrobeRowKind::Morph("gcweightcalf", "Calf Fullness"),
-    WardrobeRowKind::Morph("gcmusclecalf", "Calf Muscle"),
+    WardrobeRowKind::Morph("gcmusclechest", "胸肌 / 上胸"),
+    WardrobeRowKind::Morph("gcweightchest", "胸部饱满度"),
+    WardrobeRowKind::Morph("gcmuscleshoulder", "肩部肌肉"),
+    WardrobeRowKind::Morph("gcweightshoulder", "肩宽"),
+    WardrobeRowKind::Morph("gcmuscleback", "背部 / 背阔肌"),
+    WardrobeRowKind::Morph("gcweightback", "背部饱满度"),
+    WardrobeRowKind::Morph("gcmuscleneck", "颈部 / 斜方肌"),
+    WardrobeRowKind::Morph("gcmuscleupperarm", "上臂肌肉"),
+    WardrobeRowKind::Morph("gcmusclebiceps", "肱二头肌峰"),
+    WardrobeRowKind::Morph("gcmuscletriceps", "肱三头肌"),
+    WardrobeRowKind::Morph("gcmuscleforearm", "前臂"),
+    WardrobeRowKind::Morph("gcmusclebelly", "腹肌 / 核心"),
+    WardrobeRowKind::Morph("gcmusclemuffin", "腹斜肌"),
+    WardrobeRowKind::Morph("gcweightbelly", "腹部 / 腰部"),
+    WardrobeRowKind::Morph("gcweightmuffin", "腰侧赘肉"),
+    WardrobeRowKind::Morph("gcmusclebutt", "臀部肌肉"),
+    WardrobeRowKind::Morph("gcbutt", "臀部形状"),
+    WardrobeRowKind::Morph("gchipwidth", "臀部宽度"),
+    WardrobeRowKind::Morph("gcmusclethigh", "大腿 / 股四头肌"),
+    WardrobeRowKind::Morph("gcweightthigh", "大腿饱满度"),
+    WardrobeRowKind::Morph("gcweightcalf", "小腿饱满度"),
+    WardrobeRowKind::Morph("gcmusclecalf", "小腿肌肉"),
     WardrobeRowKind::WaistBone,
     WardrobeRowKind::ThighBone,
     WardrobeRowKind::CalfBone,
@@ -639,6 +640,10 @@ pub(crate) fn set_local_label(hash: u32, text: &str) {
     if (hash & LOCAL_TEXT_MASK) != TXT_TAB_BODY {
         return;
     }
+    // Display sink for every label handed to the game (`CTheText` local text table):
+    // translate once here — a no-op in 中文 mode, ZH -> EN in English mode.
+    // Done outside the write lock: it only reads the host ZH -> EN table.
+    let text = tr(text);
     let slot = (hash & LOCAL_TEXT_SLOT_MASK) as usize;
     let _g = LOCAL_TEXT_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let cleaned: String = text.chars().filter(|&c| c != '\0').collect();
@@ -794,8 +799,13 @@ static LOG_INTERACT_BUDGET: AtomicU32 = AtomicU32::new(32);
 static PENDING_TOAST: Mutex<Option<(String, String)>> = Mutex::new(None);
 
 fn queue_toast(title: impl Into<String>, body: impl Into<String>) {
+    // Feed toasts are only ever shown to the player: translate once here
+    // (no-op in 中文 mode, ZH -> EN in English mode).
+    let title: String = title.into();
+    let body: String = body.into();
+    let (title, body) = (tr(&title).into_owned(), tr(&body).into_owned());
     if let Ok(mut g) = PENDING_TOAST.lock() {
-        *g = Some((title.into(), body.into()));
+        *g = Some((title, body));
     }
 }
 
@@ -1951,8 +1961,8 @@ extern "C" fn on_ui_event_cb(rdx: usize, r8: usize) {
                                     } else {
                                         r.raw_total_tabs
                                     };
-                                    let tr = live_num_kids.saturating_sub(r.raw_body_tab_idx + 1);
-                                    (compute_visible_body_tab_idx(vis_count as u32, tr), tr)
+                                    let trailing = live_num_kids.saturating_sub(r.raw_body_tab_idx + 1);
+                                    (compute_visible_body_tab_idx(vis_count as u32, trailing), trailing)
                                 } else {
                                     (u32::MAX, 0)
                                 }
@@ -2561,7 +2571,7 @@ fn save_target_name(slot: CharacterSlot, selected_slug: Option<&str>, draft_name
             return draft_name.to_owned();
         }
     }
-    format!("{} Custom", slot.display_name())
+    format!("{} 自定义", slot.display_name())
 }
 
 fn face_save_target_name(
@@ -2581,7 +2591,24 @@ fn face_save_target_name(
             }
         }
     }
-    format!("{} Face", slot.display_name())
+    format!("{} 面部", slot.display_name())
+}
+
+/// `hair_makeup::format_label` returns `<类别>：<选项>（i/n）` (or `<类别>：加载中...`).
+/// In English mode the category word and the full-width punctuation are localized here:
+/// the host ZH->EN table has no whole-string template for `{prefix}：{}（{}/{}）` (only the
+/// category words themselves).
+fn groom_label_for_display(raw: String) -> String {
+    if crate::sdk::is_zh() {
+        return raw;
+    }
+    let Some((prefix, rest)) = raw.split_once('：') else {
+        return raw;
+    };
+    let prefix = tr(prefix);
+    let rest = rest.replace('（', " (").replace('）', ")");
+    let rest = tr(&rest).into_owned();
+    format!("{prefix}: {rest}")
 }
 
 fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) -> String {
@@ -2589,12 +2616,13 @@ fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) 
     // Never wrap text in `< ... >`: the game's Scaleform text parser treats `<...>` as HTML/XML tags!
     match row {
         WardrobeRowKind::PresetCycle => {
+            let dn = tr(&draft.name);
             if view.saved_flash && !view.saved_is_face {
-                format!("Body Preset: {} [SAVED]", draft.name)
+                format!("身材预设：{} [已保存]", dn)
             } else if view.modified_sliders {
-                format!("Body Preset: {}* (L/R)", draft.name)
+                format!("身材预设：{}*（L/R）", dn)
             } else {
-                format!("Body Preset: {} (L/R)", draft.name)
+                format!("身材预设：{}（L/R）", dn)
             }
         }
         WardrobeRowKind::SaveNewPreset => {
@@ -2604,19 +2632,19 @@ fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) 
                 }
             }
             if view.saved_flash && !view.saved_is_face && view.saved_is_new {
-                let nm = view.saved_text.as_deref().unwrap_or("New Body Preset");
-                format!("CREATED: {}!", nm)
+                let nm = view.saved_text.as_deref().unwrap_or("新身材预设");
+                format!("已创建：{}！", tr(nm))
             } else {
-                "Save New Body Preset (Type Name)".to_owned()
+                "保存新身材预设（输入名称）".to_owned()
             }
         }
         WardrobeRowKind::SaveCurrentPreset => {
             if view.saved_flash && !view.saved_is_face && !view.saved_is_new {
                 let nm = view.saved_text.as_deref().unwrap_or(slot.display_name());
-                format!("SAVED: {}!", nm)
+                format!("已保存：{}！", tr(nm))
             } else {
                 let target = save_target_name(slot, view.selected_slug.as_deref(), &draft.name);
-                format!("Save Body Preset: {target}")
+                format!("保存身材预设：{}", tr(&target))
             }
         }
         WardrobeRowKind::RenamePreset => {
@@ -2627,23 +2655,24 @@ fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) 
             }
             if let Some(slug) = view.selected_slug.as_deref() {
                 if !slug.is_empty() && !state::is_starter_slug(slug) {
-                    return format!("Rename Body Preset: {}", draft.name);
+                    return format!("重命名身材预设：{}", tr(&draft.name));
                 }
             }
-            "Rename Body Preset (Select Custom)".to_owned()
+            "重命名身材预设（请选择自定义预设）".to_owned()
         }
         WardrobeRowKind::FacePresetCycle => {
             let fname = view
                 .selected_face_name
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or("None (Keep Current)");
+                .unwrap_or("无（保持当前）");
+            let fname = tr(fname);
             if view.saved_flash && view.saved_is_face {
-                format!("Face Preset: {fname} [SAVED]")
+                format!("面部预设：{fname} [已保存]")
             } else if view.modified_face_sliders {
-                format!("Face Preset: {fname}* (L/R)")
+                format!("面部预设：{fname}*（L/R）")
             } else {
-                format!("Face Preset: {fname} (L/R)")
+                format!("面部预设：{fname}（L/R）")
             }
         }
         WardrobeRowKind::SaveNewFacePreset => {
@@ -2653,23 +2682,23 @@ fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) 
                 }
             }
             if view.saved_flash && view.saved_is_face && view.saved_is_new {
-                let nm = view.saved_text.as_deref().unwrap_or("New Face Preset");
-                format!("CREATED FACE: {}!", nm)
+                let nm = view.saved_text.as_deref().unwrap_or("新面部预设");
+                format!("已创建面部预设：{}！", tr(nm))
             } else {
-                "Save New Face Preset (Type Name)".to_owned()
+                "保存新面部预设（输入名称）".to_owned()
             }
         }
         WardrobeRowKind::SaveCurrentFacePreset => {
             if view.saved_flash && view.saved_is_face && !view.saved_is_new {
                 let nm = view.saved_text.as_deref().unwrap_or(slot.display_name());
-                format!("SAVED FACE: {}!", nm)
+                format!("已保存面部预设：{}！", tr(nm))
             } else {
                 let target = face_save_target_name(
                     slot,
                     view.selected_face_slug.as_deref(),
                     view.selected_face_name.as_deref(),
                 );
-                format!("Save Face Preset: {target}")
+                format!("保存面部预设：{}", tr(&target))
             }
         }
         WardrobeRowKind::RenameFacePreset => {
@@ -2685,10 +2714,10 @@ fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) 
                         .as_deref()
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or(slug);
-                    return format!("Rename Face Preset: {fname}");
+                    return format!("重命名面部预设：{}", tr(fname));
                 }
             }
-            "Rename Face Preset (Save One First)".to_owned()
+            "重命名面部预设（请先保存一个）".to_owned()
         }
         WardrobeRowKind::DeleteFacePreset => {
             if let Some(slug) = view.selected_face_slug.as_deref() {
@@ -2699,173 +2728,176 @@ fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) 
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or(slug);
                     if view.pending_delete_face_slug.as_deref() == Some(slug) {
-                        return format!("Confirm Delete Face {fname}? (Press A)");
+                        return format!("确认删除面部预设 {}？（按 A）", tr(fname));
                     }
-                    return format!("Delete Face Preset: {fname}");
+                    return format!("删除面部预设：{}", tr(fname));
                 }
             }
-            "Delete Face Preset (Select Saved)".to_owned()
+            "删除面部预设（请选择已保存的）".to_owned()
         }
-        WardrobeRowKind::ClearAllMakeup => "Clear All Makeup (Remove)".to_owned(),
-        WardrobeRowKind::Groom(cat) => hair_makeup::format_label(cat),
+        WardrobeRowKind::ClearAllMakeup => "清除所有妆容（按移除）".to_owned(),
+        WardrobeRowKind::Groom(cat) => groom_label_for_display(hair_makeup::format_label(cat)),
         WardrobeRowKind::HeadEthnicity => {
-            format!("Ethnicity / Race: {} (L/R)", draft.details.head_ethnicity.label())
+            format!("种族 / 族裔：{}（L/R）", tr(draft.details.head_ethnicity.label()))
         }
         WardrobeRowKind::BodySkinShade => {
-            format!("Body Skin Shade: {} (L/R)", draft.details.body_skin_shade.label())
+            format!("身体肤色：{}（L/R）", tr(draft.details.body_skin_shade.label()))
         }
         WardrobeRowKind::EyeColor => {
-            format!("Eye Color: {} (L/R)", draft.details.eye_color.label())
+            format!("眼睛颜色：{}（L/R）", tr(draft.details.eye_color.label()))
         }
         WardrobeRowKind::EyebrowColor => {
-            format!("Eyebrow Color: {} (L/R)", draft.details.eyebrow_color.label())
+            format!("眉毛颜色：{}（L/R）", tr(draft.details.eyebrow_color.label()))
         }
         WardrobeRowKind::LipPreset => {
-            format!("Lip Shape: {} (L/R)", draft.lips.preset.label())
+            format!("唇形：{}（L/R）", tr(draft.lips.preset.label()))
         }
         WardrobeRowKind::LipFullness => {
             let v = draft.lips.fullness;
-            format!("Lip Fullness: {} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
+            format!("唇部饱满度：{} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
         }
         WardrobeRowKind::LipUpper => {
             let v = draft.lips.upper_lip;
-            format!("Upper Lip: {} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
+            format!("上唇：{} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
         }
         WardrobeRowKind::LipLower => {
             let v = draft.lips.lower_lip;
-            format!("Lower Lip: {} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
+            format!("下唇：{} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
         }
         WardrobeRowKind::LipWidth => {
             let v = draft.lips.width;
-            format!("Lip Width: {} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
+            format!("唇宽：{} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
         }
         WardrobeRowKind::LipCorners => {
             let v = draft.lips.corners;
-            format!("Lip Corners: {} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
+            format!("嘴角：{} {:+.0}%", slider_bar(v, -1.0, 1.0), v * 100.0)
         }
         WardrobeRowKind::Morph(id, name) => {
             let (mlo, mhi) = morph_bounds(id, draft.uncapped);
             let v = draft.get_morph(id);
-            format!("{name}: {} {:+.0}%", slider_bar(v, mlo, mhi), v * 100.0)
+            format!("{}: {} {:+.0}%", tr(name), slider_bar(v, mlo, mhi), v * 100.0)
         }
         WardrobeRowKind::PenisLength => {
             let v = draft.bones.penis_length;
-            format!("Jason Length: {} {:.0}%", slider_bar(v, 0.45, 2.50), v * 100.0)
+            format!("Jason 长度：{} {:.0}%", slider_bar(v, 0.45, 2.50), v * 100.0)
         }
         WardrobeRowKind::PenisGirth => {
             let v = draft.bones.penis_girth;
-            format!("Jason Girth: {} {:.0}%", slider_bar(v, 0.50, 2.20), v * 100.0)
+            format!("Jason 粗度：{} {:.0}%", slider_bar(v, 0.50, 2.20), v * 100.0)
         }
         WardrobeRowKind::PenisHead => {
             let v = draft.bones.penis_head;
-            format!("Jason Glans: {} {:.0}%", slider_bar(v, 0.60, 2.00), v * 100.0)
+            format!("Jason 龟头：{} {:.0}%", slider_bar(v, 0.60, 2.00), v * 100.0)
         }
         WardrobeRowKind::ScrotumSize => {
             let v = draft.bones.scrotum_size;
-            format!("Jason Balls: {} {:.0}%", slider_bar(v, 0.50, 2.20), v * 100.0)
+            format!("Jason 睾丸：{} {:.0}%", slider_bar(v, 0.50, 2.20), v * 100.0)
         }
         WardrobeRowKind::BreastBone => {
             let v = draft.bones.breast_bone_scale;
-            format!("Breast Bone: {} {:.0}%", slider_bar(v, 0.60, 1.90), v * 100.0)
+            format!("胸部骨骼：{} {:.0}%", slider_bar(v, 0.60, 1.90), v * 100.0)
         }
         WardrobeRowKind::ButtBone => {
             let v = draft.bones.butt_bone_scale;
-            format!("Butt Bone: {} {:.0}%", slider_bar(v, 0.60, 1.90), v * 100.0)
+            format!("臀部骨骼：{} {:.0}%", slider_bar(v, 0.60, 1.90), v * 100.0)
         }
         WardrobeRowKind::WaistBone => {
             let v = draft.bones.waist_bone_scale;
-            format!("Waist Bone: {} {:.0}%", slider_bar(v, 0.65, 1.60), v * 100.0)
+            format!("腰部骨骼：{} {:.0}%", slider_bar(v, 0.65, 1.60), v * 100.0)
         }
         WardrobeRowKind::ThighBone => {
             let v = draft.bones.thigh_bone_scale;
-            format!("Thigh Bone: {} {:.0}%", slider_bar(v, 0.70, 1.75), v * 100.0)
+            format!("大腿骨骼：{} {:.0}%", slider_bar(v, 0.70, 1.75), v * 100.0)
         }
         WardrobeRowKind::CalfBone => {
             let v = draft.bones.calf_bone_scale;
-            format!("Calf Bone: {} {:.0}%", slider_bar(v, 0.70, 1.75), v * 100.0)
+            format!("小腿骨骼：{} {:.0}%", slider_bar(v, 0.70, 1.75), v * 100.0)
         }
-        WardrobeRowKind::NormalTier => format!("Skin Normals: {} (L/R)", draft.normal_tier.label()),
+        WardrobeRowKind::NormalTier => format!("皮肤法线：{}（L/R）", tr(draft.normal_tier.label())),
         WardrobeRowKind::Cellulite => {
             let v = draft.details.cellulite;
-            format!("Cellulite: {} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
+            format!("橘皮组织：{} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
         }
         WardrobeRowKind::StretchmarksStyle => {
-            format!("Stretchmark Area: {} (L/R)", draft.details.stretchmarks_style.label())
+            format!("生长纹区域：{}（L/R）", tr(draft.details.stretchmarks_style.label()))
         }
         WardrobeRowKind::Stretchmarks => {
             let v = draft.details.stretchmarks;
-            format!("Stretchmarks: {} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
+            format!("生长纹：{} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
         }
         WardrobeRowKind::TanlinesStyle => {
             format!(
-                "Tanlines Style: {} (L/R)",
-                draft.details.tanlines_style.label_for_gender(slot.is_male())
+                "晒痕样式：{}（L/R）",
+                tr(draft.details.tanlines_style.label_for_gender(slot.is_male()))
             )
         }
         WardrobeRowKind::Tanlines => {
             let v = draft.details.tanlines;
-            format!("Tanlines: {} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
+            format!("晒痕：{} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
         }
         WardrobeRowKind::BodySweat => {
             let v = draft.details.body_sweat;
-            format!("Body Sweat: {} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
+            format!("身体汗液：{} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
         }
         WardrobeRowKind::BodyOil => {
             let v = draft.details.body_oil;
-            format!("Body Oil: {} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
+            format!("身体油光：{} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
         }
         WardrobeRowKind::FacepaintStyle => {
-            format!("Facepaint: {} (L/R)", draft.details.facepaint_style.label())
+            format!("面绘：{}（L/R）", tr(draft.details.facepaint_style.label()))
         }
         WardrobeRowKind::FacepaintColor => {
-            format!("Facepaint Color: {} (L/R)", draft.details.facepaint_color.label())
+            format!("面绘颜色：{}（L/R）", tr(draft.details.facepaint_color.label()))
         }
         WardrobeRowKind::FacepaintFinish => {
-            format!("Facepaint Finish: {} (L/R)", draft.details.facepaint_finish.label())
+            format!("面绘质感：{}（L/R）", tr(draft.details.facepaint_finish.label()))
         }
         WardrobeRowKind::FacepaintOpacity => {
             let v = draft.details.facepaint_opacity;
-            format!("Facepaint Opacity: {} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
+            format!("面绘不透明度：{} {:.0}%", slider_bar(v, 0.0, 1.0), v * 100.0)
         }
         WardrobeRowKind::PubicHairStyle => {
-            format!("Pubic Hair: {} (L/R)", draft.details.pubic_hair_style.label())
+            format!("阴毛：{}（L/R）", tr(draft.details.pubic_hair_style.label()))
         }
         WardrobeRowKind::PubicHairColor => {
-            format!("Pubic Hair Color: {} (L/R)", draft.details.pubic_hair_color.label())
+            format!("阴毛颜色：{}（L/R）", tr(draft.details.pubic_hair_color.label()))
         }
         WardrobeRowKind::ArmpitHairStyle => {
-            format!("Armpit Hair: {} (L/R)", draft.details.armpit_hair_style.label())
+            format!("腋毛：{}（L/R）", tr(draft.details.armpit_hair_style.label()))
         }
         WardrobeRowKind::ArmpitHairColor => {
-            format!("Armpit Hair Color: {} (L/R)", draft.details.armpit_hair_color.label())
+            format!("腋毛颜色：{}（L/R）", tr(draft.details.armpit_hair_color.label()))
         }
         WardrobeRowKind::ArmHair => {
             format!(
-                "Arm Hair: {} (L/R)",
-                if draft.details.arm_hair_removed { "Off (Shaved)" } else { "On" }
+                "手臂毛发：{}（L/R）",
+                tr(if draft.details.arm_hair_removed { "关（剃毛）" } else { "开" })
             )
         }
-        WardrobeRowKind::RemoveAllBodyHair => "Remove All Body Hair (Smooth)".to_owned(),
+        WardrobeRowKind::RemoveAllBodyHair => "移除所有体毛（光滑）".to_owned(),
         WardrobeRowKind::Uncapped => {
-            format!("Uncapped Limits: {}", if draft.uncapped { "ON (Extreme)" } else { "OFF" })
+            format!(
+                "解除滑块上限：{}",
+                tr(if draft.uncapped { "开（极端）" } else { "关" })
+            )
         }
         WardrobeRowKind::DeleteCustomPreset => {
             if let Some(slug) = view.selected_slug.as_deref() {
                 if !slug.is_empty() && !state::is_starter_slug(slug) {
                     if view.pending_delete_slug.as_deref() == Some(slug) {
-                        return format!("Confirm Delete {}? (Press A)", draft.name);
+                        return format!("确认删除 {}？（按 A）", tr(&draft.name));
                     }
-                    return format!("Delete Custom Preset: {}", draft.name);
+                    return format!("删除自定义预设：{}", tr(&draft.name));
                 }
             }
-            "Delete Custom Preset (Select Custom)".to_owned()
+            "删除自定义预设（请选择自定义预设）".to_owned()
         }
-        WardrobeRowKind::ResetAll => format!("Reset {} to Stock", slot.display_name()),
+        WardrobeRowKind::ResetAll => format!("将 {} 重置为原版", slot.display_name()),
     }
 }
 
 pub fn refresh_all_labels(now_ms: u64) {
-    set_local_label(TXT_TAB_BODY, "Body Studio");
+    set_local_label(TXT_TAB_BODY, "身材工作室");
     let (naming_kind, naming_display) = NAMING
         .try_lock()
         .ok()
@@ -2878,11 +2910,11 @@ pub fn refresh_all_labels(now_ms: u64) {
                         .copied()
                         .unwrap_or(b'A') as char;
                     let shown = if ch == ' ' { "SPC".to_owned() } else { ch.to_string() };
-                    format!("Name: {}[{shown}] (U/D=Char R=Add X=Del A=Save)", ns.buf)
+                    format!("名称：{}[{shown}]（U/D=字符 R=添加 X=删除 A=保存）", ns.buf)
                 } else if ns.buf.is_empty() {
-                    format!("Name: {cursor} (Type or Enter/A=Auto | Esc/B=Cancel)")
+                    format!("名称：{cursor}（直接输入 或 Enter/A=自动 | Esc/B=取消）")
                 } else {
-                    format!("Name: {}{cursor} (Enter/A=Save | Esc/B=Cancel)", ns.buf)
+                    format!("名称：{}{cursor}（Enter/A=保存 | Esc/B=取消）", ns.buf)
                 };
                 (Some(ns.kind.clone()), Some(disp))
             })
@@ -2938,7 +2970,7 @@ pub fn refresh_all_labels(now_ms: u64) {
         .or_else(|| state::effective_preset(slot))
         .unwrap_or_else(|| {
             BodyPreset::stock(
-                format!("{} Custom", slot.display_name()),
+                format!("{} 自定义", slot.display_name()),
                 if slot.is_male() { BodyGender::Male } else { BodyGender::Female },
             )
         });
@@ -3014,7 +3046,7 @@ fn save_named_new_preset(requested_name: &str, now_ms: u64) {
         let sl = active_player_slot();
         let d = state::effective_preset(sl).unwrap_or_else(|| {
             BodyPreset::stock(
-                format!("{} Custom", sl.display_name()),
+                format!("{} 自定义", sl.display_name()),
                 if sl.is_male() { BodyGender::Male } else { BodyGender::Female },
             )
         });
@@ -3044,8 +3076,8 @@ fn save_named_new_preset(requested_name: &str, now_ms: u64) {
             }
             sync_preset_cycle_idx(slot, &slug);
             queue_toast(
-                "VI Body Studio",
-                format!("Created & equipped body preset \"{new_name}\" for {}", slot.display_name()),
+                "VI 身材工作室",
+                format!("已创建并装备身材预设“{}”给 {}", tr(&new_name), slot.display_name()),
             );
         }
         Err(e) => {
@@ -3089,11 +3121,14 @@ fn apply_rename_custom_preset(old_slug: &str, requested_name: &str, now_ms: u64)
                 s.notice_was_active = true;
             }
             sync_preset_cycle_idx(slot, &new_slug);
-            queue_toast("VI Body Studio", format!("Renamed body preset to \"{final_name}\""));
+            queue_toast(
+                "VI 身材工作室",
+                format!("已将身材预设重命名为“{}”", tr(&final_name)),
+            );
         }
         Err(e) => {
             tracing::warn!("vi_body: failed to rename body preset {old_slug:?}: {e}");
-            queue_toast("VI Body Studio", format!("Rename failed: {e}"));
+            queue_toast("VI 身材工作室", format!("重命名失败：{}", tr(&e)));
         }
     }
 }
@@ -3106,7 +3141,7 @@ fn save_named_new_face_preset(requested_name: &str, now_ms: u64) {
         let sl = active_player_slot();
         let d = state::effective_preset(sl).unwrap_or_else(|| {
             BodyPreset::stock(
-                "Vanilla Stock",
+                "原版身材",
                 if sl.is_male() { BodyGender::Male } else { BodyGender::Female },
             )
         });
@@ -3140,8 +3175,8 @@ fn save_named_new_face_preset(requested_name: &str, now_ms: u64) {
             }
             sync_face_preset_cycle_idx(slot, &slug);
             queue_toast(
-                "VI Body Studio",
-                format!("Created & equipped face preset \"{new_name}\" for {}", slot.display_name()),
+                "VI 身材工作室",
+                format!("已创建并装备面部预设“{}”给 {}", tr(&new_name), slot.display_name()),
             );
         }
         Err(e) => {
@@ -3184,11 +3219,14 @@ fn apply_rename_face_preset(old_slug: &str, requested_name: &str, now_ms: u64) {
                 s.notice_was_active = true;
             }
             sync_face_preset_cycle_idx(slot, &new_slug);
-            queue_toast("VI Body Studio", format!("Renamed face preset to \"{final_name}\""));
+            queue_toast(
+                "VI 身材工作室",
+                format!("已将面部预设重命名为“{}”", tr(&final_name)),
+            );
         }
         Err(e) => {
             tracing::warn!("vi_body: failed to rename face preset {old_slug:?}: {e}");
-            queue_toast("VI Body Studio", format!("Face rename failed: {e}"));
+            queue_toast("VI 身材工作室", format!("面部预设重命名失败：{}", tr(&e)));
         }
     }
 }
@@ -3240,8 +3278,8 @@ fn commit_current_face_draft(now_ms: u64, show_toast: bool) {
             sync_face_preset_cycle_idx(slot, &slug);
             if show_toast {
                 queue_toast(
-                    "VI Body Studio",
-                    format!("Saved face preset \"{target_name}\" for {}", slot.display_name()),
+                    "VI 身材工作室",
+                    format!("已保存面部预设“{}”给 {}", tr(&target_name), slot.display_name()),
                 );
             }
         }
@@ -3291,7 +3329,7 @@ fn delete_selected_face_preset(now_ms: u64) {
                 s.notice_was_active = false;
             }
             hair_makeup::clear_live_skin_tone_override(slot);
-            queue_toast("VI Body Studio", format!("Deleted face preset \"{old_name}\""));
+            queue_toast("VI 身材工作室", format!("已删除面部预设“{}”", tr(&old_name)));
             refresh_all_labels(now_ms);
         }
         Ok(false) => {}
@@ -3523,7 +3561,10 @@ fn commit_current_draft(now_ms: u64, show_toast: bool) {
                 s.notice_was_active = true;
             }
             if show_toast {
-                queue_toast("VI Body Studio", format!("Saved body \"{name}\" for {}", slot.display_name()));
+                queue_toast(
+                    "VI 身材工作室",
+                    format!("已为 {} 保存身材“{}”", slot.display_name(), tr(&name)),
+                );
             }
             return;
         }
@@ -3540,11 +3581,11 @@ fn commit_current_draft(now_ms: u64, show_toast: bool) {
             s.saved_notice_until = now_ms.saturating_add(2500);
             s.saved_notice_is_new = false;
             s.saved_notice_is_face = false;
-            s.saved_notice_text = Some("Vanilla Stock".to_owned());
+            s.saved_notice_text = Some("原版身材".to_owned());
             s.notice_was_active = true;
         }
         if show_toast {
-            queue_toast("VI Body Studio", format!("Saved Vanilla Stock body for {}", slot.display_name()));
+            queue_toast("VI 身材工作室", format!("已为 {} 保存原版身材", slot.display_name()));
         }
         return;
     }
@@ -3577,8 +3618,8 @@ fn commit_current_draft(now_ms: u64, show_toast: bool) {
             sync_preset_cycle_idx(slot, &slug);
             if show_toast {
                 queue_toast(
-                    "VI Body Studio",
-                    format!("Saved body preset \"{target_name}\" for {}", slot.display_name()),
+                    "VI 身材工作室",
+                    format!("已保存身材预设“{}”给 {}", tr(&target_name), slot.display_name()),
                 );
             }
         }
@@ -3615,7 +3656,7 @@ fn delete_selected_custom_preset(now_ms: u64) {
                 .map(|(_, d)| d)
                 .unwrap_or_else(|| {
                     BodyPreset::stock(
-                        "Vanilla Stock",
+                        "原版身材",
                         if slot.is_male() { BodyGender::Male } else { BodyGender::Female },
                     )
                 });
@@ -3630,7 +3671,7 @@ fn delete_selected_custom_preset(now_ms: u64) {
                 s.saved_notice_until = 0;
                 s.notice_was_active = false;
             }
-            queue_toast("VI Body Studio", format!("Deleted body preset \"{old_name}\""));
+            queue_toast("VI 身材工作室", format!("已删除身材预设“{}”", tr(&old_name)));
             refresh_all_labels(now_ms);
         }
         Ok(false) => {}
@@ -3646,7 +3687,7 @@ fn reset_to_stock(now_ms: u64) {
         .map(|s| s.active_slot)
         .unwrap_or_else(|_| active_player_slot());
     let draft = BodyPreset::stock(
-        "Vanilla Stock",
+        "原版身材",
         if slot.is_male() { BodyGender::Male } else { BodyGender::Female },
     );
     if let Ok(mut s) = SESSION.lock() {
@@ -3663,14 +3704,14 @@ fn reset_to_stock(now_ms: u64) {
         s.saved_notice_until = now_ms.saturating_add(2500);
         s.saved_notice_is_new = false;
         s.saved_notice_is_face = false;
-        s.saved_notice_text = Some("Vanilla Stock".to_owned());
+        s.saved_notice_text = Some("原版身材".to_owned());
         s.notice_was_active = true;
     }
     state::set_ingame_draft(Some((slot, draft)));
     state::assign_preset_slug(slot, String::new());
     state::assign_face_preset_slug(slot, String::new());
     hair_makeup::select_skin_tone_item(0, now_ms);
-    queue_toast("VI Body Studio", format!("Reset {} to Vanilla Stock", slot.display_name()));
+    queue_toast("VI 身材工作室", format!("已将 {} 重置为原版身材", slot.display_name()));
     tracing::info!("vi_body [reset]: slot={} reset to Vanilla Stock", slot.display_name());
     refresh_all_labels(now_ms);
 }
@@ -3713,8 +3754,8 @@ fn select_row(idx: usize, now_ms: u64) {
                     start_naming_mode(NamingKind::Rename { old_slug: slug }, cur_name, now_ms);
                 } else {
                     queue_toast(
-                        "VI Body Studio",
-                        "Select or create a custom body preset first before renaming.",
+                        "VI 身材工作室",
+                        "请先选择或创建一个自定义身材预设，然后再重命名。",
                     );
                 }
             }
@@ -3739,8 +3780,8 @@ fn select_row(idx: usize, now_ms: u64) {
                 start_naming_mode(NamingKind::RenameFace { old_slug: slug }, cur_name, now_ms);
             } else {
                 queue_toast(
-                    "VI Body Studio",
-                    "Save or select a Face Preset first before renaming.",
+                    "VI 身材工作室",
+                    "请先保存或选择一个面部预设，然后再重命名。",
                 );
             }
         }
@@ -3753,7 +3794,7 @@ fn select_row(idx: usize, now_ms: u64) {
                 let sl = active_player_slot();
                 let d = state::effective_preset(sl).unwrap_or_else(|| {
                     BodyPreset::stock(
-                        format!("{} Custom", sl.display_name()),
+                        format!("{} 自定义", sl.display_name()),
                         if sl.is_male() { BodyGender::Male } else { BodyGender::Female },
                     )
                 });
@@ -3770,8 +3811,8 @@ fn select_row(idx: usize, now_ms: u64) {
                 s.pending_delete_face_slug = None;
             }
             queue_toast(
-                "VI Body Studio",
-                format!("Cleared all makeup for {}", slot.display_name()),
+                "VI 身材工作室",
+                format!("已清除 {} 的所有妆容", slot.display_name()),
             );
             refresh_all_labels(now_ms);
         }
@@ -3780,7 +3821,7 @@ fn select_row(idx: usize, now_ms: u64) {
                 let sl = active_player_slot();
                 let d = state::effective_preset(sl).unwrap_or_else(|| {
                     BodyPreset::stock(
-                        format!("{} Custom", sl.display_name()),
+                        format!("{} 自定义", sl.display_name()),
                         if sl.is_male() { BodyGender::Male } else { BodyGender::Female },
                     )
                 });
@@ -3803,8 +3844,8 @@ fn select_row(idx: usize, now_ms: u64) {
                 s.pending_delete_slug = None;
             }
             queue_toast(
-                "VI Body Studio",
-                format!("Removed all body hair for {}", slot.display_name()),
+                "VI 身材工作室",
+                format!("已移除 {} 的所有体毛", slot.display_name()),
             );
             refresh_all_labels(now_ms);
         }
@@ -3874,7 +3915,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
         let sl = active_player_slot();
         let d = state::effective_preset(sl).unwrap_or_else(|| {
             BodyPreset::stock(
-                format!("{} Custom", sl.display_name()),
+                format!("{} 自定义", sl.display_name()),
                 if sl.is_male() { BodyGender::Male } else { BodyGender::Female },
             )
         });
@@ -4654,7 +4695,7 @@ fn enter_body_tab(now_ms: u64) {
         s.pending_delete_face_slug = None;
         let draft = state::effective_preset(slot).unwrap_or_else(|| {
             BodyPreset::stock(
-                "Vanilla Stock",
+                "原版身材",
                 if slot.is_male() { BodyGender::Male } else { BodyGender::Female },
             )
         });
@@ -6727,7 +6768,7 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
 }
 
 pub fn install(base_addr: usize) {
-    set_local_label(TXT_TAB_BODY, "Body Studio");
+    set_local_label(TXT_TAB_BODY, "身材工作室");
     wardrobe_naked::init_labels();
     refresh_all_labels(0);
 

@@ -30,9 +30,9 @@ pub enum WeightTarget {
 impl WeightTarget {
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Big100 => "Weight 100 (Big / High)",
-            Self::Mid50 => "Weight 50 (Blend)",
-            Self::Small0 => "Weight 0 (Small / Low)",
+            Self::Big100 => "权重 100（大 / 高）",
+            Self::Mid50 => "权重 50（混合）",
+            Self::Small0 => "权重 0（小 / 低）",
         }
     }
 }
@@ -56,7 +56,7 @@ struct RawXmlPreset {
 
 /// Imports every `<Preset>` from a single Skyrim BodySlide / CBBE / 3BA / BHUNP / HIMBO / OBody `.xml` file.
 pub fn import_xml_file(path: &Path, weight: WeightTarget) -> Result<Vec<ImportedPreset>, String> {
-    let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let raw = fs::read_to_string(path).map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
     import_xml_str(&raw, weight)
 }
 
@@ -66,7 +66,7 @@ pub fn import_xml_folder(dir: &Path, weight: WeightTarget) -> Result<Vec<Importe
     collect_xml_files(dir, &mut xml_files);
     xml_files.sort();
     if xml_files.is_empty() {
-        return Err(format!("No .xml BodySlide presets found in {}", dir.display()));
+        return Err(format!("在 {} 中没有找到 .xml BodySlide 预设", dir.display()));
     }
     let mut out = Vec::new();
     for f in xml_files {
@@ -75,7 +75,7 @@ pub fn import_xml_folder(dir: &Path, weight: WeightTarget) -> Result<Vec<Importe
         }
     }
     if out.is_empty() {
-        return Err("Found .xml files, but none contained valid <Preset> BodySlide definitions.".into());
+        return Err("找到了 .xml 文件，但其中没有有效的 <Preset> BodySlide 定义。".into());
     }
     Ok(out)
 }
@@ -101,7 +101,7 @@ fn collect_xml_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 pub fn import_xml_str(xml: &str, weight: WeightTarget) -> Result<Vec<ImportedPreset>, String> {
     let raw_presets = parse_bodyslide_xml(xml);
     if raw_presets.is_empty() {
-        return Err("No <Preset> blocks found in XML".into());
+        return Err("XML 中没有找到 <Preset> 块".into());
     }
     Ok(raw_presets
         .into_iter()
@@ -164,7 +164,7 @@ fn parse_bodyslide_xml(xml: &str) -> Vec<RawXmlPreset> {
                 .get("name")
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "Imported CBBE Preset".into());
+                .unwrap_or_else(|| "导入的 CBBE 预设".into());
             let set = attrs.get("set").cloned().unwrap_or_default();
             let p = RawXmlPreset {
                 name,
@@ -531,12 +531,12 @@ fn convert_raw_preset(rp: RawXmlPreset, weight: WeightTarget) -> ImportedPreset 
     let total_sliders = sliders.len();
     let mut preset = BodyPreset::stock(rp.name.clone(), gender);
     preset.author = if rp.set.is_empty() {
-        "Imported Skyrim BodySlide/CBBE".into()
+        "导入自 Skyrim BodySlide/CBBE".into()
     } else {
-        format!("Imported from Skyrim ({})", rp.set)
+        format!("导入自 Skyrim（{}）", rp.set)
     };
     preset.description = format!(
-        "Calibrated 1:1 from Skyrim BodySlide XML preset '{}' (set: {}).",
+        "按 Skyrim BodySlide XML 预设《{}》1:1 校准（预设集：{}）。",
         rp.name,
         if rp.set.is_empty() { "CBBE/3BA/OBody" } else { &rp.set }
     );

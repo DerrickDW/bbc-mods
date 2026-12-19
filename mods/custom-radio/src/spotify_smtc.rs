@@ -97,7 +97,9 @@ fn update_direct_track_clock(artist: &str, title: &str, playing: bool) -> (u64, 
     let is_real_track = !title.is_empty()
         && !title.eq_ignore_ascii_case("spotify")
         && !artist.eq_ignore_ascii_case("paused")
-        && !artist.eq_ignore_ascii_case("connecting...");
+        && !artist.eq_ignore_ascii_case("已暂停")
+        && !artist.eq_ignore_ascii_case("connecting...")
+        && !artist.eq_ignore_ascii_case("正在连接...");
 
     let now = Instant::now();
     if !is_real_track {
@@ -504,13 +506,13 @@ fn parse_window_track_info(exe: &str, raw_title: &str) -> (String, String, bool)
     if exe == "spotify.exe" {
         let lower = t.to_ascii_lowercase();
         if lower == "spotify" || lower == "spotify free" || lower == "spotify premium" {
-            return ("Spotify".into(), "Paused".into(), false);
+            return ("Spotify".into(), "已暂停".into(), false);
         }
         // Spotify Desktop title format: "Artist - Song Title"
         if let Some((artist, song)) = t.split_once(" - ") {
             return (song.trim().to_string(), artist.trim().to_string(), true);
         }
-        return (t.to_string(), "Spotify Desktop".into(), true);
+        return (t.to_string(), "Spotify 桌面版".into(), true);
     }
 
     // Browser title format: strip trailing " - Google Chrome" / " - Microsoft Edge" / " - Brave" / etc.
@@ -524,9 +526,9 @@ fn parse_window_track_info(exe: &str, raw_title: &str) -> (String, String, bool)
     }
     let lower = stripped.to_ascii_lowercase();
     if lower.contains("spotify") {
-        return ("Spotify".into(), "Spotify Web Player".into(), false);
+        return ("Spotify".into(), "Spotify 网页版".into(), false);
     }
-    (stripped.to_string(), "Spotify Web Player".into(), true)
+    (stripped.to_string(), "Spotify 网页版".into(), true)
 }
 
 fn tap_media_key(vk: u8) {
@@ -829,9 +831,9 @@ pub fn query_now_playing(station_name: &str) -> Option<NowPlaying> {
         let source_fallback = {
             let exe = ACTIVE_TARGET_EXE.lock().unwrap_or_else(|e| e.into_inner());
             if exe.as_deref() == Some("spotify.exe") {
-                "Spotify Desktop"
+                "Spotify 桌面版"
             } else {
-                "Spotify Web Player"
+                "Spotify 网页版"
             }
         };
 
@@ -892,7 +894,7 @@ pub fn query_now_playing(station_name: &str) -> Option<NowPlaying> {
         return Some(NowPlaying {
             station: station_name.to_string(),
             title: "Spotify".into(),
-            artist: if exe == "spotify.exe" { "Spotify Desktop".into() } else { "Spotify Web Player".into() },
+            artist: if exe == "spotify.exe" { "Spotify 桌面版".into() } else { "Spotify 网页版".into() },
             pos_ms: 0,
             dur_ms: 0,
             playing: active,
@@ -1029,7 +1031,7 @@ mod tests {
         assert_eq!((t.as_str(), a.as_str(), p), ("Designer", "Sheff G", true));
 
         let (t2, a2, p2) = parse_window_track_info("spotify.exe", "Spotify Free");
-        assert_eq!((t2.as_str(), a2.as_str(), p2), ("Spotify", "Paused", false));
+        assert_eq!((t2.as_str(), a2.as_str(), p2), ("Spotify", "已暂停", false));
 
         let (t3, a3, p3) = parse_window_track_info("chrome.exe", "witchblades \u{2022} Lil Peep - Google Chrome");
         assert_eq!((t3.as_str(), a3.as_str(), p3), ("witchblades", "Lil Peep", true));

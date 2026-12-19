@@ -480,7 +480,7 @@ fn collect_rec(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 
 /// Extracts `(artist, title)` nicely from a filename like `"The Weeknd - Blinding Lights.mp3"`.
 pub fn parse_track_filename(path: &Path) -> (String, String) {
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Unknown Track").trim();
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("未知曲目").trim();
     // Strip leading track numbers like "01 - " or "01. "
     let cleaned = stem
         .trim_start_matches(|c: char| c.is_ascii_digit())

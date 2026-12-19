@@ -961,15 +961,15 @@ unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u3
         && let Ok(d) = m.try_lock()
         && let Some(&(_, ptr)) = d.entries.iter().find(|(h, _)| *h == hash)
     {
-        return ptr;
+        return crate::lang::translate_ptr(ptr);
     }
     if let Ok(l) = LABELS.try_lock()
         && let Some((_, t)) = l.iter().find(|(h, _)| *h == hash)
     {
-        return t.as_ptr();
+        return crate::lang::translate_ptr(t.as_ptr());
     }
     if hash == HASH_MODS {
-        return c"Mod Settings".as_ptr();
+        return if crate::lang::is_zh() { c"模组设置".as_ptr() } else { c"Mod Settings".as_ptr() };
     }
     if let Some(text) = crate::native_screen::text_for(hash) {
         return text;

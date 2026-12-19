@@ -277,8 +277,14 @@ fn track_toast() {
     if first || !heard || !np.playing || np.title.is_empty() {
         return;
     }
-    let by = if np.artist.is_empty() { np.station.clone() } else { format!("{}  ·  {}", np.artist, np.station) };
-    crate::feed::request_minor(crate::feed::Msg::Raw(format!("{}\n{by}", np.title)), 4.0);
+    // 通知是原生 help 文本（不经宿主的动态标签翻译）：中文状态文本（"正在连接..." 等）在这里按界面语言翻译，
+    // 标题与艺人分属独立表项，拼成一整条后就查不到了。
+    let by = if np.artist.is_empty() {
+        np.station.clone()
+    } else {
+        format!("{}  ·  {}", crate::sdk::tr(&np.artist), np.station)
+    };
+    crate::feed::request_minor(crate::feed::Msg::Raw(format!("{}\n{by}", crate::sdk::tr(&np.title))), 4.0);
 }
 
 /// Computes the calibrated linear output gain for Custom Radio (WASAPI) or Spotify Desktop,
@@ -835,7 +841,7 @@ fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
                                 let mut np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner());
                                 np.station = station.name.clone();
                                 np.title = "Spotify".into();
-                                np.artist = "Connecting...".into();
+                                np.artist = "正在连接...".into();
                                 np.playing = true;
                                 np.skippable = true;
                                 wheel::update_dynamic_labels(&np);
@@ -849,7 +855,7 @@ fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
                             {
                                 let mut np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner());
                                 np.station = station.name.clone();
-                                np.title = "Starting Spotify playlist...".into();
+                                np.title = "正在启动 Spotify 播放列表...".into();
                                 np.artist = station.name.clone();
                                 np.playing = true;
                                 np.skippable = true;
@@ -1206,7 +1212,7 @@ fn spawn_folder_worker(
                 let Some(path) = file_opt else {
                     let mut np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner());
                     np.station = station_name.clone();
-                    np.title = "Drop MP3/FLAC/WAV files in folder".into();
+                    np.title = "请把 MP3/FLAC/WAV 文件放入文件夹".into();
                     np.artist = station_name.clone();
                     np.playing = false;
                     np.skippable = false;
@@ -1293,7 +1299,7 @@ fn spawn_stream_worker(rt: Arc<Runtime>, station_name: String, url: String) -> s
                     tracing::warn!("custom-radio stream ({station_name}): {e}");
                     {
                         let mut np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner());
-                        np.title = "Reconnecting...".into();
+                        np.title = "正在重新连接...".into();
                         wheel::update_dynamic_labels(&np);
                     }
                     std::thread::sleep(Duration::from_secs(3));
@@ -1321,7 +1327,7 @@ fn spawn_youtube_worker(
             let Some(ytdlp_path) = ytdlp else {
                 let mut np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner());
                 np.station = station_name.clone();
-                np.title = "yt-dlp.exe not found (put in custom-radios\\tools\\)".into();
+                np.title = "未找到 yt-dlp.exe（请放入 custom-radios\\tools\\）".into();
                 np.artist = station_name.clone();
                 np.playing = false;
                 wheel::update_dynamic_labels(&np);
@@ -1352,7 +1358,7 @@ fn spawn_youtube_worker(
                 {
                     let mut np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner());
                     np.station = station_name.clone();
-                    np.title = "Loading YouTube playlist...".into();
+                    np.title = "正在加载 YouTube 播放列表...".into();
                     np.artist = station_name.clone();
                     np.playing = true;
                     np.skippable = true;
@@ -1376,7 +1382,7 @@ fn spawn_youtube_worker(
                         cache.lock().unwrap_or_else(|e| e.into_inner()).fetching = false;
                         tracing::warn!("custom-radio youtube ({station_name}): {e}");
                         let mut np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner());
-                        np.title = "YouTube load failed".into();
+                        np.title = "YouTube 加载失败".into();
                         wheel::update_dynamic_labels(&np);
                         return;
                     }
@@ -1755,7 +1761,7 @@ extern "C" fn get_shuffle() -> bool { SHUFFLE_LOCAL.load(Ordering::Relaxed) }
 extern "C" fn set_shuffle(v: bool) { SHUFFLE_LOCAL.store(v, Ordering::Relaxed) }
 
 extern "C" fn station_values(ctx: *mut c_void, push: CValuesPush) {
-    let s0 = "Stock Game Radio";
+    let s0 = "原版游戏电台";
     push(ctx, s0.as_ptr(), s0.len());
     if let Some(rt) = RT.get() {
         let c = rt.cfg.lock().unwrap_or_else(|e| e.into_inner());
@@ -1784,7 +1790,7 @@ extern "C" fn set_volume(idx: usize) {
 extern "C" fn get_zero() -> usize { 0 }
 
 extern "C" fn skip_track_values(ctx: *mut c_void, push: CValuesPush) {
-    for s in ["Ready", "Next Track", "Previous Track"] {
+    for s in ["待机", "下一曲", "上一曲"] {
         push(ctx, s.as_ptr(), s.len());
     }
 }
@@ -1797,7 +1803,7 @@ extern "C" fn set_skip_track(idx: usize) {
 }
 
 extern "C" fn reload_values(ctx: *mut c_void, push: CValuesPush) {
-    for s in ["Ready", "Reload Now"] {
+    for s in ["待机", "立即重新加载"] {
         push(ctx, s.as_ptr(), s.len());
     }
 }
@@ -1808,20 +1814,20 @@ extern "C" fn set_reload(idx: usize) {
 }
 
 fn register_mod_settings() {
-    const GROUP: &str = "Custom Radio";
+    const GROUP: &str = "自定义电台";
     sdk::register_switch(
         GROUP,
         "custom_radio.on",
-        "Custom Radio & Spotify",
-        "Enable Custom Radio stations (local folders, streams, YouTube) and Spotify in the Radio Wheel.",
+        "自定义电台与 Spotify",
+        "在电台轮盘中启用自定义电台（本地文件夹、网络流、YouTube）与 Spotify。",
         get_enabled,
         set_enabled,
     );
     sdk::register_choice(
         GROUP,
         "custom_radio.station",
-        "Active Station",
-        "Choose Stock GTA Radio, Spotify, or any Custom Radio station from custom-radios\\.",
+        "当前电台",
+        "选择原版游戏电台、Spotify，或 custom-radios\\ 中的任意自定义电台。",
         station_values,
         get_station,
         set_station,
@@ -1829,8 +1835,8 @@ fn register_mod_settings() {
     sdk::register_choice(
         GROUP,
         "custom_radio.skip",
-        "Skip Track",
-        "Hold Radio Wheel (D-Pad Left) + LT/RT to Skip, R3 for Volume, X to Pause (or PgUp/PgDn, Home/End, F6).",
+        "切换曲目",
+        "按住电台轮盘（D-Pad 左）+ LT/RT 切换曲目，R3 调音量，X 暂停（也可用 PgUp/PgDn、Home/End、F6）。",
         skip_track_values,
         get_zero,
         set_skip_track,
@@ -1838,8 +1844,8 @@ fn register_mod_settings() {
     sdk::register_choice(
         GROUP,
         "custom_radio.output",
-        "Audio Output",
-        "Choose the radio playback device. An offline selection stays silent until reconnected. Spotify uses its own output.",
+        "音频输出",
+        "选择电台的播放设备。所选设备离线时会保持静音，直到重新连接。Spotify 使用其自身的输出设备。",
         crate::outputs::values,
         crate::outputs::get,
         crate::outputs::set,
@@ -1847,8 +1853,8 @@ fn register_mod_settings() {
     sdk::register_choice(
         GROUP,
         "custom_radio.volume",
-        "Radio Volume",
-        "Calibrated volume level for Custom Radio & Spotify (also follows Pause Menu Audio sliders & phone-call ducking).",
+        "电台音量",
+        "自定义电台与 Spotify 的校准音量等级（同时跟随暂停菜单的音频滑块与来电自动降低）。",
         volume_values,
         get_volume,
         set_volume,
@@ -1856,80 +1862,80 @@ fn register_mod_settings() {
     sdk::register_switch(
         GROUP,
         "custom_radio.on_foot",
-        "Headphones (Play On Foot)",
-        "Keep Custom Radio or Spotify playing even after exiting your vehicle.",
+        "耳机（步行时播放）",
+        "离开车辆后仍继续播放自定义电台或 Spotify。",
         get_on_foot,
         set_on_foot,
     );
     sdk::register_switch(
         GROUP,
         "custom_radio.resume_local",
-        "Resume Local Stations",
-        "Save each folder station's song and position. Overrides Radio Clock for local folders on the next tune.",
+        "续播本地电台",
+        "保存每个文件夹电台的歌曲与播放位置。下次选台时，本地文件夹优先于 Radio Clock。",
         resume::enabled,
         resume::set_enabled,
     );
     sdk::register_switch(
         GROUP,
         "custom_radio.duck_cutscenes",
-        "Auto Duck (Calls, Dialogue & Cutscenes)",
-        "Lower Custom Radio & Spotify automatically during phone calls, dialogue, and cutscenes.",
+        "自动降压（来电、对话与过场）",
+        "在来电、对话与过场期间自动降低自定义电台与 Spotify 的音量。",
         get_duck,
         set_duck,
     );
     sdk::register_switch(
         GROUP,
         "custom_radio.pause_menu",
-        "Pause in Pause Menu",
-        "Automatically pause Custom Radio & Spotify while the pause menu is open.",
+        "暂停菜单中暂停",
+        "暂停菜单打开时自动暂停自定义电台与 Spotify。",
         get_pause_menu,
         set_pause_menu,
     );
     sdk::register_switch(
         GROUP,
         "custom_radio.notify_track_foot",
-        "Track Notifications On Foot",
-        "Show the new track's title and artist on foot (Headphones mode).",
+        "步行时的曲目通知",
+        "步行时显示新曲目的标题与艺人（耳机模式）。",
         get_notify_track_foot,
         set_notify_track_foot,
     );
     sdk::register_switch(
         GROUP,
         "custom_radio.notify_track_vehicle",
-        "Track Notifications In Vehicles",
-        "Show the new track's title and artist in a vehicle.",
+        "车内的曲目通知",
+        "在车内显示新曲目的标题与艺人。",
         get_notify_track_vehicle,
         set_notify_track_vehicle,
     );
     sdk::register_switch(
         GROUP,
         "custom_radio.notify_volume_foot",
-        "Volume Notifications On Foot",
-        "Show the volume after RB + R3 on foot (Headphones mode).",
+        "步行时的音量通知",
+        "步行时按 RB + R3 后显示音量（耳机模式）。",
         get_notify_volume_foot,
         set_notify_volume_foot,
     );
     sdk::register_switch(
         GROUP,
         "custom_radio.notify_volume_vehicle",
-        "Volume Notifications In Vehicles",
-        "Show the volume after RB + R3 in a vehicle.",
+        "车内的音量通知",
+        "在车内按 RB + R3 后显示音量。",
         get_notify_volume_vehicle,
         set_notify_volume_vehicle,
     );
     sdk::register_switch(
         GROUP,
         "custom_radio.shuffle",
-        "Shuffle Local Stations",
-        "Shuffle track order inside local folder radio stations.",
+        "打乱本地电台",
+        "打乱本地文件夹电台内的曲目播放顺序。",
         get_shuffle,
         set_shuffle,
     );
     sdk::register_choice(
         GROUP,
         "custom_radio.playback",
-        "Local Playback Mode",
-        "Overrides shuffle for local folders. Use existing settings restores the shuffle switch and station defaults.",
+        "本地播放模式",
+        "对本地文件夹覆盖打乱设置。选择“沿用现有设置”会恢复打乱开关与电台默认设置。",
         playback::values,
         playback::get,
         playback::set,
@@ -1937,8 +1943,8 @@ fn register_mod_settings() {
     sdk::register_choice(
         GROUP,
         "custom_radio.reload",
-        "Reload Stations",
-        "Re-scan custom-radios\\ folders and stations.ini (after using Edit-Radio-Stations.cmd) without restarting.",
+        "重新加载电台",
+        "无需重启游戏，重新扫描 custom-radios\\ 文件夹与 stations.ini（在使用 Edit-Radio-Stations.cmd 之后）。",
         reload_values,
         get_zero,
         set_reload,

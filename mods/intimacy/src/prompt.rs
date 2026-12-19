@@ -388,8 +388,12 @@ unsafe fn set_prompt_enabled(base: usize, prompt: usize, enabled: bool) {
     unsafe { f(prompt, u8::from(enabled)) };
 }
 
+/// Sends the prompt's display text to `CUiPrompt::SetText` — the only player-visible text on our
+/// prompts, so the Chinese source text is translated for the current interface language here.
+/// Only ever called with display labels (never with key names, hashes or other internal strings).
 unsafe fn set_prompt_text_cstr(base: usize, prompt: usize, text: &str) {
-    let Ok(cs) = CString::new(text.replace('\0', "")) else { return };
+    let shown = bbc_mods::lang::tr(text);
+    let Ok(cs) = CString::new(shown.as_ref().replace('\0', "")) else { return };
     let set_cstr: unsafe extern "win64" fn(usize, *const i8) -> u8 =
         unsafe { std::mem::transmute(base + RVA_UIPROMPT_SET_TEXT_CSTR) };
     let after: unsafe extern "win64" fn(usize, usize) =
@@ -484,7 +488,7 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             sys,
             PROMPT_ID_SPEND_TIME,
             PRIMARY_Y_HASHES,
-            "Spend Time With Mandy",
+            "与 Mandy 共度时光",
             Some(0),
         );
         mgr.slots[1].ptr = create_and_register_slot(
@@ -492,7 +496,7 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             sys,
             PROMPT_ID_SEND_HOME,
             SECONDARY_X_HASHES,
-            "Send Mandy Home",
+            "送 Mandy 回家",
             Some(1),
         );
         mgr.slots[2].ptr = create_and_register_slot(
@@ -500,7 +504,7 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             sys,
             PROMPT_ID_PHONE_BOOK,
             PHONE_ACCEPT_HASHES,
-            "Text to Book",
+            "发消息预约",
             None,
         );
         mgr.slots[3].ptr = create_and_register_slot(
@@ -508,7 +512,7 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             sys,
             PROMPT_ID_FURNITURE,
             PRIMARY_Y_HASHES,
-            "Use Bed with Mandy",
+            "与 Mandy 使用 床",
             None,
         );
         mgr.slots[4].ptr = create_and_register_slot(
@@ -516,7 +520,7 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             sys,
             PROMPT_ID_CAR_PRIMARY,
             SECONDARY_X_HASHES,
-            "Use Front Seat with Mandy",
+            "与 Mandy 使用 前排座位",
             None,
         );
         mgr.slots[5].ptr = create_and_register_slot(
@@ -524,7 +528,7 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             sys,
             PROMPT_ID_CAR_SECONDARY,
             CAR_SECONDARY_B_HASHES,
-            "Use Backseat with Mandy",
+            "与 Mandy 使用 后座",
             None,
         );
         mgr.slots[6].ptr = create_and_register_slot(
@@ -532,7 +536,7 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             sys,
             PROMPT_ID_ESCORT_PRIMARY,
             PRIMARY_Y_HASHES,
-            "Dance on Pole",
+            "跳钢管舞",
             Some(0),
         );
         mgr.slots[7].ptr = create_and_register_slot(
@@ -540,7 +544,7 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             sys,
             PROMPT_ID_ESCORT_SECONDARY,
             SECONDARY_X_HASHES,
-            "Strip / Restore Outfit",
+            "脱衣 / 恢复衣着",
             Some(1),
         );
         mgr.slots[8].ptr = create_and_register_slot(
@@ -548,7 +552,7 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             sys,
             PROMPT_ID_ESCORT_CANCEL,
             CAR_SECONDARY_B_HASHES,
-            "Stop Dancing",
+            "停止跳舞",
             Some(2),
         );
         mgr.slots[9].ptr = create_and_register_slot(
@@ -556,7 +560,7 @@ fn ensure_initialized(mgr: &mut PromptManager, base: usize) -> bool {
             sys,
             PROMPT_ID_FLIRT,
             PRIMARY_Y_HASHES,
-            "Flirt",
+            "调情",
             None,
         );
     }
@@ -572,10 +576,13 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
     }
     match text {
         Some(lbl) if !lbl.is_empty() => {
-            if slot.last_text != lbl {
-                unsafe { set_prompt_text_cstr(base, slot.ptr, lbl) };
+            // Cache the *displayed* (translated) text so a UI-language switch re-sends the prompt
+            // text on the very next frame even when the source label itself is unchanged.
+            let shown = bbc_mods::lang::tr(lbl).into_owned();
+            if slot.last_text != shown {
+                unsafe { set_prompt_text_cstr(base, slot.ptr, &shown) };
                 slot.last_text.clear();
-                slot.last_text.push_str(lbl);
+                slot.last_text.push_str(&shown);
             }
             if !slot.visible {
                 unsafe {

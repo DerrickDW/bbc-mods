@@ -6,25 +6,25 @@
   "mods": [
     {
       "id": "mod-settings",
-      "name": "Mod Settings",
+      "name": "模组设置",
       "version": "0.2.3",
-      "tag": "MENU",
+      "tag": "菜单",
       "always_on": true,
-      "description": "A Mod Settings entry in the pause menu (ESC), directly below Settings. Every mod below gets its own tab there, so you can switch mods on and off while you play, with no restart. Whatever you pick here or in game is saved to mods.ini.",
+      "description": "在暂停菜单（ESC）中新增一个「模组设置」入口，就在「设置」下方。下面每个模组都会在那里拥有自己的标签页，因此你可以在游玩过程中随时开关模组，无需重启。你在这里或游戏内所做的任何选择都会保存到 mods.ini。",
       "switches": []
     },
     {
       "id": "custom-radio",
-      "name": "Custom Radio & Free Spotify",
+      "name": "自定义电台 & 免费 Spotify",
       "version": "0.2.6",
-      "tag": "AUDIO",
+      "tag": "音频",
       "always_on": false,
-      "description": "Adds native Spotify, YouTube, and Local Music stations straight into the game's Radio Wheel, a native Radio app on Jason's smartphone (full-screen player with album art, progress bar & native A/D-Pad/R3/B prompts, compatible with VISF Pester & Fappages), AND physical world radio sets (house/gym radios within 25 m with distance fade & native Y volume). Features dedicated custom icon tiles, native station names, headphones mode on foot (toggleable via phone app or RB + D-Pad Down), native help text notifications for track changes & volume (toggleable for on foot and in vehicles), 12 in-game languages matching the game's language setting, live framed Spotify album art, car radio switch detection, stock-matched car volume, and automatic ducking during phone calls and cutscenes. Radio Wheel: LT/RT Skip, R3 Volume, X Pause — or anytime with RB + D-Pad Right/Left/Down/R3.",
+      "description": "把原生的 Spotify、YouTube 和本地音乐电台直接加入游戏的电台轮盘；在 Jason 的智能手机上新增原生「电台」应用（全屏播放器，带专辑封面、进度条，以及原生的 A / 十字键 / R3 / B 提示，兼容 VISF 的 Pester 与 Fappages）；还会在世界中生成实体收音机（25 米内的房屋 / 健身房收音机，支持距离衰减与原生 Y 键音量）。特色功能：专用自定义图标方块、原厂风格电台名、步行时的耳机模式（可用手机应用或 RB + 十字键下切换）、曲目切换与音量的原生帮助文本通知（步行与车内可分别开关）、跟随游戏语言设置的 12 种游戏内语言、带边框的实时 Spotify 专辑封面、车载收音机开关检测、与原版匹配的车内音量，以及通话和过场动画期间自动压低音量。电台轮盘：LT/RT 切歌、R3 音量、X 暂停 —— 也可随时用 RB + 十字键 右/左/下/R3。",
       "switches": [
         {
           "key": "custom_radio.on",
-          "label": "Custom Radio & Free Spotify",
-          "help": "Adds your Spotify, YouTube, and local music stations to the in-game Radio Wheel. Click Edit Radio Stations below to manage your playlists.",
+          "label": "自定义电台 & 免费 Spotify",
+          "help": "把你的 Spotify、YouTube 和本地音乐电台加入游戏内电台轮盘。点击下方的「编辑电台」来管理你的播放列表。",
           "needs": null,
           "default_on": true
         }
@@ -32,23 +32,23 @@
     },
     {
       "id": "undress-wardrobe",
-      "name": "Undress, Character Swap & Wardrobe",
+      "name": "脱衣、角色替换 & 衣柜",
       "version": "1.0.4",
-      "tag": "WARDROBE",
+      "tag": "衣柜",
       "always_on": false,
-      "description": "Adds a dedicated CLOTHES tab to the loadout wheel (WEAPONS | ITEMS | CLOTHES — cycle with RB/Q, toggle Top, Bra/Pasties, Bottoms, Underwear, Shoes, and Accessories live with A/Cross/Enter or D-pad Down; works in both Hold and Hold & Release loadout modes), lets Lucia play as herself, Mandy, or Vicki under Pause Menu > Mod Settings > Undress (preserving each character's own body shape, skin, nipples/areolas, and exact skin-tone-matched genitals for Lucia, Mandy, and Vicki), includes a 1-click Mandy Skin & Areola Texture Patch below (with automatic backup & restore), and adds a 'Mandy and Vicki' mix-and-match tab with 33 outfits & pieces to Lucia/Mandy/Vicki's safehouse wardrobe.",
+      "description": "为装备轮盘新增专用的「服装」（CLOTHES）标签页（武器 | 物品 | 服装 —— 用 RB/Q 循环切换，可用 A / Cross / Enter 或十字键下实时开关上衣、胸罩 / 乳贴、下装、内衣、鞋子与配饰；长按与松开两种装备轮盘模式均可用）；在 暂停菜单 > 模组设置 > 脱衣 中可让 Lucia 变成她自己、Mandy 或 Vicki（保留各角色自己的体型、皮肤、乳头 / 乳晕，以及 Lucia、Mandy、Vicki 各自精确配色的生殖器）；下方还包含一键「Mandy 皮肤与乳晕贴图补丁」（自动备份与还原）；并为 Lucia/Mandy/Vicki 的安全屋衣柜新增「Mandy 与 Vicki」混搭标签页，含 33 套服装与部件。",
       "switches": [
         {
           "key": "undress.on",
-          "label": "Undress Wheel (CLOTHES tab)",
-          "help": "Adds a CLOTHES tab to the loadout wheel (LB / Tab, cycle with RB / Q; works in both Hold and Hold & Release loadout modes) to take off or put back individual clothing pieces live with A / Cross / Enter.",
+          "label": "脱衣轮盘（服装标签页）",
+          "help": "为装备轮盘新增「服装」标签页（LB / Tab，用 RB / Q 循环；长按与松开两种装备轮盘模式均可用），可用 A / Cross / Enter 实时脱下或穿回单件衣物。",
           "needs": null,
           "default_on": true
         },
         {
           "key": "wardrobe.mv_tab",
-          "label": "Mandy & Vicki Wardrobe Tab",
-          "help": "Adds a 'Mandy and Vicki' mix-and-match tab (33 outfits & pieces) to Lucia/Mandy/Vicki's safehouse wardrobe.",
+          "label": "Mandy 与 Vicki 衣柜分页",
+          "help": "为 Lucia/Mandy/Vicki 的安全屋衣柜新增「Mandy 与 Vicki」混搭标签页（33 套服装与部件）。",
           "needs": null,
           "default_on": true
         }
@@ -56,16 +56,16 @@
     },
     {
       "id": "car-wardrobe",
-      "name": "Car Trunk Wardrobe",
+      "name": "后备箱衣柜",
       "version": "1.0.0",
-      "tag": "WARDROBE",
+      "tag": "衣柜",
       "always_on": false,
-      "description": "Stand behind your Personal Vehicle OR the last vehicle you drove to get a native 3D floating 'Wardrobe' button prompt (works on Keyboard/Mouse, Xbox, and DualSense). Pressing it instantly opens the game's real Safehouse Wardrobe right at the back of your car — with background catalog pre-warming so it opens immediately with zero wait, full savegame persistence, camera, color swatches, VI CBBE Body Studio + Naked Wardrobe support, and the Mandy & Vicki tab for both Jason and Lucia.",
+      "description": "站在你的个人载具或你最后驾驶的车辆后方，会出现原生的 3D 悬浮「衣柜」按键提示（键鼠、Xbox 和 DualSense 手柄均可用）。按下后会在车尾立即打开游戏真正的安全屋衣柜 —— 借助后台目录预热可以瞬间打开、零等待，支持完整存档持久化、镜头、颜色样本、VI CBBE 身材工作室 + 裸体衣柜，以及 Jason 与 Lucia 均可使用的 Mandy 与 Vicki 标签页。",
       "switches": [
         {
           "key": "car_wardrobe.enabled",
-          "label": "Car Trunk Wardrobe",
-          "help": "Show a native 3D Wardrobe prompt at the back of your Personal Vehicle or last-driven car to open the game's Safehouse Wardrobe.",
+          "label": "后备箱衣柜",
+          "help": "在你的个人载具或最后驾驶的车辆后方显示原生 3D「衣柜」提示，用于打开游戏的安全屋衣柜。",
           "needs": null,
           "default_on": true
         }
@@ -73,37 +73,37 @@
     },
     {
       "id": "lucia-emotes",
-      "name": "Lucia Emotes",
+      "name": "Lucia 表情",
       "version": "0.1.1",
-      "tag": "EMOTES",
+      "tag": "表情",
       "always_on": false,
-      "description": "Adds a native 4th EMOTES tab straight into the loadout radial wheel (WEAPONS | ITEMS | EMOTES | CLOTHES via RB / Q) for Lucia and female character swaps (Mandy, Vicki, etc. — automatically hides on Jason). Includes 71 native anim.rpf twerk, seductive dance, strip & tease, floor/lounge, and flirt/model clips, 12 starter custom solo .panim poses (plus drop-in mods/lucia_emotes/poses/ support), 8 custom 128x128 radial wheel icons, 5 native FaceEngine facial moods, and native bottom-right CUiPrompt controls (Y/E Next Variant, X/R Facial Mood, B/V Stop).",
+      "description": "为 Lucia 及女性角色替换（Mandy、Vicki 等 —— 在 Jason 身上会自动隐藏）在装备轮盘径向菜单中直接新增原生的第 4 个「表情」（EMOTES）标签页（武器 | 物品 | 表情 | 服装，用 RB / Q 切换）。包含 71 个原生 anim.rpf 电臀舞、诱惑舞、脱衣挑逗、地面 / 沙发、调情 / 模特动画片段，12 个初始自定义单人 .panim 姿势（并支持直接放入 mods/lucia_emotes/poses/），8 个自定义 128x128 轮盘图标，5 种原生 FaceEngine 面部情绪，以及右下角原生 CUiPrompt 操作提示（Y/E 下一变体、X/R 面部情绪、B/V 停止）。",
       "switches": [
         {
           "key": "lucia_emotes.enabled",
-          "label": "Enable Lucia Emotes Tab",
-          "help": "Adds a native EMOTES tab to the loadout wheel (WEAPONS | ITEMS | EMOTES | CLOTHES via Q / RB) for Lucia and female character swaps.",
+          "label": "启用 Lucia 表情标签页",
+          "help": "为 Lucia 及女性角色替换在装备轮盘中新增原生「表情」标签页（武器 | 物品 | 表情 | 服装，用 Q / RB 切换）。",
           "needs": null,
           "default_on": true
         },
         {
           "key": "lucia_emotes.expressions",
-          "label": "Enable Facial Expressions",
-          "help": "Layers seductive native FaceEngine expressions (Flirty Smile, Lip Bite, Kissy Face, Sultry Gaze) while performing emotes.",
+          "label": "启用面部表情",
+          "help": "做表情时叠加原生的诱惑 FaceEngine 表情（娇笑、咬唇、嘟嘴、媚眼）。",
           "needs": "lucia_emotes.enabled",
           "default_on": true
         },
         {
           "key": "lucia_emotes.move_to_cancel",
-          "label": "Move to Cancel Emote",
-          "help": "Automatically blends out of any active emote or pose when you press WASD or push the left stick.",
+          "label": "移动即取消表情",
+          "help": "当你按 WASD 或推动左摇杆时，自动从任何进行中的表情或姿势中平滑退出。",
           "needs": "lucia_emotes.enabled",
           "default_on": true
         },
         {
           "key": "lucia_emotes.panim_jiggle",
-          "label": "Custom .panim Breast & Butt Jiggle",
-          "help": "Enables live spring-damper breast and buttock physics during Custom .panim solo poses.",
+          "label": "自定义 .panim 胸部与臀部晃动",
+          "help": "在自定义 .panim 单人姿势期间启用实时的弹簧阻尼胸部与臀部物理。",
           "needs": "lucia_emotes.enabled",
           "default_on": true
         }
@@ -111,106 +111,106 @@
     },
     {
       "id": "classic-mode",
-      "name": "Classic Mode",
+      "name": "经典模式",
       "version": "0.2.3",
-      "tag": "GAMEPLAY",
+      "tag": "玩法",
       "always_on": false,
-      "description": "Play it the old-school way. Guns work everywhere, steal any car (including neighborhood and locked cars) using vanilla the Xbox title break-in/minigame mechanics with full police alerts, nobody is protected by the story, your choices don't cost reputation, and you can reset bad Lucia/general reputation & relationship back to positive/max live in Pause Menu > Mod Settings > Classic Mode.",
+      "description": "以老派方式游玩。任何地方枪械都能用；可以用原版 the Xbox title 的破窗 / 小游戏机制偷走任何车辆（包括街区车辆和上锁车辆），并伴随完整的警方警报；没有角色受剧情保护；你的选择不会损失声望；还可以在 暂停菜单 > 模组设置 > 经典模式 中把 Lucia / 整体声望与关系实时重置回正向 / 满值。",
       "switches": [
         {
           "key": "classic_mode.free_combat",
-          "label": "Free combat",
-          "help": "Guns work everywhere: no-weapon areas, calm zones and protected targets no longer stop you.",
+          "label": "自由战斗",
+          "help": "任何地方枪械都能用：禁武器区域、平静区和受保护目标都不再阻止你。",
           "needs": null
         },
         {
           "key": "classic_mode.steal_any_car",
-          "label": "Steal any car",
-          "help": "Steal any vehicle using vanilla the Xbox title break-in/minigame mechanics, including neighborhood and locked cars (also active with Free combat).",
+          "label": "偷取任意车辆",
+          "help": "使用原版 the Xbox title 的破窗 / 小游戏机制偷走任何载具，包括街区车辆和上锁车辆（启用自由战斗时同样生效）。",
           "needs": null
         },
         {
           "key": "classic_mode.kill_essential",
-          "label": "Kill essential characters",
-          "help": "With Free combat: the other protagonist, companions and story characters can be hurt and killed.",
+          "label": "杀死关键角色",
+          "help": "配合自由战斗：另一名主角、同伴和剧情角色也会受伤并可能死亡。",
           "needs": "classic_mode.free_combat"
         },
         {
           "key": "classic_mode.kill_allies",
-          "label": "Kill mission allies",
-          "help": "With Free combat: allies on your side in a mission can be targeted too.",
+          "label": "杀死任务盟友",
+          "help": "配合自由战斗：任务中站在你一边的盟友也会成为可攻击目标。",
           "needs": "classic_mode.free_combat"
         },
         {
           "key": "classic_mode.free_karma",
-          "label": "Free karma",
-          "help": "No negative reputation or relationship changes from what you do.",
+          "label": "自由因果",
+          "help": "你的行为不会带来任何负面的声望或关系变化。",
           "needs": null
         },
         {
           "key": "classic_mode.reset_karma_positive",
-          "label": "Reset karma & relationship to positive max",
-          "help": "Maxes Jason & Lucia's relationship (100/100) and resets all reputation/temperament stats to positive max when your save loads (or toggle live in Pause Menu > Mod Settings > Classic Mode).",
+          "label": "重置因果与关系为正向满值",
+          "help": "在载入存档时把 Jason 与 Lucia 的关系拉满（100/100），并把所有声望 / 性情数值重置为正向满值（也可在 暂停菜单 > 模组设置 > 经典模式 中实时切换）。",
           "needs": null
         }
       ]
     },
     {
       "id": "first-person",
-      "name": "First Person",
+      "name": "第一人称",
       "version": "0.1.1",
-      "tag": "CAMERA",
+      "tag": "镜头",
       "always_on": false,
-      "description": "A first-person camera, on foot and in vehicles, as camera view 4 of the game's own camera selector. Hold D-pad down + X (keyboard: hold Z or Down arrow + Space) to change camera, or press F4. It stays on while you aim, shoot and get in or out of vehicles.",
+      "description": "第一人称镜头，步行与车内均可用，作为游戏自带镜头选择器的第 4 个视角。按住 十字键下 + X（键盘：按住 Z 或下方向键 + 空格）切换镜头，或按 F4。在瞄准、射击以及上下车时都会保持第一人称。",
       "switches": [
         {
           "key": "first_person.enabled",
-          "label": "First person view",
-          "help": "Adds first person as camera view 4, on foot and in vehicles: hold D-pad down + X to change camera, or F4.",
+          "label": "第一人称视角",
+          "help": "把第一人称作为第 4 个镜头视角加入，步行与车内均可：按住 十字键下 + X 切换镜头，或按 F4。",
           "needs": null
         }
       ]
     },
     {
       "id": "chainsaw",
-      "name": "Chainsaw Weapon (WIP)",
+      "name": "电锯武器（开发中）",
       "version": "0.1.6",
-      "tag": "WIP",
+      "tag": "开发中",
       "always_on": false,
-      "description": "WORK IN PROGRESS (WIP) — Adds a native playable gas Chainsaw weapon to the game's Weapon Wheel (Melee wedge, coexisting alongside your Hunting Knife with a custom 256×256 icon and \"Chainsaw\" label). Features authentic Vice City 2-stroke pull-start, idle, and rev audio, two-handed procedural arm IK with pull-start crank, stationary swing combo, forward thrust (hold R2 / RT / LMB), wide horizontal crowd sweep (hold L2+R2 / LT+RT / RMB+LMB), crouch stance support, full PlayStation DualSense support (analog R2/L2, adaptive triggers, and 48 kHz USB HD haptic feedback), and native in-game gore/dismemberment, arterial blood spray, vehicle sparks, and controller rumble. Configure slot, wedge, audio volume, DualSense HD Haptics, Adaptive Triggers, or Equip Now anytime under Pause Menu > Mod Settings > Chainsaw. WIP note: minor pinching on one arm is still being refined for a follow-up update.",
+      "description": "开发中（WIP）—— 在游戏的武器轮盘中新增一把原生可玩的汽油电锯（近战扇区，与你的猎刀共存，带自定义 256×256 图标和「电锯」标签）。特性包括：真实的 Vice City 二冲程拉绳启动、怠速与轰油门音效；带拉绳启动曲柄的双手程序化手臂 IK；原地挥砍连招；向前突刺（按住 R2 / RT / 鼠标左键）；大范围水平横扫（按住 L2+R2 / LT+RT / 鼠标右键+左键）；下蹲姿态支持；完整的 PlayStation DualSense 支持（模拟 R2/L2、自适应扳机，以及 48 kHz USB 高清触觉反馈）；还有游戏内原生的血腥 / 断肢、动脉喷血、车辆火花和手柄震动。可随时在 暂停菜单 > 模组设置 > 电锯 中配置栏位、扇区、音量、DualSense 高清触觉、自适应扳机或「立即装备」。WIP 说明：一只手臂的轻微穿模仍在后续更新中打磨。",
       "switches": [
         {
           "key": "chainsaw.on",
-          "label": "Chainsaw Weapon",
-          "help": "Enables the playable gas Chainsaw on the native Weapon Wheel (hold R2 / RT / LMB to rev & saw; L2+R2 / LT+RT / RMB+LMB for wide horizontal sweep).",
+          "label": "电锯武器",
+          "help": "在原生武器轮盘中启用可玩的汽油电锯（按住 R2 / RT / 鼠标左键轰油门并切割；L2+R2 / LT+RT / 鼠标右键+左键 大范围水平横扫）。",
           "needs": null,
           "default_on": true
         },
         {
           "key": "chainsaw.auto_grant",
-          "label": "Auto-Grant to Weapon Wheel",
-          "help": "Automatically adds the Chainsaw to your Weapon Wheel Melee wedge when loading into freeroam.",
+          "label": "自动加入武器轮盘",
+          "help": "进入自由探索时自动把电锯加入武器轮盘的近战扇区。",
           "needs": "chainsaw.on",
           "default_on": true
         },
         {
           "key": "chainsaw.vfx",
-          "label": "Blood & Spark VFX",
-          "help": "Triggers native in-game blood spray, wound decals, vehicle metal sparks, and 2-stroke exhaust smoke.",
+          "label": "血液与火花特效",
+          "help": "触发游戏内原生的喷血、伤口贴花、车辆金属火花和二冲程排烟。",
           "needs": "chainsaw.on",
           "default_on": true
         },
         {
           "key": "chainsaw.rumble",
-          "label": "Controller Rumble",
-          "help": "Triggers native controller vibration when revving and sawing through targets.",
+          "label": "手柄震动",
+          "help": "轰油门和锯开目标时触发原生手柄震动。",
           "needs": "chainsaw.on",
           "default_on": true
         },
         {
           "key": "chainsaw.ds_triggers",
-          "label": "DualSense Adaptive Triggers",
-          "help": "Drives L2/R2 adaptive trigger resistance and throttle/cutting vibration on PlayStation DualSense controllers.",
+          "label": "DualSense 自适应扳机",
+          "help": "在 PlayStation DualSense 手柄上驱动 L2/R2 自适应扳机阻力以及油门 / 切割震动。",
           "needs": "chainsaw.on",
           "default_on": true
         }
@@ -218,23 +218,23 @@
     },
     {
       "id": "salon-plus",
-      "name": "Salon Plus — Retain Hairstyles & Makeup + All Styles at Every Salon",
+      "name": "沙龙增强 —— 保留发型与妆容 + 每个沙龙提供全部造型",
       "version": "0.1.3",
-      "tag": "WARDROBE",
+      "tag": "衣柜",
       "always_on": false,
-      "description": "Standalone universal plugin (mods/salon_plus.dll) that retains your salon and Body Studio hairstyles, hair colors, facial hair, and makeup after sleeping, showering, freshening up, or using 'Get Dressed', and unlocks all hairstyles, hair colors, makeup, and facial hair styles offered across the map at every salon, hair salon, and barbershop.",
+      "description": "独立通用插件（mods/salon_plus.dll）：在睡觉、洗澡、梳洗或使用「穿好衣服」后，保留你在沙龙和身材工作室设置的发型、发色、胡须和妆容；并在每个沙龙、美发店和理发店解锁全地图提供的所有发型、发色、妆容和胡须造型。",
       "switches": [
         {
           "key": "salon_plus.retain",
-          "label": "Retain Salon Hair & Makeup",
-          "help": "Automatically retain and reapply your hairstyle, hair color, facial hair, and makeup after sleeping, showering, freshening up, or getting dressed.",
+          "label": "保留沙龙发型与妆容",
+          "help": "在睡觉、洗澡、梳洗或换装后自动保留并重新应用你的发型、发色、胡须和妆容。",
           "needs": null,
           "default_on": true
         },
         {
           "key": "salon_plus.all_salons",
-          "label": "All Styles at Every Salon",
-          "help": "Unlocks all same-gender hairstyles, hair colors, makeup, and facial hair styles at every salon, hair salon, and barbershop.",
+          "label": "每个沙龙提供全部造型",
+          "help": "在每个沙龙、美发店和理发店解锁全部同性别发型、发色、妆容和胡须造型。",
           "needs": null,
           "default_on": true
         }
@@ -242,37 +242,37 @@
     },
     {
       "id": "vi-body",
-      "name": "VI CBBE — Body Studio, OBody NPC Switcher & Naked Wardrobe",
+      "name": "VI CBBE —— 身材工作室、OBody NPC 切换器与裸体衣柜",
       "version": "1.4.5",
-      "tag": "BODY",
+      "tag": "身材",
       "always_on": false,
-      "description": "Supports Lucia, Mandy, Vicki, Jason, and all Female World NPCs via VI OBody with strict male/female preset & slider isolation (standalone repo: github.com/fxceless/VICBBE). NEW in v1.4.0: Complete Hair, Makeup, Facepaint, Tattoos, Piercings, Grillz, Ethnicity, Body Skin Shade & Eye Color Studio inside Safehouse Wardrobe BODY STUDIO with the native Salon face-zoom camera — 231 female / 257 male hairstyles (player + NPC), fully mix-and-match makeup & nails (eyeshadow, eyeliner, face, blush, lipstick, gloss, lip liner, 305 brow colors, lashes, fingernails & toenails), gender-isolated 3D lip sculpting, native Layer-0 facepaint (15 styles, 21 RGB colors, 4 PBR finishes — renders cleanly underneath all makeup), separated earrings & piercings, teeth/grillz with live mouth-open preview, 8-zone full-body tattoos, 6 ethnic head sets + 6 body skin shades + 132 skin tones + 13 iris eye colors (with full head-to-toe & nude anatomy matching + full Mandy-Areola-Patcher compatibility across Lucia, Mandy & Vicky), Jason Bodybuilder Lv5 & jacked male body types, and independent named Face Presets. Also includes Body Sweat & Body Oil, Lucia Bodybuilder Lv4/Lv5, Calf Bone, Cellulite/Stretchmarks/Tanlines, 3D Pubic/Armpit Hair, VI OBody, OUTFITS -> Naked for all 4 characters, starter presets, and VI-Body-Preset-Installer.exe. Apply the 1-click Mandy Areola Patch below once for Mandy's matching chest areolas (required for both VI CBBE and VISF).",
+      "description": "通过 VI OBody 支持 Lucia、Mandy、Vicki、Jason 以及所有女性世界 NPC，并严格隔离男女预设与滑块（独立仓库：github.com/fxceless/VICBBE）。v1.4.0 新增：安全屋衣柜「身材工作室」中完整的发型、妆容、面部彩绘、纹身、穿孔、牙饰、种族、身体肤色与瞳色工作室，采用原生沙龙的聚焦面部镜头 —— 231 款女性 / 257 款男性发型（玩家 + NPC），可完全混搭的妆容与指甲（眼影、眼线、面部、腮红、口红、唇彩、唇线笔、305 种眉色、睫毛、手指甲与脚趾甲），按性别隔离的 3D 唇部塑形，原生 Layer-0 面部彩绘（15 种样式、21 种 RGB 颜色、4 种 PBR 质感 —— 可在所有妆容之下干净渲染），分离的耳环与穿孔，带张口实时预览的牙齿 / 牙饰，8 区域全身纹身，6 套种族头型 + 6 种身体肤色 + 132 种肤色 + 13 种虹膜瞳色（含全身与裸体解剖匹配，以及对 Lucia、Mandy 和 Vicky 的完整 Mandy 乳晕补丁兼容性），Jason 的 Lv5 健美体型与肌肉发达型男性体型，以及独立的命名面部预设。还包含身体汗液与身体油、Lucia Lv4/Lv5 健美体型、小腿骨、橘皮组织 / 妊娠纹 / 晒痕、3D 阴毛 / 腋毛、VI OBody、为全部 4 个角色提供的 服装 -> 裸体、初始预设，以及 VI-Body-Preset-Installer.exe。请点击下方的一键 Mandy 乳晕补丁一次，让 Mandy 的胸部乳晕匹配（VI CBBE 与 VISF 都需要它）。",
       "switches": [
         {
           "key": "vi_body.enabled",
-          "label": "VI CBBE Body Studio & Naked Wardrobe",
-          "help": "Enables the native Wardrobe BODY STUDIO tab, OUTFITS -> Naked option, VI OBody NPC switcher, and per-character auto-load body presets.",
+          "label": "VI CBBE 身材工作室与裸体衣柜",
+          "help": "启用原生的衣柜「身材工作室」标签页、「服装 -> 裸体」选项、VI OBody NPC 切换器，以及按角色自动载入身材预设。",
           "needs": null,
           "default_on": true
         },
         {
           "key": "vi_body.npcs",
-          "label": "Apply Presets to World & VISF NPCs",
-          "help": "Also applies assigned gender-matched presets onto matching world, cutscene, and VISF NPCs (Mandy, Vicky, Lucia, Jason).",
+          "label": "把预设应用到世界与 VISF NPC",
+          "help": "同时把已分配的同性别预设应用到匹配的世界、过场动画和 VISF NPC（Mandy、Vicky、Lucia、Jason）。",
           "needs": "vi_body.enabled",
           "default_on": true
         },
         {
           "key": "vi_body.obody.on",
-          "label": "VI OBody Real-Time NPC Switcher (O / LB+Down)",
-          "help": "Stare at any female NPC and press O (keyboard) or LB + D-Pad Down (controller) to open the game's native floating CBBE preset list window live in free-roam.",
+          "label": "VI OBody 实时 NPC 切换器（O / LB+下）",
+          "help": "盯着任意女性 NPC，按 O（键盘）或 LB + 十字键下（手柄），即可在自由探索中实时打开游戏原生的悬浮 CBBE 预设列表窗口。",
           "needs": "vi_body.enabled",
           "default_on": true
         },
         {
           "key": "vi_body.obody.autodist",
-          "label": "VI OBody World Auto-Distribution (Female NPCs)",
-          "help": "Optional OBody NG style random CBBE preset distribution across spawned ambient female street & club NPCs.",
+          "label": "VI OBody 世界自动分配（女性 NPC）",
+          "help": "可选的 OBody NG 风格随机 CBBE 预设分配，应用于生成的街头与夜店环境女性 NPC。",
           "needs": "vi_body.enabled",
           "default_on": false
         }
@@ -280,72 +280,72 @@
     },
     {
       "id": "intimacy",
-      "name": "VISF — VI Sex Framework (WIP)",
+      "name": "VISF —— VI 亲密框架（开发中）",
       "version": "0.1.23",
-      "tag": "WIP",
+      "tag": "开发中",
       "always_on": false,
-      "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for an Xbox title supporting BOTH playable protagonists (Jason & Lucia — including Jason <-> Lucia mutual intimacy & Character-Swapped Mandy & Vicki; standalone repo: github.com/fxceless/VISF). NEW in v0.1.23 (Standalone v0.1.21-wip): (1) Dedicated SFM First-Person POV Pack (sfm_pov_pack — 7 first-person positions: Doggy POV, Kneeling Blowjob POV, Mating Press POV, Cowgirl Ride POV, Reverse Cowgirl POV, Prone Bone POV, Standing Rear POV) alongside all 14 untouched 3rd-person packs (142 total positions across 15 packs), with scoped auto-POV camera & automatic upper-body/chest-hair hide/restore that activates ONLY inside first-person packs and immediately restores 3rd-person Orbit + upper body on exit. (2) Whole-Pack Skipping Hotkeys: jump whole animation packs mid-scene via Backslash/Insert (Next Pack) & Delete (Prev Pack) on keyboard or LB+X / L1+Square (Next) & LB+A / L1+Cross (Prev) on controller. Also includes Lucia Reversed Escort/Stripper Incall App & Apartment Pole/Floor/Lap-Dance Shows with 3D Cash Tips, DualSense Support & Thrust-Impact Haptics, Native Jack of Hearts Strip Club Job, Jason <-> Lucia Mutual Intimacy, Club & Street Flirting ('Rizz'), Pester v2 (50 Unique Women + 50 AI Portraits), Lucia Street Escort & Street Twerk (T / LB + D-Pad Down), Playable Lucia Support, Jason's Mandy (Pipework + Bootycall), 10 female Fappages escorts, Real Crib Furniture across 15 safehouses, Public Walls, Parked Car Sex & Open Pickup Truck Beds, and customizable KB+M & controller keybinds. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. 1-CLICK PATCHERS BELOW: Apply Pester & Fappages UI Patch + Apply Mandy Areola Patch.",
+      "description": "开发中（WIP）—— 面向 the Xbox title 的原生配对动画与亲密框架，同时支持两位可玩主角（Jason 与 Lucia —— 包括 Jason <-> Lucia 双人亲密，以及角色替换后的 Mandy 与 Vicki；独立仓库：github.com/fxceless/VISF）。v0.1.23 新增（独立版 v0.1.21-wip）：(1) 专用 SFM 第一人称 POV 包（sfm_pov_pack —— 7 种第一人称体位：后入 POV、跪姿口交 POV、传教士压腿 POV、女上位 POV、反向女上位 POV、俯卧后入 POV、站立后入 POV），与其余 14 个未改动的第三人称包并存（15 个包共 142 种体位）；并带限定范围的自动 POV 镜头与自动隐藏 / 恢复上半身与胸毛 —— 仅在第一人称包内启用，退出时立即恢复第三人称环绕镜头与上半身。(2) 整包跳过热键：在场景中直接跳过整个动画包 —— 键盘用 反斜杠 / Insert（下一个包）与 Delete（上一个包），手柄用 LB+X / L1+方块（下一个）与 LB+A / L1+叉（上一个）。此外还包含 Lucia 反向陪侍 / 脱衣舞上门 App 与公寓钢管 / 地板 / 膝上舞表演（带 3D 现金小费）、DualSense 支持与抽插冲击触觉反馈、原生 The Jack of Hearts 脱衣舞俱乐部工作、Jason <-> Lucia 双人亲密、夜店与街头调情（Rizz）、Pester v2（50 位独特女性 + 50 张 AI 头像）、Lucia 街头陪侍与街头电臀舞（T / LB + 十字键下）、可玩 Lucia 支持、Jason 的 Mandy（Pipework + 约炮）、10 位女性 Fappages 陪侍、跨 15 个安全屋的真实住所家具、公共墙面、停放车辆与敞篷皮卡车斗的车震，以及可自定义的键鼠与手柄按键绑定。警告：与 VISF 同时启用其它模组可能会引发错误或冲突 —— 如果遇到问题，请在使用 VISF 时禁用其它模组。下方一键补丁：应用 Pester & Fappages UI 补丁 + 应用 Mandy 乳晕补丁。",
       "switches": [
         {
           "key": "intimacy.enabled",
-          "label": "VISF — Intimacy Framework (WIP)",
-          "help": "Master toggle for VISF (off by default). WARNING: Running other mods simultaneously may be buggy — disable other mods if you encounter issues.",
+          "label": "VISF —— 亲密框架（开发中）",
+          "help": "VISF 的总开关（默认关闭）。警告：同时运行其它模组可能出问题 —— 若遇到异常，请禁用其它模组。",
           "needs": null,
           "default_on": false
         },
         {
           "key": "intimacy.mandy_sink",
-          "label": "Mandy Sink Mission Hook (Pipework)",
-          "help": "Offer a native choice to stay with Mandy after fixing her sink in Pipework (COM_KBOS_NEIGHB).",
+          "label": "Mandy 修水槽任务挂钩",
+          "help": "在 Pipework（COM_KBOS_NEIGHB）中修好 Mandy 的水槽后，提供原生选项让你留下陪她。",
           "needs": "intimacy.enabled",
           "default_on": true
         },
         {
           "key": "intimacy.mandy_bootycall",
-          "label": "Mandy Phone Contact (Bootycall)",
-          "help": "Adds Mandy to Jason's native Contacts & WhatUp! apps after Pipework so you can text her anytime in free-roam (car pickup or crib walk-up; native prompt keys for KB+M & controller).",
+          "label": "Mandy 手机联系人（约炮）",
+          "help": "在 Pipework 之后把 Mandy 加入 Jason 的原生「联系人」与 WhatUp! 应用，让你在自由探索中可以随时给她发消息（可在车上接她，或在住所上门；键鼠与手柄均有原生提示按键）。",
           "needs": "intimacy.enabled",
           "default_on": true
         },
         {
           "key": "intimacy.auto_undress",
-          "label": "Auto Undress Actors (Mandy Skin-Tone Body)",
-          "help": "Automatically strips actors for scenes, equips Mandy's skin-tone-matched vagina & nipples, and restores original outfits on exit.",
+          "label": "自动脱去角色服装（Mandy 肤色身体）",
+          "help": "为场景自动脱去角色服装，换上 Mandy 肤色匹配的阴道与乳头，并在退出时还原原本服装。",
           "needs": "intimacy.enabled",
           "default_on": true
         },
         {
           "key": "intimacy.erect_pose",
-          "label": "Male Genital Rig Posing",
-          "help": "Poses Jason's embedded genital rig during active scenes (Numpad 1/3 adjusts angle live).",
+          "label": "男性生殖器骨骼摆位",
+          "help": "在场景进行中为 Jason 内嵌的生殖器骨骼摆位（小键盘 1/3 可实时调整角度）。",
           "needs": "intimacy.enabled",
           "default_on": true
         },
         {
           "key": "intimacy.breast_physics",
-          "label": "Breast Jiggle Physics",
-          "help": "Real-time 3D spring-damper physics on female breast bones.",
+          "label": "胸部晃动物理",
+          "help": "对女性胸部骨骼施加实时的 3D 弹簧阻尼物理。",
           "needs": "intimacy.enabled",
           "default_on": true
         },
         {
           "key": "intimacy.butt_physics",
-          "label": "Booty Jiggle Physics",
-          "help": "Real-time 3D spring-damper physics on female butt & pelvis bones.",
+          "label": "臀部晃动物理",
+          "help": "对女性臀部与骨盆骨骼施加实时的 3D 弹簧阻尼物理。",
           "needs": "intimacy.enabled",
           "default_on": true
         },
         {
           "key": "intimacy.scene_camera",
-          "label": "Scene Orbit & POV Camera",
-          "help": "Allows F6 / LB+RB to cycle Free Orbit, Jason POV, Mandy POV, and Close-Up camera angles during scenes.",
+          "label": "场景环绕与视角镜头",
+          "help": "允许在场景中用 F6 / LB+RB 循环切换自由环绕、Jason POV、Mandy POV 和特写镜头角度。",
           "needs": "intimacy.enabled",
           "default_on": true
         },
         {
           "key": "intimacy.scene_toasts",
-          "label": "Scene Status Notifications",
-          "help": "Shows on-screen popups when starting a scene or switching stage, camera/POV, speed, or outfit (turn OFF for a clean HUD).",
+          "label": "场景状态通知",
+          "help": "开始场景或切换阶段、镜头 / POV、速度、服装时显示屏幕弹窗（关闭可获得干净的 HUD）。",
           "needs": "intimacy.enabled",
           "default_on": true
         }

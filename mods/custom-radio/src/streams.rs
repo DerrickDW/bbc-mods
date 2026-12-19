@@ -46,7 +46,7 @@ pub fn parse_icy_stream_title(meta_bytes: &[u8]) -> Option<(String, String)> {
     if let Some((artist, song)) = title_full.split_once(" - ") {
         Some((artist.trim().to_string(), song.trim().to_string()))
     } else {
-        Some(("Live Radio".to_string(), title_full.to_string()))
+        Some(("直播电台".to_string(), title_full.to_string()))
     }
 }
 
@@ -86,7 +86,7 @@ pub fn stream_internet_radio(
     {
         let mut np = now_playing.lock().unwrap_or_else(|e| e.into_inner());
         np.station = station_name.to_string();
-        np.title = "Connecting to stream...".to_string();
+        np.title = "正在连接网络流...".to_string();
         np.artist = station_name.to_string();
         np.pos_ms = 0;
         np.dur_ms = 0;
@@ -152,7 +152,7 @@ pub fn stream_internet_radio(
         let icy_name = query_custom_header(req, "icy-name").unwrap_or_else(|| station_name.to_string());
         {
             let mut np = now_playing.lock().unwrap_or_else(|e| e.into_inner());
-            np.title = "Live Broadcast".to_string();
+            np.title = "正在直播".to_string();
             np.artist = icy_name;
             wheel::update_dynamic_labels(&np);
         }
@@ -406,6 +406,6 @@ mod tests {
         let m1 = b"StreamTitle='Kavinsky - Nightcall';StreamUrl='';\0\0";
         assert_eq!(parse_icy_stream_title(m1), Some(("Kavinsky".into(), "Nightcall".into())));
         let m2 = b"StreamTitle='Vice City FM Live';";
-        assert_eq!(parse_icy_stream_title(m2), Some(("Live Radio".into(), "Vice City FM Live".into())));
+        assert_eq!(parse_icy_stream_title(m2), Some(("直播电台".into(), "Vice City FM Live".into())));
     }
 }

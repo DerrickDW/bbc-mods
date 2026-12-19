@@ -115,7 +115,7 @@ pub(crate) fn text_for(hash: u32) -> Option<*const c_char> {
 
 fn static_text(hash: u32) -> Option<*const c_char> {
     match hash & !HASH_GEN_BIT {
-        HASH_TITLE_MODS => Some(c"MOD SETTINGS".as_ptr()),
+        HASH_TITLE_MODS => Some(if crate::lang::is_zh() { c"模组设置".as_ptr() } else { c"MOD SETTINGS".as_ptr() }),
         _ => None,
     }
 }
@@ -180,7 +180,7 @@ fn push_choice_row(
     target_rows: &mut Vec<usize>,
     screen: &mut Screen,
 ) {
-    let values = c.values();
+    let values: Vec<String> = c.values().iter().map(|v| crate::lang::tr(v).into_owned()).collect();
     if values.is_empty() {
         return;
     }
@@ -190,10 +190,10 @@ fn push_choice_row(
     let label = if c.key.ends_with(".device_view") {
         values[current].clone()
     } else {
-        format!("{}: {}", c.label, values[current])
+        format!("{}: {}", crate::lang::tr(c.label), values[current])
     };
     let label_slot = alloc_slot(next, &label);
-    let desc_slot = alloc_slot(next, c.help);
+    let desc_slot = alloc_slot(next, crate::lang::tr(c.help).as_ref());
     target_rows.push(screen.rows.len());
     screen.rows.push(Row {
         source: Source::ModChoice(c.key),
@@ -214,13 +214,13 @@ fn push_switch_row(
     screen: &mut Screen,
 ) {
     let on = t.get();
-    let label_slot = alloc_slot(next, t.label);
-    let desc_slot = alloc_slot(next, t.help);
+    let label_slot = alloc_slot(next, crate::lang::tr(t.label).as_ref());
+    let desc_slot = alloc_slot(next, crate::lang::tr(t.help).as_ref());
     target_rows.push(screen.rows.len());
     screen.rows.push(Row {
         source: Source::Mod(t.key),
         on_index: 1,
-        values: vec!["Off".to_owned(), "On".to_owned()],
+        values: vec![crate::lang::tr("关").into_owned(), crate::lang::tr("开").into_owned()],
         current: usize::from(on),
         switch: true,
         enabled: true,
@@ -280,11 +280,11 @@ struct KeybindLayout<'a> {
 
 fn keybind_section_title(kind: KeybindSectionKind, group: &str) -> String {
     match kind {
-        KeybindSectionKind::Features => group.to_uppercase(),
-        KeybindSectionKind::Controller => "CONTROLLER KEYBINDS".to_owned(),
-        KeybindSectionKind::Keyboard => "KEYBOARD & MOUSE KEYBINDS".to_owned(),
-        KeybindSectionKind::ShowKeybinds => "SHOW KEYBINDS".to_owned(),
-        KeybindSectionKind::Keybinds => "KEYBINDS".to_owned(),
+        KeybindSectionKind::Features => crate::lang::tr(group).to_uppercase(),
+        KeybindSectionKind::Controller => crate::lang::tr("手柄按键绑定").into_owned(),
+        KeybindSectionKind::Keyboard => crate::lang::tr("键盘与鼠标按键绑定").into_owned(),
+        KeybindSectionKind::ShowKeybinds => crate::lang::tr("显示按键绑定").into_owned(),
+        KeybindSectionKind::Keybinds => crate::lang::tr("按键绑定").into_owned(),
     }
 }
 
@@ -434,6 +434,8 @@ fn build(kind: u32) -> Screen {
     let mut screen = Screen { kind, ..Default::default() };
     if kind == SCREEN_MODS {
         for (group, list, choices) in switches::tabs() {
+            let group_tr: String = crate::lang::tr(group).into_owned();
+            let group = group_tr.as_str();
             let title = alloc_slot(&mut next, group);
             let has_keybind_sections = choices.iter().any(|c| is_pad_key(c.key) || is_kbm_key(c.key));
             if has_keybind_sections {
@@ -1562,6 +1564,8 @@ pub(crate) unsafe extern "system" fn hook_settings_app_exit(app: *mut c_void, a1
 
 /// Prepares the items' vtables; the hooks are placed by `pause_entries::install`.
 pub(crate) fn init(base: usize) {
+    crate::lang::load();
+    crate::lang::register_choice();
     IMAGE_BASE.store(base, Ordering::Release);
     let _ = VTABLES.set(build_vtables(base));
     let _ = CLOCK.set(std::time::Instant::now());

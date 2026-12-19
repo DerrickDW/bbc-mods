@@ -197,7 +197,7 @@ pub fn load_ini() {
 pub fn save_ini() {
     let text = with_state(|st| {
         let mut out = String::new();
-        out.push_str("; Salon Plus configuration and saved salon hairstyle/makeup looks\n");
+        out.push_str(&crate::sdk::tr("; 沙龙增强配置与已保存的沙龙发型/妆容外观\n"));
         out.push_str("[settings]\n");
         out.push_str(&format!(
             "retain={}\n",

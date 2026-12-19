@@ -23,6 +23,8 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
+use bbc_mods::lang::tr;
+
 use crate::audio::{CTX_GENERIC_CURSE_HIGH, CTX_GENERIC_SHOCKED, CTX_GET_LOST, CTX_GREET_FRIENDLY};
 use crate::math::{Vec3, joaat32};
 use crate::native_ui::FlirtApproach;
@@ -94,31 +96,31 @@ const FEMALE_HARD_REJECT_CLIPS: &[(&str, &str)] = &[
 ];
 
 const CLUB_ACCEPT_TOASTS: &[&str] = &[
-    "She's into you — she's leaving the club with you! Take her back to your place.",
-    "Smooth work! She's following you out of the club — head to your car or crib.",
-    "You charmed her right off the floor — lead her outside and take her home.",
+    "她对你动心了 — 她要跟你一起离开俱乐部！带她回你的住处。",
+    "干得漂亮！她正跟着你走出俱乐部 — 去你的车旁或住处吧。",
+    "你直接把她从舞池里迷住了 — 带她出去，带她回家。",
 ];
 const STREET_ACCEPT_TOASTS: &[&str] = &[
-    "Smooth rizz! She's coming with you — take her back to your place (or find a quiet car/wall).",
-    "She's all yours — lead her to your car and head back to your crib.",
-    "Clean pickup! She's following you now — GPS set to your nearest safehouse.",
+    "口才到位！她要跟你走了 — 带她回你的住处（或找辆安静的车 / 一堵墙）。",
+    "她是你的人了 — 带她上车，回你的住处。",
+    "搭讪成功！她现在跟着你了 — GPS 已指向最近的安全屋。",
 ];
 const CLUB_REJECT_TOASTS: &[&str] = &[
-    "\"Not tonight, honey. Save the lines for someone else.\"",
-    "She rolls her eyes and waves you off across the club floor.",
-    "\"Nice try, big guy. I'm not leaving the club with you.\"",
-    "Rejected! She laughs you off and turns back to the music.",
+    "\"今晚不行，亲爱的。这些台词留给别人吧。\"",
+    "她翻了个白眼，隔着舞池挥手把你赶走。",
+    "\"想得美，大个子。我可不会跟你离开俱乐部。\"",
+    "被拒绝了！她一笑置之，转身回到音乐中。",
 ];
 const STREET_REJECT_TOASTS: &[&str] = &[
-    "\"Keep walking, pal. Not interested.\"",
-    "She scoffs, shakes her head, and brushes right past you.",
-    "\"Seriously? Try that line on someone else.\"",
-    "Curved! She waves you off and keeps moving down the block.",
+    "\"继续走吧，老兄。没兴趣。\"",
+    "她嗤了一声，摇摇头，径直从你身边走过。",
+    "\"认真的？这套话术找别人试试。\"",
+    "被甩了！她挥手赶你，继续沿街走去。",
 ];
 const BOLD_REJECT_TOASTS: &[&str] = &[
-    "\"In your dreams, creep! Get lost!\"",
-    "She flips you off and walks straight away.",
-    "\"Way too forward. Back off!\"",
+    "\"做梦吧，变态！滚开！\"",
+    "她冲你竖中指，直接走开。",
+    "\"太冒犯了。退后！\"",
 ];
 
 const FLIRT_MAX_DIST_M: f32 = 3.2;
@@ -159,10 +161,10 @@ impl FlirtDifficulty {
 
     pub const fn labels() -> &'static [&'static str] {
         &[
-            "Normal (40% Club / 50% Street Reject)",
-            "Easy (20% Club / 25% Street Reject)",
-            "Hard (60% Club / 70% Street Reject)",
-            "Always Yes (0% Rejection)",
+            "普通（俱乐部 40% / 街头 50% 拒绝率）",
+            "简单（俱乐部 20% / 街头 25% 拒绝率）",
+            "困难（俱乐部 60% / 街头 70% 拒绝率）",
+            "必然接受（0% 拒绝率）",
         ]
     }
 }
@@ -723,8 +725,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             crate::audio::request_ambient_speech(target, &[CTX_GREET_FRIENDLY]);
             let pool = if is_club { CLUB_ACCEPT_TOASTS } else { STREET_ACCEPT_TOASTS };
             let msg = pool[(roll as usize) % pool.len()];
-            let title = st.target_club.unwrap_or("VICE CITY FLIRT");
-            crate::undress::request_toast(&title.to_uppercase(), msg, 5.5);
+            let title = st.target_club.unwrap_or("VICE CITY 调情");
+            crate::undress::request_toast(&tr(&title.to_uppercase()), &tr(msg), 5.5);
             crate::haptics::trigger_accent_pulse(0.70);
             crate::trigger_pad_rumble_fallback(110, 120.0);
         } else {
@@ -750,8 +752,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 STREET_REJECT_TOASTS
             };
             let msg = pool[(roll as usize) % pool.len()];
-            let title = if is_club { "REJECTED AT THE CLUB" } else { "REJECTED" };
-            crate::undress::request_toast(title, msg, 4.5);
+            let title = if is_club { "在俱乐部被拒绝" } else { "被拒绝" };
+            crate::undress::request_toast(&tr(title), &tr(msg), 4.5);
             let th = st.target_handle;
             st.cooldowns.record(th, now_ms);
         }
@@ -768,10 +770,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         FlirtPhase::Idle => {
             if st.candidate_ped != 0 && is_ped_live(st.candidate_ped) {
                 let lbl = match st.candidate_club {
-                    Some(club) => format!("Flirt ({club})"),
-                    None => "Flirt".to_string(),
+                    Some(club) => format!("调情（{club}）"),
+                    None => "调情".to_string(),
                 };
-                crate::prompt::set_flirt_prompt(Some(&lbl));
+                crate::prompt::set_flirt_prompt(Some(&tr(&lbl)));
                 st.prompt_visible = true;
             } else if st.prompt_visible {
                 crate::prompt::set_flirt_prompt(None);
@@ -803,8 +805,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 let club = st.target_club;
                 if accepted && is_ped_live(target) && entity_handle(target) == Some(handle) {
                     let display_name = match club {
-                        Some(_) => "Club Date",
-                        None => "Vice City Date",
+                        Some(_) => "俱乐部约会对象",
+                        None => "Vice City 约会对象",
                     };
                     // Keep protection active across handoff to `bootycall::request_adopt_live_companion`!
                     finish_cleanup_locked(&mut st, false);

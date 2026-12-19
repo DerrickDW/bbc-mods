@@ -54,11 +54,11 @@ impl FaceMood {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Natural => "Natural",
-            Self::FlirtySmile => "Flirty Smile",
-            Self::LipBite => "Lip Bite",
-            Self::KissyFace => "Kissy Face",
-            Self::SultryGaze => "Sultry Gaze",
+            Self::Natural => "自然",
+            Self::FlirtySmile => "妩媚微笑",
+            Self::LipBite => "咬唇",
+            Self::KissyFace => "嘟嘴",
+            Self::SultryGaze => "魅惑凝视",
         }
     }
 }

@@ -50,6 +50,8 @@ type SdkRegisterChoice = unsafe extern "C" fn(
     set: extern "C" fn(usize),
 );
 type SdkLog = unsafe extern "C" fn(utf8_ptr: *const u8, utf8_len: usize);
+type FnIsZh = extern "C" fn() -> u8;
+type FnTr = unsafe extern "C" fn(utf8_ptr: *const u8, utf8_len: usize) -> *const c_char;
 
 struct HostSdk {
     detour: Option<SdkDetour>,
@@ -57,6 +59,8 @@ struct HostSdk {
     register_switch: Option<SdkRegisterSwitch>,
     register_choice: Option<SdkRegisterChoice>,
     log: Option<SdkLog>,
+    is_zh: Option<FnIsZh>,
+    tr: Option<FnTr>,
 }
 
 static SDK: OnceLock<HostSdk> = OnceLock::new();
@@ -75,6 +79,8 @@ pub fn init(tls_index: u32) -> bool {
                 register_switch: None,
                 register_choice: None,
                 log: None,
+                is_zh: None,
+                tr: None,
             };
         }
         let get = |name: &std::ffi::CStr| -> usize { GetProcAddress(h, name.as_ptr()) };
@@ -98,7 +104,15 @@ pub fn init(tls_index: u32) -> bool {
             0 => None,
             p => Some(std::mem::transmute::<usize, SdkLog>(p)),
         };
-        HostSdk { detour, set_dynamic_label, register_switch, register_choice, log }
+        let is_zh = match get(c"bbc_sdk_is_zh") {
+            0 => None,
+            p => Some(std::mem::transmute::<usize, FnIsZh>(p)),
+        };
+        let tr = match get(c"bbc_sdk_tr") {
+            0 => None,
+            p => Some(std::mem::transmute::<usize, FnTr>(p)),
+        };
+        HostSdk { detour, set_dynamic_label, register_switch, register_choice, log, is_zh, tr }
     });
     sdk.detour.is_some()
 }
@@ -219,5 +233,33 @@ pub fn register_choice(
 pub fn log_host(msg: &str) {
     if let Some(f) = SDK.get().and_then(|s| s.log) {
         unsafe { f(msg.as_ptr(), msg.len()) };
+    }
+}
+
+/// BBC Mods 界面语言（宿主 `bbc_sdk_is_zh`）：`Some(true)` = 简体中文，`Some(false)` = English。
+/// 宿主未导出该函数（或 SDK 未初始化）时为 `None`，由调用方保留自己的语言选择逻辑。
+#[allow(dead_code)]
+pub fn host_is_zh() -> Option<bool> {
+    SDK.get().and_then(|s| s.is_zh).map(|f| f() != 0)
+}
+
+/// 宿主当前界面语言是否为简体中文（宿主未导出该函数时默认中文）。
+pub fn is_zh() -> bool {
+    SDK.get().and_then(|s| s.is_zh).map(|f| f() != 0).unwrap_or(true)
+}
+
+/// 将中文源文本翻译为当前 BBC Mods 界面语言（中文模式原样返回）。
+pub fn tr(s: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    let Some(f) = SDK.get().and_then(|s| s.tr) else {
+        return Cow::Borrowed(s);
+    };
+    let p = unsafe { f(s.as_ptr(), s.len()) };
+    if p.is_null() {
+        return Cow::Borrowed(s);
+    }
+    match unsafe { std::ffi::CStr::from_ptr(p) }.to_str() {
+        Ok(t) => Cow::Borrowed(t),
+        Err(_) => Cow::Borrowed(s),
     }
 }

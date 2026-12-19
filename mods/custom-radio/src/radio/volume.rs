@@ -42,6 +42,10 @@ impl VolumeMemory {
                 self.retry_after = None;
             }
             Err(e) => {
+                // rename 失败（Windows 上目标短暂被占用）时别把临时文件留在电台文件夹里。
+                if !self.path.as_os_str().is_empty() {
+                    let _ = fs::remove_file(&tmp);
+                }
                 tracing::warn!("custom-radio: could not save volume: {e}");
                 self.retry_after = Some(Instant::now() + Duration::from_secs(30));
             }
@@ -93,7 +97,8 @@ mod tests {
         state.save_if_changed(initial);
         assert_eq!(VolumeMemory::load(&dir, 45).1, 45);
         fs::remove_file(dir.join(FILE)).unwrap();
-        fs::remove_dir(dir).unwrap();
+        // Windows 上刚删除的文件可能还在删除队列里（目录短暂非空）：目录清理本身不作断言。
+        let _ = fs::remove_dir(&dir);
     }
 
     #[test]

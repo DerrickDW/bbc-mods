@@ -66,7 +66,8 @@ impl Msg {
         match self {
             Msg::Text(k) => t(*k).to_string(),
             Msg::Volume(v) => format!("{}{v}%", t(Text::VolumePrefix)),
-            Msg::Raw(s) => s.clone(),
+            // 原样显示的文本（曲目的标题与艺人，也可能是本模组的中文状态文本）：按当前界面语言翻译。
+            Msg::Raw(s) => crate::sdk::tr(s).into_owned(),
         }
     }
 }

@@ -104,18 +104,18 @@ pub extern "C" fn bbc_mod_init(game_base: usize, tls_index: u32) -> i32 {
 
     if sdk::init() {
         sdk::register_switch(
-            "Salon Plus",
+            "沙龙增强",
             "salon_plus.retain",
-            "Retain Salon Hair & Makeup",
-            "Automatically retain and reapply your salon hairstyle, hair color, facial hair, and makeup after sleeping, showering, freshening up, or getting dressed.",
+            "保留沙龙发型与妆容",
+            "在睡觉、淋浴、梳洗或穿衣之后，自动保留并重新应用你在沙龙做的发型、发色、胡须和妆容。",
             get_retain,
             set_retain,
         );
         sdk::register_switch(
-            "Salon Plus",
+            "沙龙增强",
             "salon_plus.all_salons",
-            "All Styles at Every Salon",
-            "Unlock all hairstyles, hair colors, makeup, and facial hair styles offered across Leonida at every salon, hair salon, and barbershop.",
+            "所有沙龙提供全部款式",
+            "在每家沙龙、美发店和理发店解锁整个 Leonida 提供的所有发型、发色、妆容和胡须款式。",
             get_all_salons,
             set_all_salons,
         );

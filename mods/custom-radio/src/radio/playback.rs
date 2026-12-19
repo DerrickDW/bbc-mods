@@ -16,10 +16,10 @@ pub(crate) enum Mode {
 }
 
 const MODES: [(Mode, &str, &str); 4] = [
-    (Mode::Inherit, "default", "Use existing settings"),
-    (Mode::Sequential, "sequential", "Sequential"),
-    (Mode::Shuffle, "shuffle", "Shuffle"),
-    (Mode::RepeatOne, "repeat-one", "Repeat one"),
+    (Mode::Inherit, "default", "沿用现有设置"),
+    (Mode::Sequential, "sequential", "顺序播放"),
+    (Mode::Shuffle, "shuffle", "随机播放"),
+    (Mode::RepeatOne, "repeat-one", "单曲循环"),
 ];
 const FILE: &str = "radio-playback.txt";
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);

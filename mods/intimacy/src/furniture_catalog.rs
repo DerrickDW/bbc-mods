@@ -59,18 +59,18 @@ impl FurnitureKind {
     #[inline]
     pub const fn prompt_noun(self) -> &'static str {
         match self {
-            Self::Bed => "Bed",
-            Self::Couch => "Couch",
-            Self::Chair => "Chair",
-            Self::Table => "Table",
-            Self::Counter => "Counter",
-            Self::Wall => "Wall",
-            Self::CarFront => "Front Seat",
-            Self::CarRear => "Backseat",
-            Self::CarHood => "Car Hood",
-            Self::CarTrunk => "Car Trunk",
-            Self::CarSide => "Car Side",
-            Self::TruckBed => "Truck Bed",
+            Self::Bed => "床",
+            Self::Couch => "沙发",
+            Self::Chair => "椅子",
+            Self::Table => "桌子",
+            Self::Counter => "台面",
+            Self::Wall => "墙壁",
+            Self::CarFront => "前排座位",
+            Self::CarRear => "后座",
+            Self::CarHood => "引擎盖",
+            Self::CarTrunk => "后备箱",
+            Self::CarSide => "车身侧面",
+            Self::TruckBed => "货箱",
         }
     }
 

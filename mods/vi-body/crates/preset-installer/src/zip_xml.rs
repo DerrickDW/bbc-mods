@@ -46,7 +46,7 @@ pub fn is_fomod_xml(entry_name: &str) -> bool {
 
 /// Extracts all `.xml` (excluding `fomod/`) and `.json` text entries from a `.zip` file on disk.
 pub fn extract_preset_texts_from_zip(path: &Path) -> Result<(Vec<ArchiveEntryText>, Vec<ArchiveEntryText>), String> {
-    let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let bytes = fs::read(path).map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
     extract_preset_texts_from_zip_bytes(&bytes)
 }
 
@@ -54,7 +54,7 @@ pub fn extract_preset_texts_from_zip_bytes(
     data: &[u8],
 ) -> Result<(Vec<ArchiveEntryText>, Vec<ArchiveEntryText>), String> {
     if data.len() < 22 {
-        return Err("File is too small to be a valid .zip archive.".into());
+        return Err("文件太小，不是有效的 .zip 压缩包。".into());
     }
 
     // Locate End-Of-Central-Directory record within the trailing 65557 bytes.
@@ -69,13 +69,13 @@ pub fn extract_preset_texts_from_zip_bytes(
             }
         }
     }
-    let eocd = eocd_off.ok_or_else(|| "Not a valid .zip archive (missing EOCD signature).".to_string())?;
+    let eocd = eocd_off.ok_or_else(|| "不是有效的 .zip 压缩包（缺少 EOCD 签名）。".to_string())?;
     let total_entries = rd_u16(data, eocd + 10).unwrap_or(0) as usize;
     let cd_size = rd_u32(data, eocd + 12).unwrap_or(0) as usize;
     let cd_offset = rd_u32(data, eocd + 16).unwrap_or(0) as usize;
 
     if cd_offset.checked_add(cd_size).is_none_or(|end| end > data.len()) {
-        return Err("Corrupt .zip central directory bounds.".into());
+        return Err(".zip 中央目录边界损坏。".into());
     }
 
     let mut xmls = Vec::new();

@@ -336,10 +336,13 @@ fn saved_value(key: &str) -> Option<bool> {
     None
 }
 
+/// The `mods.ini` header comment (Chinese source; translated on write).
+const INI_HEADER: &str = "; 模组设置（暂停菜单 > 模组设置）。1 = 开，0 = 关。由游戏写入。\n";
+
 fn text() -> String {
-    let mut out = String::from("; Mod Settings (pause menu > Mod Settings). 1 = on, 0 = off. Written by the game.\n");
+    let mut out = String::from(crate::lang::tr(INI_HEADER).as_ref());
     for (group, list) in groups() {
-        out.push_str(&format!("\n; {group}\n"));
+        out.push_str(&format!("\n; {}\n", crate::lang::tr(group)));
         for s in list {
             out.push_str(&format!("{} = {}\n", s.key, u8::from(s.get())));
         }

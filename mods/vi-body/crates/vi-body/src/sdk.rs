@@ -28,12 +28,16 @@ type FnRegisterChoice = unsafe extern "C" fn(
     extern "C" fn(usize),
 );
 type FnLog = unsafe extern "C" fn(*const u8, usize);
+type FnIsZh = extern "C" fn() -> u8;
+type FnTr = unsafe extern "C" fn(*const u8, usize) -> *const c_char;
 
 struct SdkFns {
     set_label: Option<FnSetDynamicLabel>,
     register_switch: Option<FnRegisterSwitch>,
     register_choice: Option<FnRegisterChoice>,
     log: Option<FnLog>,
+    is_zh: Option<FnIsZh>,
+    tr: Option<FnTr>,
 }
 
 static SDK: OnceLock<SdkFns> = OnceLock::new();
@@ -47,6 +51,8 @@ pub fn init() -> bool {
                 register_switch: None,
                 register_choice: None,
                 log: None,
+                is_zh: None,
+                tr: None,
             };
         }
         let get = |name: &[u8]| GetProcAddress(h, name.as_ptr());
@@ -55,6 +61,8 @@ pub fn init() -> bool {
             register_switch: get(b"bbc_sdk_register_switch\0").map(|f| std::mem::transmute(f)),
             register_choice: get(b"bbc_sdk_register_choice\0").map(|f| std::mem::transmute(f)),
             log: get(b"bbc_sdk_log\0").map(|f| std::mem::transmute(f)),
+            is_zh: get(b"bbc_sdk_is_zh\0").map(|f| std::mem::transmute(f)),
+            tr: get(b"bbc_sdk_tr\0").map(|f| std::mem::transmute(f)),
         }
     });
 
@@ -122,5 +130,26 @@ pub fn host_log(msg: &str) {
     tracing::info!("{msg}");
     if let Some(f) = SDK.get().and_then(|s| s.log) {
         unsafe { f(msg.as_ptr(), msg.len()) };
+    }
+}
+
+/// 宿主当前界面语言是否为简体中文（宿主未导出该函数时默认中文）。
+pub fn is_zh() -> bool {
+    SDK.get().and_then(|s| s.is_zh).map(|f| f() != 0).unwrap_or(true)
+}
+
+/// 将中文源文本翻译为当前 BBC Mods 界面语言（中文模式原样返回）。
+pub fn tr(s: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    let Some(f) = SDK.get().and_then(|s| s.tr) else {
+        return Cow::Borrowed(s);
+    };
+    let p = unsafe { f(s.as_ptr(), s.len()) };
+    if p.is_null() {
+        return Cow::Borrowed(s);
+    }
+    match unsafe { std::ffi::CStr::from_ptr(p) }.to_str() {
+        Ok(t) => Cow::Borrowed(t),
+        Err(_) => Cow::Borrowed(s),
     }
 }

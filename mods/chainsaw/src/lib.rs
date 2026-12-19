@@ -80,6 +80,23 @@ fn init_logging() {
     }
 }
 
+/// NUL-terminated Weapon Wheel label pointer written into `CLocalizedText` (`[this + 0x10]`):
+/// the Chinese source text in 简体中文 mode, otherwise the host `ZH -> EN` entry (`"Chainsaw"`).
+fn wheel_label_ptr() -> *const c_char {
+    if sdk::is_zh() {
+        return c"电锯".as_ptr();
+    }
+    // The host caches every translated C string for the process lifetime, so resolve it once.
+    static EN_LABEL: AtomicUsize = AtomicUsize::new(0);
+    let cached = EN_LABEL.load(Ordering::Relaxed);
+    if cached != 0 {
+        return cached as *const c_char;
+    }
+    let ptr = sdk::tr_cstr("电锯").unwrap_or_else(|| c"电锯".as_ptr());
+    EN_LABEL.store(ptr as usize, Ordering::Relaxed);
+    ptr
+}
+
 /// Hook on `CLocalizedText::Resolve` (`0x00C3_F3E0`): Scaleform / `fwui` / Weapon Wheel text
 /// resolver. Lets Rockstar's original resolver run first so all text metadata (`+0x2D` encoding,
 /// `+0x2E` flags, `+0x2F |= 0x04` borrowed-static flag) is initialized natively from the real
@@ -102,11 +119,9 @@ unsafe extern "win64" fn hook_localized_text_resolve(this: *mut u8, override_str
             let b2d = unsafe { *this.add(0x2D) };
             let b2e = unsafe { *this.add(0x2E) };
             if (flags & 0x04) != 0 && sdk::is_valid_ptr(cur_ptr) {
+                let label = wheel_label_ptr();
                 unsafe {
-                    std::ptr::write_unaligned(
-                        this.add(0x10) as *mut *const c_char,
-                        c"Chainsaw".as_ptr(),
-                    );
+                    std::ptr::write_unaligned(this.add(0x10) as *mut *const c_char, label);
                 }
                 if LOGGED_TEXT_OVERRIDES.fetch_add(1, Ordering::Relaxed) < 8 {
                     let prev_str = unsafe { std::ffi::CStr::from_ptr(cur_ptr as *const c_char) }
@@ -270,87 +285,87 @@ extern "C" fn set_wedge_choice(idx: usize) {
 
 fn register_mod_settings() {
     sdk::register_switch(
-        "Chainsaw",
+        "电锯",
         "chainsaw.on",
-        "Chainsaw Weapon",
-        "Enables the playable gas Chainsaw on the native Weapon Wheel. Hold R2 / RT / LMB to rev & saw; hold L2+R2 / LT+RT / RMB+LMB for a wide horizontal sweep.",
+        "电锯武器",
+        "在原生武器轮盘上启用可操作的汽油电锯。按住 R2 / RT / LMB 轰油门并锯切；按住 L2+R2 / LT+RT / RMB+LMB 进行大范围横向扫击。",
         get_enabled,
         set_enabled,
     );
     sdk::register_switch(
-        "Chainsaw",
+        "电锯",
         "chainsaw.equip_now",
-        "Equip Chainsaw Now",
-        "Grants and immediately equips the Chainsaw into your hands on unpause.",
+        "立即装备电锯",
+        "解除暂停后立即发放电锯并直接装备到手中。",
         get_equip_now,
         set_equip_now,
     );
     sdk::register_choice(
-        "Chainsaw",
+        "电锯",
         "chainsaw.slot",
-        "Weapon Wheel Slot",
-        "Select which standalone weapon slot becomes the Chainsaw (Standalone keeps your Hunting Knife untouched).",
+        "武器轮盘槽位",
+        "选择由哪个独立武器槽位变成电锯（选择“独立槽位”会保留你的 Hunting Knife 原样）。",
         slot_values,
         get_slot_choice,
         set_slot_choice,
     );
     sdk::register_choice(
-        "Chainsaw",
+        "电锯",
         "chainsaw.wedge",
-        "Weapon Wheel Wedge",
-        "Choose whether the standalone Chainsaw cycles inside the Melee wedge alongside your Knife or occupies the Longarm wedge.",
+        "武器轮盘扇区",
+        "选择独立电锯是与小刀一起在近战扇区中切换，还是占据长武器扇区。",
         wedge_values,
         get_wedge_choice,
         set_wedge_choice,
     );
     sdk::register_switch(
-        "Chainsaw",
+        "电锯",
         "chainsaw.auto_grant",
-        "Auto-Grant to Weapon Wheel",
-        "Automatically adds the Chainsaw's Weapon Wheel slot to your inventory when loading into freeroam.",
+        "自动加入武器轮盘",
+        "进入自由漫游时，自动把电锯的武器轮盘槽位加入你的物品栏。",
         get_auto_grant,
         set_auto_grant,
     );
     sdk::register_choice(
-        "Chainsaw",
+        "电锯",
         "chainsaw.volume",
-        "2-Stroke Engine Volume",
-        "Volume of the pull-start, 2-stroke idle, rev scream, and cutting audio.",
+        "二冲程引擎音量",
+        "拉绳启动、二冲程怠速、轰油门啸叫与锯切音效的音量。",
         volume_values,
         get_volume_choice,
         set_volume_choice,
     );
     sdk::register_switch(
-        "Chainsaw",
+        "电锯",
         "chainsaw.vfx",
-        "Blood & Spark VFX",
-        "Triggers native in-game blood spray, wound decals, vehicle metal sparks, and 2-stroke exhaust smoke.",
+        "血液与火花特效",
+        "触发游戏原生的血液喷溅、伤口贴花、车辆金属火花与二冲程排气烟雾。",
         get_gore_vfx,
         set_gore_vfx,
     );
     sdk::register_choice(
-        "Chainsaw",
+        "电锯",
         "chainsaw.rumble_level",
-        "Controller Rumble",
-        "Vibration strength (Off / Low / Medium / High) when revving and sawing through targets on DualSense, Xbox, and Bluetooth controllers.",
+        "手柄震动强度",
+        "在 DualSense、Xbox 与蓝牙手柄上轰油门和锯穿目标时的震动强度（关 / 低 / 中 / 高）。",
         rumble_values,
         get_rumble_choice,
         set_rumble_choice,
     );
     sdk::register_choice(
-        "Chainsaw",
+        "电锯",
         "chainsaw.ds_haptics",
-        "DualSense HD Haptics",
-        "Strength of 48 kHz DualSense USB voice-coil haptic feedback for pull-start, engine throb, flesh cuts, and sparks.",
+        "DualSense HD 触觉反馈",
+        "48 kHz DualSense USB 音圈触觉反馈的强度，用于拉绳启动、引擎脉动、切入血肉与火花。",
         ds_haptics_values,
         get_ds_haptics_choice,
         set_ds_haptics_choice,
     );
     sdk::register_switch(
-        "Chainsaw",
+        "电锯",
         "chainsaw.ds_triggers",
-        "DualSense Adaptive Triggers",
-        "Drives L2/R2 adaptive trigger resistance and throttle/cutting vibration on PlayStation DualSense controllers.",
+        "DualSense 自适应扳机",
+        "在 PlayStation DualSense 手柄上驱动 L2/R2 自适应扳机阻力与油门/锯切震动。",
         get_ds_triggers,
         set_ds_triggers,
     );

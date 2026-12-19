@@ -37,7 +37,7 @@ const BUILT_IN_CATALOG: &str = include_str!("../catalog.json");
 const EMBED_RADIO_EDITOR_CMD: &[u8] = include_bytes!("../../mods/custom-radio/tools/Edit-Radio-Stations.cmd");
 const EMBED_RADIO_GUIDE_TXT: &[u8] = include_bytes!("../../mods/custom-radio/tools/HOW-TO-ADD-MUSIC.txt");
 const EMBED_RADIO_EDITOR_PS1: &[u8] = include_bytes!("../../mods/custom-radio/tools/radio-editor.ps1");
-const INI_HEADER: &str = "; Mod Settings (pause menu > Mod Settings). 1 = on, 0 = off. Written by the game.\n";
+const INI_HEADER: &str = "; 模组设置（暂停菜单 > 模组设置）。1 = 开，0 = 关。由游戏写入。\n";
 
 // ---------------------------------------------------------------------------------------------
 // Catalog (what the release offers)
@@ -221,10 +221,10 @@ fn load_config() -> Config {
 fn save_config(c: &Config) -> Result<(), String> {
     let p = config_path();
     if let Some(d) = p.parent() {
-        fs::create_dir_all(d).map_err(|e| format!("Could not save settings: {e}"))?;
+        fs::create_dir_all(d).map_err(|e| format!("无法保存设置：{e}"))?;
     }
     fs::write(&p, serde_json::to_string_pretty(c).unwrap_or_default())
-        .map_err(|e| format!("Could not save settings: {e}"))
+        .map_err(|e| format!("无法保存设置：{e}"))
 }
 
 struct App {
@@ -357,7 +357,7 @@ fn normalise_root(picked: &Path) -> Result<PathBuf, String> {
     if find_layout(&p).is_some() {
         Ok(p)
     } else {
-        Err("That does not look like a LARP or VODKA folder. Pick the folder you play from (with \"bin\\larp.exe\" or \"vodka.exe\").".into())
+        Err("这看起来不是 LARP 或 VODKA 文件夹。请选择你实际游玩的文件夹（其中应包含 \"bin\\larp.exe\" 或 \"vodka.exe\"）。".into())
     }
 }
 
@@ -473,7 +473,7 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
                 ok: true,
                 universal: true,
                 message: format!(
-                    "{label} found: universal mod support adds xinput1_4.dll + bbc_mods.dll without touching vodka.exe, works with VODKA Launcher, and stays intact across VODKA updates."
+                    "已找到 {label}：通用模组支持会添加 xinput1_4.dll + bbc_mods.dll，不会改动 vodka.exe，可配合 VODKA Launcher 使用，并且在 VODKA 更新后依然保留。"
                 ),
             };
         }
@@ -484,7 +484,7 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
             ok: false,
             universal: false,
             message: format!(
-                "{label} found: legacy launcher builds do not support VODKA — refresh online or install a universal DLL mod zip (.zip button below)."
+                "已找到 {label}：旧版启动器构建不支持 VODKA —— 请在线刷新，或安装通用 DLL 模组压缩包（下方的 .zip 按钮）。"
             ),
         };
     }
@@ -501,7 +501,7 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
             amd,
             ok: false,
             universal: false,
-            message: "This is an unsupported launcher family. Download LARP with the button below, set it up, then pick its folder here.".into(),
+            message: "这是不受支持的启动器系列。请用下方按钮下载 LARP，完成设置后再在这里选择它的文件夹。".into(),
         };
     }
 
@@ -516,8 +516,8 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
                 ok: true,
                 universal: true,
                 message: format!(
-                    "LARP v{v_text}{} found: universal mod support works without replacing larp.exe, and stays intact when you update LARP.",
-                    if amd { " (AMD)" } else { "" }
+                    "已找到 LARP v{v_text}{}：通用模组支持无需替换 larp.exe，更新 LARP 后依然保留。",
+                    if amd { "（AMD）" } else { "" }
                 ),
             };
         }
@@ -528,7 +528,7 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
                 amd,
                 ok: false,
                 universal: false,
-                message: "This is an AMD build. Legacy launcher builds are NVIDIA-only; install a universal DLL mod package instead.".into(),
+                message: "这是 AMD 构建。旧版启动器构建仅支持 NVIDIA；请改为安装通用 DLL 模组包。".into(),
             };
         }
         if larp_build(cat, v).is_some() {
@@ -539,13 +539,13 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
                 ok: true,
                 universal: false,
                 message: format!(
-                    "LARP v{v_text} found: works with mods. Installing puts LARP v{v_text} with the mods in its place (your original is backed up)."
+                    "已找到 LARP v{v_text}：支持模组。安装会把带模组的 LARP v{v_text} 放到原位置（你的原文件已备份）。"
                 ),
             };
         }
         let out: Vec<String> =
             cat.builds.iter().filter(|b| b.family.eq_ignore_ascii_case("LARP")).map(|b| format!("v{}", b.launcher)).collect();
-        let now = if out.is_empty() { String::new() } else { format!(" (legacy builds out for LARP {})", out.join(", ")) };
+        let now = if out.is_empty() { String::new() } else { format!("（已发布的旧版构建：LARP {}）", out.join(", ")) };
         return LauncherCheck {
             family: "LARP".into(),
             version: Some(v_text.clone()),
@@ -553,7 +553,7 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
             ok: false,
             universal: false,
             message: format!(
-                "Your launcher is LARP v{v_text}. A legacy launcher build for it isn't out yet{now} — you can still install a universal DLL mod zip (.zip button below)."
+                "你的启动器是 LARP v{v_text}。面向它的旧版启动器构建尚未发布{now} —— 你仍可安装通用 DLL 模组压缩包（下方的 .zip 按钮）。"
             ),
         };
     }
@@ -566,7 +566,7 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
             ok: true,
             universal: true,
             message: format!(
-                "Launcher found ({exe_name}): universal mod support adds xinput1_4.dll + bbc_mods.dll without replacing your launcher exe."
+                "已找到启动器（{exe_name}）：通用模组支持会添加 xinput1_4.dll + bbc_mods.dll，不会替换你的启动器 exe。"
             ),
         };
     }
@@ -578,7 +578,7 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
             amd,
             ok: false,
             universal: false,
-            message: "This is an AMD build. Legacy launcher builds are made for NVIDIA builds.".into(),
+            message: "这是 AMD 构建。旧版启动器构建是为 NVIDIA 构建制作的。".into(),
         };
     }
 
@@ -590,7 +590,7 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
             ok: true,
             universal: false,
             message: format!(
-                "CNF launcher found ({exe_name}): installing puts BBC-CNF v{want} with the mods in its place (your files are backed up)."
+                "已找到 CNF 启动器（{exe_name}）：安装会把带模组的 BBC-CNF v{want} 放到原位置（你的文件已备份）。"
             ),
         };
     }
@@ -605,7 +605,7 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
             amd,
             ok: false,
             universal: false,
-            message: format!("Your BBC-CNF is v{v_text}: update it to v{want} first, then come back."),
+            message: format!("你的 BBC-CNF 是 v{v_text}：请先更新到 v{want}，然后再回来。"),
         },
         Some(v) if max.is_some_and(|m| v > m) => LauncherCheck {
             family: "BBC-CNF".into(),
@@ -613,7 +613,7 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
             amd,
             ok: false,
             universal: false,
-            message: format!("Your BBC-CNF is v{v_text}, newer than this legacy mod build (made for v{want})."),
+            message: format!("你的 BBC-CNF 是 v{v_text}，比这个旧版模组构建更新（该构建面向 v{want}）。"),
         },
         Some(_) => LauncherCheck {
             family: "BBC-CNF".into(),
@@ -621,7 +621,7 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
             amd,
             ok: true,
             universal: false,
-            message: format!("BBC-CNF v{v_text} found: works with mods."),
+            message: format!("已找到 BBC-CNF v{v_text}：支持模组。"),
         },
         None => LauncherCheck {
             family: "BBC-CNF".into(),
@@ -629,17 +629,17 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
             amd,
             ok: false,
             universal: false,
-            message: "Couldn't read the BBC-CNF version from BUILD.txt.".into(),
+            message: "无法从 BUILD.txt 读取 BBC-CNF 版本。".into(),
         },
     }
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut f = fs::File::open(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    let mut f = fs::File::open(path).map_err(|e| format!("无法读取 {}：{e}", path.display()))?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
-        let n = f.read(&mut buf).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+        let n = f.read(&mut buf).map_err(|e| format!("无法读取 {}：{e}", path.display()))?;
         if n == 0 {
             break;
         }
@@ -773,10 +773,10 @@ fn write_switch(path: &Path, group: &str, key: &str, on: bool) -> Result<(), Str
     let mut out = lines.join("\n");
     out.push('\n');
     let tmp = temp_sibling(path, ".bbc-tmp");
-    fs::write(&tmp, out).map_err(|e| format!("Could not write mods.ini: {e}"))?;
+    fs::write(&tmp, out).map_err(|e| format!("无法写入 mods.ini：{e}"))?;
     rename_with_retry(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
-        format!("Could not write mods.ini: {e}")
+        format!("无法写入 mods.ini：{e}")
     })
 }
 
@@ -1185,19 +1185,19 @@ fn validate_native_prompt_keybind(val: &str, allowed: &[String]) -> Result<(), S
     let parts: Vec<&str> = val.split('+').map(str::trim).filter(|s| !s.is_empty()).collect();
     if parts.is_empty() || parts.len() > 2 {
         return Err(format!(
-            "Invalid prompt bind '{val}'. Use a single key or 2-key combo from your bindings.ini keycaps: {}",
+            "无效的提示按键绑定 '{val}'。请使用单个按键，或 bindings.ini 中按键对应的双键组合：{}",
             allowed.join(", ")
         ));
     }
     if parts.len() == 2 && parts[0].eq_ignore_ascii_case(parts[1]) {
-        return Err("Modifier and key must be two different keys.".to_owned());
+        return Err("修饰键和主键必须是两个不同的按键。".to_owned());
     }
     for part in parts {
         let ok = canonical_prompt_key_name(part)
             .is_some_and(|c| allowed.iter().any(|a| a.eq_ignore_ascii_case(&c)));
         if !ok {
             return Err(format!(
-                "'{part}' has no native in-game keycap icon in bindings.ini. Use one of: {}",
+                "'{part}' 在 bindings.ini 中没有对应的原版游戏按键图标。请使用以下之一：{}",
                 allowed.join(", ")
             ));
         }
@@ -1282,15 +1282,15 @@ fn read_visf_keybinds(layout: &Layout) -> VisfKeybinds {
 
 fn write_visf_keybinds(path: &Path, kb: &VisfKeybinds) -> Result<(), String> {
     let mut s = String::from(
-        "; VISF (VI Sex Framework) Keybinds (Keyboard + Mouse + Controller) — edit here, in Pause Menu > Mod Settings > Intimacy, or in BBC Mod Manager.\r\n\
-         ; Changes hot-reload automatically in-game (~1.5s).\r\n\
-         ; Keyboard & Mouse names: F1..F12, Backspace, Tab, Enter, Space, Insert, Delete, Home, End, PageUp, PageDown,\r\n\
+        "; VISF (VI Sex Framework) 按键绑定（键盘 + 鼠标 + 手柄）—— 可在此处、暂停菜单 > 模组设置 > 亲密，或 BBC Mod Manager 中编辑。\r\n\
+         ; 修改后游戏内会自动热重载（约 1.5 秒）。\r\n\
+         ; 键鼠名称：F1..F12, Backspace, Tab, Enter, Space, Insert, Delete, Home, End, PageUp, PageDown,\r\n\
          ; Left, Right, Up, Down, A..Z, 0..9, Numpad0..Numpad9, NumpadDiv, NumpadMul, NumpadAdd, NumpadSub,\r\n\
          ; LeftBracket, RightBracket, Plus, Minus, Semicolon, Quote, Comma, Period, Slash, Backslash, Tilde,\r\n\
          ; Shift, Ctrl, Alt, LMB, RMB, MMB, Mouse4, Mouse5, WheelUp, WheelDown, None.\r\n\
-         ; KB+M combos use '+' (e.g. spend_time = Ctrl+E, send_home = Ctrl+R, next_stage = Alt+WheelUp). Comma separates 2 alternates.\r\n\
-         ; Controller names: A, B, X, Y, LB, RB, LT, RT, L3, R3, DpadUp, DpadDown, DpadLeft, DpadRight, Start, Back, None.\r\n\
-         ; Combos use '+' (e.g. pad_end_scene = LB+B). PlayStation names (L1/R1/L2/R2/Cross/Circle/Square/Triangle) also parse.\r\n\r\n",
+         ; 键鼠组合键用 '+' 连接（例如 spend_time = Ctrl+E、send_home = Ctrl+R、next_stage = Alt+WheelUp）。逗号用于分隔 2 个备用按键。\r\n\
+         ; 手柄名称：A, B, X, Y, LB, RB, LT, RT, L3, R3, DpadUp, DpadDown, DpadLeft, DpadRight, Start, Back, None.\r\n\
+         ; 组合键用 '+' 连接（例如 pad_end_scene = LB+B）。PlayStation 名称（L1/R1/L2/R2/Cross/Circle/Square/Triangle）同样可解析。\r\n\r\n",
     );
     let preset = detect_visf_preset(&kb.keys);
     s.push_str(&format!("preset = {preset}\r\n"));
@@ -1302,16 +1302,16 @@ fn write_visf_keybinds(path: &Path, kb: &VisfKeybinds) -> Result<(), String> {
         let v = kb.keys.get(k).map(String::as_str).unwrap_or("None");
         s.push_str(&format!("{k} = {v}\r\n"));
     }
-    s.push_str("\r\n; Controller bindings\r\n");
+    s.push_str("\r\n; 手柄绑定\r\n");
     for &k in VISF_PAD_KEYS {
         let v = kb.pad.get(k).map(String::as_str).unwrap_or("None");
         s.push_str(&format!("{k} = {v}\r\n"));
     }
     let tmp = temp_sibling(path, ".bbc-tmp");
-    fs::write(&tmp, s).map_err(|e| format!("Could not write intimacy-keys.ini: {e}"))?;
+    fs::write(&tmp, s).map_err(|e| format!("无法写入 intimacy-keys.ini：{e}"))?;
     rename_with_retry(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
-        format!("Could not write intimacy-keys.ini: {e}")
+        format!("无法写入 intimacy-keys.ini：{e}")
     })
 }
 
@@ -1416,7 +1416,7 @@ fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>,
                 if packs_ok {
                     return (Some(cat.version.clone()), Some("universal"), true);
                 }
-                return (Some(format!("{} (missing animation packs)", cat.version)), Some("universal"), false);
+                return (Some(format!("{}（缺少动画包）", cat.version)), Some("universal"), false);
             }
             if let Some(prev) = u.previous.iter().find(|k| k.exe_sha256.eq_ignore_ascii_case(ph)) {
                 return (Some(prev.version.clone()), Some("universal"), false);
@@ -1438,7 +1438,7 @@ fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>,
             return (Some("outdated".into()), Some("universal"), false);
         }
         if !packs_ok {
-            return (Some(format!("{} (missing animation packs)", cat.version)), Some("universal"), false);
+            return (Some(format!("{}（缺少动画包）", cat.version)), Some("universal"), false);
         }
         return (Some(cat.version.clone()), Some("universal"), true);
     }
@@ -1550,7 +1550,7 @@ fn inspect_mandy_patch(app: &App, config: &Config, layout: Option<&Layout>) -> M
             game_dir: None,
             ttpf_path: None,
             backup: false,
-            detail: "Pick your the Xbox title game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf) to apply Mandy's areola texture patch.".into(),
+            detail: "请选择 the Xbox title 游戏文件夹（其中包含 data\\ttdb\\peds\\ttdb_peds_1_3.ttpf）以应用 Mandy 乳晕贴图补丁。".into(),
         };
     };
     let ttpf = mandy_areola_patcher::resolve_ttpf(&game_dir);
@@ -1589,7 +1589,7 @@ fn inspect_mandy_patch(app: &App, config: &Config, layout: Option<&Layout>) -> M
         game_dir: Some(game_dir.display().to_string()),
         ttpf_path: Some(ttpf.display().to_string()),
         backup,
-        detail: "data\\ttdb\\peds\\ttdb_peds_1_3.ttpf was not found in that folder.".into(),
+        detail: "在该文件夹中未找到 data\\ttdb\\peds\\ttdb_peds_1_3.ttpf。".into(),
     }
 }
 
@@ -1600,7 +1600,7 @@ fn inspect_pester_patch(app: &App, config: &Config, layout: Option<&Layout>) -> 
             game_dir: None,
             ttpf_path: None,
             backup: false,
-            detail: "Pick your the Xbox title game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf) to install Pester's 50 AI profile portraits and custom Pester & Fappages phone icons.".into(),
+            detail: "请选择 the Xbox title 游戏文件夹（其中包含 data\\ttdb\\ui\\ttdb_ui.ttpf）以安装 Pester 的 50 个 AI 个人资料头像以及自定义 Pester & Fappages 手机图标。".into(),
         };
     };
     let ttpf = pester_ui_patcher::resolve_ttpf(&game_dir);
@@ -1639,7 +1639,7 @@ fn inspect_pester_patch(app: &App, config: &Config, layout: Option<&Layout>) -> 
         game_dir: Some(game_dir.display().to_string()),
         ttpf_path: Some(ttpf.display().to_string()),
         backup,
-        detail: "data\\ttdb\\ui\\ttdb_ui.ttpf was not found in that folder.".into(),
+        detail: "在该文件夹中未找到 data\\ttdb\\ui\\ttdb_ui.ttpf。".into(),
     }
 }
 
@@ -1903,7 +1903,7 @@ fn layout_or_err(app: &App) -> Result<Layout, String> {
         .root
         .as_deref()
         .and_then(find_layout)
-        .ok_or_else(|| "Pick your launcher folder first.".to_owned())
+        .ok_or_else(|| "请先选择你的启动器文件夹。".to_owned())
 }
 
 fn scripts_of(l: &Layout) -> Vec<String> {
@@ -1974,9 +1974,9 @@ fn fetch_catalog() -> Result<(Catalog, HashMap<String, String>), String> {
         .get(&url)
         .set("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|e| format!("Could not reach GitHub: {e}"))?
+        .map_err(|e| format!("无法连接 GitHub：{e}"))?
         .into_json()
-        .map_err(|e| format!("GitHub sent something unexpected: {e}"))?;
+        .map_err(|e| format!("GitHub 返回了意料之外的内容：{e}"))?;
     for rel in releases.as_array().into_iter().flatten() {
         if rel["draft"].as_bool() == Some(true) || rel["prerelease"].as_bool() == Some(true) {
             continue;
@@ -1992,13 +1992,13 @@ fn fetch_catalog() -> Result<(Catalog, HashMap<String, String>), String> {
         let text = agent()
             .get(cat_url)
             .call()
-            .map_err(|e| format!("Could not download the mod list: {e}"))?
+            .map_err(|e| format!("无法下载模组列表：{e}"))?
             .into_string()
-            .map_err(|e| format!("Could not download the mod list: {e}"))?;
-        let cat: Catalog = serde_json::from_str(&text).map_err(|e| format!("The mod list is damaged: {e}"))?;
+            .map_err(|e| format!("无法下载模组列表：{e}"))?;
+        let cat: Catalog = serde_json::from_str(&text).map_err(|e| format!("模组列表已损坏：{e}"))?;
         return Ok((cat, assets));
     }
-    Err("No release with a mod list was found yet.".into())
+    Err("尚未找到包含模组列表的发布版本。".into())
 }
 
 /// Returns true when a release tag or asset filename targets a non-Windows OS
@@ -2082,7 +2082,7 @@ fn pick_latest_windows_larp(releases: &[serde_json::Value]) -> Result<LarpReleas
         }
     }
 
-    best.map(|(_, r)| r).ok_or_else(|| "No Windows LARP release found on larpcity/larp.".into())
+    best.map(|(_, r)| r).ok_or_else(|| "在 larpcity/larp 上没有找到 Windows 版 LARP 发布。".into())
 }
 
 /// Checks `https://github.com/larpcity/larp/releases` for the newest upstream **Windows** LARP release.
@@ -2092,9 +2092,9 @@ fn fetch_latest_larp() -> Result<LarpRelease, String> {
         .get(&url)
         .set("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|e| format!("Could not check LARP releases: {e}"))?
+        .map_err(|e| format!("无法检查 LARP 发布版本：{e}"))?
         .into_json()
-        .map_err(|e| format!("Unexpected response from LARP GitHub: {e}"))?;
+        .map_err(|e| format!("LARP GitHub 返回了意料之外的响应：{e}"))?;
     pick_latest_windows_larp(&rels)
 }
 
@@ -2118,20 +2118,20 @@ fn download(
     expect_size: u64,
 ) -> Result<(), String> {
     if !allow(url) {
-        return Err("Refused a download from an untrusted URL.".into());
+        return Err("拒绝从不受信任的 URL 下载。".into());
     }
-    let resp = agent().get(url).call().map_err(|e| format!("Download failed: {e}"))?;
+    let resp = agent().get(url).call().map_err(|e| format!("下载失败：{e}"))?;
     let total = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(expect_size);
     let mut reader = resp.into_reader();
-    let mut out = fs::File::create(to).map_err(|e| format!("Could not save the download: {e}"))?;
+    let mut out = fs::File::create(to).map_err(|e| format!("无法保存下载内容：{e}"))?;
     let mut buf = vec![0u8; 256 * 1024];
     let mut done = 0u64;
     loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("Download broke off: {e}"))?;
+        let n = reader.read(&mut buf).map_err(|e| format!("下载中断：{e}"))?;
         if n == 0 {
             break;
         }
-        out.write_all(&buf[..n]).map_err(|e| format!("Could not save the download: {e}"))?;
+        out.write_all(&buf[..n]).map_err(|e| format!("无法保存下载内容：{e}"))?;
         done += n as u64;
         emit(handle, stage, done, total);
     }
@@ -2175,8 +2175,8 @@ fn install_zip(
     zip_path: &Path,
 ) -> Result<(), String> {
     let root = layout.home.as_path();
-    let file = fs::File::open(zip_path).map_err(|e| format!("Could not open the package: {e}"))?;
-    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("The package is not a valid zip: {e}"))?;
+    let file = fs::File::open(zip_path).map_err(|e| format!("无法打开压缩包：{e}"))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("该压缩包不是有效的 zip：{e}"))?;
 
     let mut plan: Vec<(usize, PathBuf, bool)> = Vec::new();
     let mut has_exe = false;
@@ -2184,11 +2184,11 @@ fn install_zip(
     let mut has_payload_dll = false;
 
     for i in 0..zip.len() {
-        let entry = zip.by_index(i).map_err(|e| format!("The package is damaged: {e}"))?;
+        let entry = zip.by_index(i).map_err(|e| format!("该压缩包已损坏：{e}"))?;
         if entry.is_dir() {
             continue;
         }
-        let rel = safe_rel(entry.name()).ok_or("The package holds a file outside its own folder: refused.")?;
+        let rel = safe_rel(entry.name()).ok_or("该压缩包包含其自身文件夹之外的文件：已拒绝。")?;
         let mut parts = rel.components();
         let first = parts.next().map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase());
         let rest: PathBuf = parts.collect();
@@ -2213,7 +2213,7 @@ fn install_zip(
                 let rel_home = dest
                     .strip_prefix(root)
                     .map(Path::to_path_buf)
-                    .map_err(|_| "The launcher is outside the picked folder.".to_owned())?;
+                    .map_err(|_| "启动器位于所选文件夹之外。".to_owned())?;
                 plan.push((i, rel_home, true));
                 if is_launcher {
                     has_exe = true;
@@ -2246,14 +2246,14 @@ fn install_zip(
 
     let is_universal = has_loader_dll && has_payload_dll && !has_exe;
     if !is_universal && !has_exe {
-        return Err("The package has neither universal mod DLLs (xinput1_4.dll + bbc_mods.dll) nor a launcher .exe in bin/.".into());
+        return Err("该压缩包既没有通用模组 DLL（xinput1_4.dll + bbc_mods.dll），也没有 bin/ 下的启动器 .exe。".into());
     }
 
     let backup = root.join(BACKUP_DIR);
     let list_path = backup.join(BACKUP_LIST);
     let mut list: BackupList =
         fs::read_to_string(&list_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    fs::create_dir_all(&backup).map_err(|e| format!("Could not make the backup folder: {e}"))?;
+    fs::create_dir_all(&backup).map_err(|e| format!("无法创建备份文件夹：{e}"))?;
 
     // Automatic Legacy -> Universal migration:
     // If the player previously installed an older compiled-in modded `larp.exe` (via BBC Mod
@@ -2274,7 +2274,7 @@ fn install_zip(
             _ => true,
         };
         if version_ok && bak_exe.is_file() && !exe_has_compiled_in_mods(&bak_exe) {
-            progress("Restoring stock launcher for Universal mods", 0, plan.len() as u64);
+            progress("正在为通用模组还原原始启动器", 0, plan.len() as u64);
             let tmp_exe = temp_sibling(&layout.exe, ".bbc-stock");
             if fs::copy(&bak_exe, &tmp_exe).is_ok() {
                 if rename_with_retry(&tmp_exe, &layout.exe).is_ok() {
@@ -2317,7 +2317,7 @@ fn install_zip(
     let total = plan.len() as u64;
     let mut applied: Vec<PathBuf> = Vec::new();
     for (n, (i, rel, track_in_backup)) in plan.iter().enumerate() {
-        progress("Installing", n as u64, total);
+        progress("正在安装", n as u64, total);
         let key = rel.to_string_lossy().replace('\\', "/");
         let dest = root.join(rel);
         let known = list.replaced.contains(&key) || list.added.contains(&key);
@@ -2325,10 +2325,10 @@ fn install_zip(
             if dest.is_file() {
                 let b = backup.join(rel);
                 if let Some(d) = b.parent() {
-                    fs::create_dir_all(d).map_err(|e| format!("Backup failed: {e}"))?;
+                    fs::create_dir_all(d).map_err(|e| format!("备份失败：{e}"))?;
                 }
                 if !b.exists() {
-                    fs::copy(&dest, &b).map_err(|e| format!("Backup of {key} failed: {e}"))?;
+                    fs::copy(&dest, &b).map_err(|e| format!("备份 {key} 失败：{e}"))?;
                 }
                 list.replaced.push(key.clone());
                 if dest == layout.exe {
@@ -2339,16 +2339,16 @@ fn install_zip(
                 list.added.push(key.clone());
             }
             fs::write(&list_path, serde_json::to_string_pretty(&list).unwrap_or_default())
-                .map_err(|e| format!("Backup list not saved: {e}"))?;
+                .map_err(|e| format!("备份列表未保存：{e}"))?;
         }
         if let Some(d) = dest.parent() {
-            fs::create_dir_all(d).map_err(|e| format!("Could not make {}: {e}", d.display()))?;
+            fs::create_dir_all(d).map_err(|e| format!("无法创建 {}：{e}", d.display()))?;
         }
-        let mut entry = zip.by_index(*i).map_err(|e| format!("The package is damaged: {e}"))?;
+        let mut entry = zip.by_index(*i).map_err(|e| format!("该压缩包已损坏：{e}"))?;
         let tmp = temp_sibling(&dest, ".bbc-new");
         {
-            let mut out = fs::File::create(&tmp).map_err(|e| format!("Could not write {key}: {e}"))?;
-            std::io::copy(&mut entry, &mut out).map_err(|e| format!("Could not write {key}: {e}"))?;
+            let mut out = fs::File::create(&tmp).map_err(|e| format!("无法写入 {key}：{e}"))?;
+            std::io::copy(&mut entry, &mut out).map_err(|e| format!("无法写入 {key}：{e}"))?;
         }
         if let Err(e) = rename_with_retry(&tmp, &dest) {
             let _ = fs::remove_file(&tmp);
@@ -2362,11 +2362,11 @@ fn install_zip(
                     let _ = fs::remove_file(&dst);
                 }
             }
-            return Err(format!("Could not replace {key} (is the game still open?): {e}"));
+            return Err(format!("无法替换 {key}（游戏是否仍在运行？）：{e}"));
         }
         applied.push(rel.clone());
     }
-    progress("Done", total, total);
+    progress("完成", total, total);
     Ok(())
 }
 
@@ -2389,7 +2389,7 @@ fn restore_backup(layout: &Layout) -> Result<(), String> {
         layout.dir.join("mods").join("salon_plus.dll"),
     ] {
         if dll.is_file() {
-            fs::remove_file(&dll).map_err(|e| format!("Could not remove {}: {e}", dll.display()))?;
+            fs::remove_file(&dll).map_err(|e| format!("无法删除 {}：{e}", dll.display()))?;
             removed_dlls = true;
         }
     }
@@ -2399,7 +2399,7 @@ fn restore_backup(layout: &Layout) -> Result<(), String> {
         if removed_dlls {
             return Ok(());
         }
-        return Err("There is no backup to restore.".into());
+        return Err("没有可还原的备份。".into());
     };
 
     // Guard against downgrading a newer LARP version with an old backup exe.
@@ -2408,7 +2408,7 @@ fn restore_backup(layout: &Layout) -> Result<(), String> {
     let version_changed = matches!((cur_ver, bak_ver), (Some(c), Some(b)) if c != b);
 
     for key in &list.replaced {
-        let rel = safe_rel(key).ok_or("The backup list is damaged.")?;
+        let rel = safe_rel(key).ok_or("备份列表已损坏。")?;
         let dst = root.join(&rel);
         if version_changed && dst == layout.exe {
             // Skip overwriting the newer LARP exe with an outdated backup!
@@ -2416,7 +2416,7 @@ fn restore_backup(layout: &Layout) -> Result<(), String> {
         }
         let src = backup.join(&rel);
         if src.is_file() {
-            fs::copy(&src, &dst).map_err(|e| format!("Could not restore {key}: {e}"))?;
+            fs::copy(&src, &dst).map_err(|e| format!("无法还原 {key}：{e}"))?;
         }
     }
     for key in &list.added {
@@ -2425,7 +2425,7 @@ fn restore_backup(layout: &Layout) -> Result<(), String> {
         }
     }
     fs::remove_dir_all(&backup)
-        .map_err(|e| format!("Restored, but the backup folder could not be removed: {e}"))?;
+        .map_err(|e| format!("已还原，但无法删除备份文件夹：{e}"))?;
     Ok(())
 }
 
@@ -2854,18 +2854,18 @@ fn detect_zip_prefix(zip: &mut zip::ZipArchive<fs::File>) -> Option<String> {
 /// inside `bin\launch.ps1`.
 fn apply_larp_update_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip_path: &Path) -> Result<(), String> {
     let root = layout.home.as_path();
-    let file = fs::File::open(zip_path).map_err(|e| format!("Could not open LARP package: {e}"))?;
-    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("LARP package is not a valid zip: {e}"))?;
+    let file = fs::File::open(zip_path).map_err(|e| format!("无法打开 LARP 压缩包：{e}"))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("LARP 压缩包不是有效的 zip：{e}"))?;
     let prefix = detect_zip_prefix(&mut zip);
 
     let mut plan: Vec<(usize, PathBuf)> = Vec::new();
     let mut has_larp_exe = false;
     for i in 0..zip.len() {
-        let entry = zip.by_index(i).map_err(|e| format!("LARP package is damaged: {e}"))?;
+        let entry = zip.by_index(i).map_err(|e| format!("LARP 压缩包已损坏：{e}"))?;
         if entry.is_dir() {
             continue;
         }
-        let mut rel = safe_rel(entry.name()).ok_or("LARP package contains an unsafe path.")?;
+        let mut rel = safe_rel(entry.name()).ok_or("LARP 压缩包包含不安全的路径。")?;
         if let Some(p) = &prefix
             && let Ok(stripped) = rel.strip_prefix(p)
         {
@@ -2883,7 +2883,7 @@ fn apply_larp_update_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip
         plan.push((i, rel));
     }
     if !has_larp_exe {
-        return Err("This release archive does not contain bin/larp.exe.".into());
+        return Err("该发布压缩包中不包含 bin/larp.exe。".into());
     }
 
     // Clear stale old-version legacy backup exe before writing any new backup files so Restore
@@ -2895,18 +2895,18 @@ fn apply_larp_update_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip
 
     let total = plan.len() as u64;
     for (n, (i, rel)) in plan.iter().enumerate() {
-        progress("Updating LARP", n as u64, total);
+        progress("正在更新 LARP", n as u64, total);
         let dest = root.join(rel);
         if let Some(d) = dest.parent() {
-            fs::create_dir_all(d).map_err(|e| format!("Could not create {}: {e}", d.display()))?;
+            fs::create_dir_all(d).map_err(|e| format!("无法创建 {}：{e}", d.display()))?;
         }
-        let mut entry = zip.by_index(*i).map_err(|e| format!("LARP package is damaged: {e}"))?;
+        let mut entry = zip.by_index(*i).map_err(|e| format!("LARP 压缩包已损坏：{e}"))?;
         let is_launch_ps1 = rel.to_string_lossy().replace('\\', "/").eq_ignore_ascii_case("bin/launch.ps1");
         let tmp = temp_sibling(&dest, ".larp-new");
         if is_launch_ps1 && dest.is_file() {
             let mut new_bytes = Vec::new();
             std::io::copy(&mut entry, &mut new_bytes)
-                .map_err(|e| format!("Could not read {}: {e}", rel.display()))?;
+                .map_err(|e| format!("无法读取 {}：{e}", rel.display()))?;
             if let (Ok(old_text), Ok(new_text)) = (fs::read_to_string(&dest), String::from_utf8(new_bytes.clone())) {
                 let merged = merge_launch_ps1(&old_text, &new_text);
                 if merged != new_text {
@@ -2916,22 +2916,22 @@ fn apply_larp_update_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip
                     }
                 }
                 fs::write(&tmp, merged.as_bytes())
-                    .map_err(|e| format!("Could not write {}: {e}", rel.display()))?;
+                    .map_err(|e| format!("无法写入 {}：{e}", rel.display()))?;
             } else {
                 fs::write(&tmp, &new_bytes)
-                    .map_err(|e| format!("Could not write {}: {e}", rel.display()))?;
+                    .map_err(|e| format!("无法写入 {}：{e}", rel.display()))?;
             }
         } else {
-            let mut out = fs::File::create(&tmp).map_err(|e| format!("Could not write {}: {e}", rel.display()))?;
-            std::io::copy(&mut entry, &mut out).map_err(|e| format!("Could not write {}: {e}", rel.display()))?;
+            let mut out = fs::File::create(&tmp).map_err(|e| format!("无法写入 {}：{e}", rel.display()))?;
+            std::io::copy(&mut entry, &mut out).map_err(|e| format!("无法写入 {}：{e}", rel.display()))?;
         }
         rename_with_retry(&tmp, &dest).map_err(|e| {
             let _ = fs::remove_file(&tmp);
-            format!("Could not update {} (is the game still open?): {e}", rel.display())
+            format!("无法更新 {}（游戏是否仍在运行？）：{e}", rel.display())
         })?;
     }
 
-    progress("Done", total, total);
+    progress("完成", total, total);
     Ok(())
 }
 
@@ -2947,7 +2947,7 @@ impl Drop for BusyGuard<'_> {
 fn begin(app: &App) -> Result<BusyGuard<'_>, String> {
     let mut b = app.busy.lock().unwrap();
     if *b {
-        return Err("Still working on the last job.".into());
+        return Err("上一个任务仍在处理中。".into());
     }
     *b = true;
     Ok(BusyGuard(&app.busy))
@@ -2955,7 +2955,7 @@ fn begin(app: &App) -> Result<BusyGuard<'_>, String> {
 
 fn refuse_if_running(app: &App) -> Result<(), String> {
     if status(app).running {
-        Err("Close the game first.".into())
+        Err("请先关闭游戏。".into())
     } else {
         Ok(())
     }
@@ -3000,26 +3000,26 @@ async fn update_larp(handle: AppHandle, app: State<'_, App>) -> Result<Status, S
     refuse_if_running(&app)?;
     let line = build_line(&layout);
     if larp_version(&line).is_none() {
-        return Err("LARP auto-update only applies to LARP launcher folders (with a LARP BUILD.txt).".into());
+        return Err("LARP 自动更新仅适用于 LARP 启动器文件夹（包含 LARP 的 BUILD.txt）。".into());
     }
-    emit(&handle, "Checking larpcity/larp releases", 0, 0);
+    emit(&handle, "正在检查 larpcity/larp 的发布版本", 0, 0);
     let rel = tauri::async_runtime::spawn_blocking(fetch_latest_larp).await.map_err(|e| e.to_string())??;
     *app.larp_release.lock().unwrap() = Some(rel.clone());
     let amd = line.to_ascii_lowercase().contains("amd");
     let asset = if amd { rel.amd_asset } else { rel.nvidia_asset }
-        .ok_or_else(|| format!("No matching {} zip found in LARP v{}.", if amd { "AMD" } else { "NVIDIA" }, rel.version))?;
+        .ok_or_else(|| format!("没有找到匹配的 {} zip，LARP 版本 v{}。", if amd { "AMD" } else { "NVIDIA" }, rel.version))?;
     let tmp = std::env::temp_dir().join(format!("bbc-larp-update-{}.zip", std::process::id()));
     let h2 = handle.clone();
     let t2 = tmp.clone();
-    let stage = format!("Downloading LARP v{}", rel.version);
+    let stage = format!("正在下载 LARP v{}", rel.version);
     let expected_sha = asset.sha256.clone();
     let res = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         download(&h2, &stage, &asset.url, allowed_larp_download, &t2, asset.size)?;
         if let Some(want) = expected_sha {
-            emit(&h2, "Verifying LARP checksum", 0, 0);
+            emit(&h2, "正在核对 LARP 校验和", 0, 0);
             let got = sha256_file(&t2)?;
             if !got.eq_ignore_ascii_case(&want) {
-                return Err("LARP download checksum mismatch; nothing was changed. Try again.".into());
+                return Err("LARP 下载内容的校验和不匹配；未做任何更改。请重试。".into());
             }
         }
         apply_larp_update_zip(&|s, d, t| emit(&h2, s, d, t), &layout, &t2)
@@ -3038,7 +3038,7 @@ async fn pick_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Resul
     let picked = tauri::async_runtime::spawn_blocking(move || {
         rfd::FileDialog::new()
             .set_parent(&window)
-            .set_title("Pick your LARP or VODKA launcher folder")
+            .set_title("选择你的 LARP 或 VODKA 启动器文件夹")
             .pick_folder()
     })
     .await
@@ -3098,22 +3098,22 @@ async fn set_auto_update_mods(app: State<'_, App>, on: bool) -> Result<Status, S
 #[tauri::command]
 async fn update_manager(handle: AppHandle, app: State<'_, App>) -> Result<(), String> {
     let _busy = begin(&app)?;
-    emit(&handle, "Checking manager release", 0, 0);
+    emit(&handle, "正在检查管理器发布版本", 0, 0);
     let (cat, assets) = tauri::async_runtime::spawn_blocking(fetch_catalog).await.map_err(|e| e.to_string())??;
-    let mgr = cat.manager.ok_or("This release does not include a manager self-update.")?;
-    let url = assets.get(&mgr.file).cloned().ok_or("The release is missing the manager executable.")?;
-    let cur_exe = std::env::current_exe().map_err(|e| format!("Could not locate current manager exe: {e}"))?;
+    let mgr = cat.manager.ok_or("该发布版本不包含管理器自更新。")?;
+    let url = assets.get(&mgr.file).cloned().ok_or("该发布版本缺少管理器可执行文件。")?;
+    let cur_exe = std::env::current_exe().map_err(|e| format!("无法定位当前管理器 exe：{e}"))?;
     let tmp = temp_sibling(&cur_exe, ".new");
     let old = temp_sibling(&cur_exe, ".old");
     let h2 = handle.clone();
     let t2 = tmp.clone();
-    let stage = format!("Downloading Manager v{}", mgr.version);
+    let stage = format!("正在下载管理器 v{}", mgr.version);
     let dl_res = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         download(&h2, &stage, &url, allowed_mod_download, &t2, mgr.size)?;
-        emit(&h2, "Verifying checksum", 0, 0);
+        emit(&h2, "正在核对校验和", 0, 0);
         let got = sha256_file(&t2)?;
         if !got.eq_ignore_ascii_case(&mgr.sha256) {
-            return Err("Manager download checksum mismatch; update aborted.".into());
+            return Err("管理器下载内容的校验和不匹配；已中止更新。".into());
         }
         Ok(())
     })
@@ -3127,12 +3127,12 @@ async fn update_manager(handle: AppHandle, app: State<'_, App>) -> Result<(), St
     // Windows allows renaming a running executable out of the way before placing the new one.
     rename_with_retry(&cur_exe, &old).map_err(|e| {
         let _ = fs::remove_file(&tmp);
-        format!("Could not stage manager update: {e}")
+        format!("无法准备管理器更新：{e}")
     })?;
     if let Err(e) = rename_with_retry(&tmp, &cur_exe) {
         let _ = rename_with_retry(&old, &cur_exe);
         let _ = fs::remove_file(&tmp);
-        return Err(format!("Could not install manager update: {e}"));
+        return Err(format!("无法安装管理器更新：{e}"));
     }
     let _ = std::process::Command::new(&cur_exe).spawn();
     handle.exit(0);
@@ -3143,7 +3143,7 @@ async fn update_manager(handle: AppHandle, app: State<'_, App>) -> Result<(), St
 async fn set_start(app: State<'_, App>, name: String) -> Result<Status, String> {
     let layout = layout_or_err(&app)?;
     if !scripts_of(&layout).contains(&name) {
-        return Err("That start file is not in your launcher folder.".into());
+        return Err("该启动文件不在你的启动器文件夹中。".into());
     }
     let mut c = app.config.lock().unwrap();
     c.start = Some(script_path(&layout, &name));
@@ -3162,7 +3162,7 @@ async fn set_switch(app: State<'_, App>, key: String, on: bool) -> Result<Status
         .iter()
         .find(|m| m.switches.iter().any(|s| s.key == key))
         .map(|m| m.name.clone())
-        .ok_or("Unknown switch.")?;
+        .ok_or("未知的开关项。")?;
     write_switch(&layout.ini(), &group, &key, on)?;
     Ok(status(&app))
 }
@@ -3172,7 +3172,7 @@ async fn set_visf_keybind(app: State<'_, App>, action: String, value: String) ->
     let layout = layout_or_err(&app)?;
     let act = action.trim().to_ascii_lowercase();
     if !VISF_ACTION_KEYS.contains(&act.as_str()) {
-        return Err(format!("Unknown VISF keybind action: {action}"));
+        return Err(format!("未知的 VISF 按键绑定操作：{action}"));
     }
     let clean = value.trim();
     let val = if clean.is_empty() || clean == "0" || clean.eq_ignore_ascii_case("none") {
@@ -3195,7 +3195,7 @@ async fn apply_visf_keybind_preset(app: State<'_, App>, preset: String) -> Resul
     let layout = layout_or_err(&app)?;
     let norm = preset.trim().to_ascii_lowercase();
     if !matches!(norm.as_str(), "default" | "tkl" | "vodka_safe" | "vodka_tkl") {
-        return Err(format!("Unknown VISF keybind preset: {preset}"));
+        return Err(format!("未知的 VISF 按键绑定预设：{preset}"));
     }
     let mut kb = read_visf_keybinds(&layout);
     kb.keys = visf_preset_keys(&norm);
@@ -3209,7 +3209,7 @@ async fn set_visf_padbind(app: State<'_, App>, action: String, value: String) ->
     let layout = layout_or_err(&app)?;
     let act = action.trim().to_ascii_lowercase();
     if !VISF_PAD_KEYS.contains(&act.as_str()) {
-        return Err(format!("Unknown VISF controller action: {action}"));
+        return Err(format!("未知的 VISF 手柄操作：{action}"));
     }
     let clean = value.trim();
     let val = if clean.is_empty() || clean == "0" || clean.eq_ignore_ascii_case("none") {
@@ -3245,7 +3245,7 @@ async fn install_online(handle: AppHandle, app: State<'_, App>) -> Result<Status
     let _busy = begin(&app)?;
     let layout = layout_or_err(&app)?;
     refuse_if_running(&app)?;
-    emit(&handle, "Checking for the newest version", 0, 0);
+    emit(&handle, "正在检查最新版本", 0, 0);
     let (cat, assets) = tauri::async_runtime::spawn_blocking(fetch_catalog).await.map_err(|e| e.to_string())??;
     // Audit Bug #5 fix: never downgrade a newer built-in catalog with an older online release.
     if parse_version(&cat.version) >= parse_version(&built_in_catalog().version) {
@@ -3261,20 +3261,20 @@ async fn install_online(handle: AppHandle, app: State<'_, App>) -> Result<Status
         (u.file.clone(), u.sha256.clone(), u.size)
     } else {
         let pkg = legacy_package_for(&layout, &cat)
-            .ok_or("This release has no download for your launcher yet.")?;
+            .ok_or("该发布版本目前还没有适用于你的启动器的下载。")?;
         (pkg.file, pkg.sha256, pkg.size)
     };
-    let url = assets.get(&file_name).cloned().ok_or("The release is missing its mod package download.")?;
+    let url = assets.get(&file_name).cloned().ok_or("该发布版本缺少模组包下载文件。")?;
     let tmp = std::env::temp_dir().join(format!("bbc-mod-manager-{}.zip", std::process::id()));
     let h2 = handle.clone();
     let t2 = tmp.clone();
     let cat_for_inst = cat.clone();
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        download(&h2, "Downloading", &url, allowed_mod_download, &t2, expected_size)?;
-        emit(&h2, "Checking the download", 0, 0);
+        download(&h2, "正在下载", &url, allowed_mod_download, &t2, expected_size)?;
+        emit(&h2, "正在校验下载内容", 0, 0);
         let got = sha256_file(&t2)?;
         if !got.eq_ignore_ascii_case(&expected_sha) {
-            return Err("The download doesn't match its checksum, so nothing was changed. Try again.".into());
+            return Err("下载内容的校验和不匹配，因此未做任何更改。请重试。".into());
         }
         install_zip(&|s, d, t| emit(&h2, s, d, t), &layout, &cat_for_inst, &t2)
     })
@@ -3305,8 +3305,8 @@ async fn install_file(
             let picked = tauri::async_runtime::spawn_blocking(move || {
                 rfd::FileDialog::new()
                     .set_parent(&window)
-                    .set_title("Pick the mod package (.zip)")
-                    .add_filter("Zip", &["zip"])
+                    .set_title("选择模组压缩包（.zip）")
+                    .add_filter("zip 压缩包", &["zip"])
                     .pick_file()
             })
             .await
@@ -3351,15 +3351,15 @@ async fn restore(app: State<'_, App>) -> Result<Status, String> {
 async fn play(app: State<'_, App>) -> Result<Status, String> {
     let layout = layout_or_err(&app)?;
     let root = layout.home.clone();
-    refuse_if_running(&app).map_err(|_| "The game is already running.".to_owned())?;
+    refuse_if_running(&app).map_err(|_| "游戏已在运行。".to_owned())?;
     let s = status(&app);
-    let name = s.start.ok_or("No start file (.cmd, .bat, or vodka-launcher.exe) found in your launcher folder: pick one in Settings.")?;
+    let name = s.start.ok_or("在你的启动器文件夹中没有找到启动文件（.cmd、.bat 或 vodka-launcher.exe）：请在设置中选择一个。")?;
     let script = script_path(&layout, &name);
     if script.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) {
         std::process::Command::new(&script)
             .current_dir(script.parent().unwrap_or(&root))
             .spawn()
-            .map_err(|e| format!("Could not start {name}: {e}"))?;
+            .map_err(|e| format!("无法启动 {name}：{e}"))?;
     } else {
         use std::os::windows::process::CommandExt;
         const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
@@ -3369,7 +3369,7 @@ async fn play(app: State<'_, App>) -> Result<Status, String> {
             .current_dir(script.parent().unwrap_or(&root))
             .creation_flags(CREATE_NEW_CONSOLE)
             .spawn()
-            .map_err(|e| format!("Could not start {name}: {e}"))?;
+            .map_err(|e| format!("无法启动 {name}：{e}"))?;
     }
     Ok(status(&app))
 }
@@ -3377,7 +3377,7 @@ async fn play(app: State<'_, App>) -> Result<Status, String> {
 fn ensure_radio_editor_files(home: &Path) -> Result<(PathBuf, PathBuf), String> {
     let radio_dir = home.join("custom-radios");
     let tools_dir = radio_dir.join("tools");
-    fs::create_dir_all(&tools_dir).map_err(|e| format!("Could not create custom-radios folder: {e}"))?;
+    fs::create_dir_all(&tools_dir).map_err(|e| format!("无法创建 custom-radios 文件夹：{e}"))?;
     let cmd_path = radio_dir.join("Edit-Radio-Stations.cmd");
     let guide_path = radio_dir.join("HOW-TO-ADD-MUSIC.txt");
     let ps1_path = tools_dir.join("radio-editor.ps1");
@@ -3387,7 +3387,7 @@ fn ensure_radio_editor_files(home: &Path) -> Result<(PathBuf, PathBuf), String> 
         (&ps1_path, EMBED_RADIO_EDITOR_PS1),
     ] {
         if fs::read(p).ok().as_deref() != Some(bytes) {
-            fs::write(p, bytes).map_err(|e| format!("Could not write {}: {e}", p.display()))?;
+            fs::write(p, bytes).map_err(|e| format!("无法写入 {}：{e}", p.display()))?;
         }
     }
     Ok((cmd_path, ps1_path))
@@ -3421,14 +3421,14 @@ async fn pick_game_dir(window: tauri::WebviewWindow, app: State<'_, App>) -> Res
     let picked = tauri::async_runtime::spawn_blocking(move || {
         rfd::FileDialog::new()
             .set_parent(&window)
-            .set_title("Pick your the Xbox title game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf)")
+            .set_title("选择 the Xbox title 游戏文件夹（其中包含 data\\ttdb\\peds\\ttdb_peds_1_3.ttpf）")
             .pick_folder()
     })
     .await
     .map_err(|e| e.to_string())?;
     let Some(p) = picked else { return Ok(status(&app)) };
     if mandy_areola_patcher::inspect(&p).state == mandy_areola_patcher::PatchState::NotFound {
-        return Err("That folder does not contain data\\ttdb\\peds\\ttdb_peds_1_3.ttpf. Pick your main the Xbox title game folder.".into());
+        return Err("该文件夹中不包含 data\\ttdb\\peds\\ttdb_peds_1_3.ttpf。请选择 the Xbox title 的主游戏文件夹。".into());
     }
     {
         let mut c = app.config.lock().unwrap();
@@ -3448,7 +3448,7 @@ async fn apply_mandy_patch(
 ) -> Result<Status, String> {
     let _busy = begin(&app)?;
     if status(&app).running {
-        return Err("Close the Xbox title before patching the texture file.".into());
+        return Err("请先关闭 the Xbox title，再打贴图补丁。".into());
     }
     let config = app.config.lock().unwrap().clone();
     let layout = config.root.as_deref().and_then(find_layout);
@@ -3458,14 +3458,14 @@ async fn apply_mandy_patch(
             let picked = tauri::async_runtime::spawn_blocking(move || {
                 rfd::FileDialog::new()
                     .set_parent(&window)
-                    .set_title("Pick your the Xbox title game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf)")
+                    .set_title("选择 the Xbox title 游戏文件夹（其中包含 data\\ttdb\\peds\\ttdb_peds_1_3.ttpf）")
                     .pick_folder()
             })
             .await
             .map_err(|e| e.to_string())?;
             let Some(p) = picked else { return Ok(status(&app)) };
             if mandy_areola_patcher::inspect(&p).state == mandy_areola_patcher::PatchState::NotFound {
-                return Err("That folder does not contain data\\ttdb\\peds\\ttdb_peds_1_3.ttpf. Pick your main the Xbox title game folder.".into());
+                return Err("该文件夹中不包含 data\\ttdb\\peds\\ttdb_peds_1_3.ttpf。请选择 the Xbox title 的主游戏文件夹。".into());
             }
             {
                 let mut c = app.config.lock().unwrap();
@@ -3491,12 +3491,12 @@ async fn apply_mandy_patch(
 async fn restore_mandy_patch(handle: AppHandle, app: State<'_, App>) -> Result<Status, String> {
     let _busy = begin(&app)?;
     if status(&app).running {
-        return Err("Close the Xbox title before restoring the texture file.".into());
+        return Err("请先关闭 the Xbox title，再还原贴图文件。".into());
     }
     let config = app.config.lock().unwrap().clone();
     let layout = config.root.as_deref().and_then(find_layout);
     let game_dir = resolve_game_dir(&config, layout.as_ref())
-        .ok_or("No the Xbox title game folder is configured yet.")?;
+        .ok_or("尚未配置 the Xbox title 游戏文件夹。")?;
     let h2 = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         mandy_areola_patcher::restore_original(&game_dir, |msg| emit(&h2, msg, 0, 0))
@@ -3515,7 +3515,7 @@ async fn apply_pester_patch(
 ) -> Result<Status, String> {
     let _busy = begin(&app)?;
     if status(&app).running {
-        return Err("Close the Xbox title before patching the UI archive.".into());
+        return Err("请先关闭 the Xbox title，再给 UI 归档打补丁。".into());
     }
     let config = app.config.lock().unwrap().clone();
     let layout = config.root.as_deref().and_then(find_layout);
@@ -3525,14 +3525,14 @@ async fn apply_pester_patch(
             let picked = tauri::async_runtime::spawn_blocking(move || {
                 rfd::FileDialog::new()
                     .set_parent(&window)
-                    .set_title("Pick your the Xbox title game folder (containing data\\ttdb\\ui\\ttdb_ui.ttpf)")
+                    .set_title("选择 the Xbox title 游戏文件夹（其中包含 data\\ttdb\\ui\\ttdb_ui.ttpf）")
                     .pick_folder()
             })
             .await
             .map_err(|e| e.to_string())?;
             let Some(p) = picked else { return Ok(status(&app)) };
             if pester_ui_patcher::inspect(&p).state == pester_ui_patcher::PatchState::NotFound {
-                return Err("That folder does not contain data\\ttdb\\ui\\ttdb_ui.ttpf. Pick your main the Xbox title game folder.".into());
+                return Err("该文件夹中不包含 data\\ttdb\\ui\\ttdb_ui.ttpf。请选择 the Xbox title 的主游戏文件夹。".into());
             }
             {
                 let mut c = app.config.lock().unwrap();
@@ -3558,12 +3558,12 @@ async fn apply_pester_patch(
 async fn restore_pester_patch(handle: AppHandle, app: State<'_, App>) -> Result<Status, String> {
     let _busy = begin(&app)?;
     if status(&app).running {
-        return Err("Close the Xbox title before restoring the UI archive.".into());
+        return Err("请先关闭 the Xbox title，再还原 UI 归档。".into());
     }
     let config = app.config.lock().unwrap().clone();
     let layout = config.root.as_deref().and_then(find_layout);
     let game_dir = resolve_game_dir(&config, layout.as_ref())
-        .ok_or("No the Xbox title game folder is configured yet.")?;
+        .ok_or("尚未配置 the Xbox title 游戏文件夹。")?;
     let h2 = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         pester_ui_patcher::restore_original(&game_dir, |msg| emit(&h2, msg, 0, 0))
@@ -3582,12 +3582,12 @@ async fn open_body_preset_installer(window: tauri::WebviewWindow, app: State<'_,
     let layout = layout_or_err(&app)?;
     let exe = layout.home.join("VI-Body-Preset-Installer.exe");
     if !exe.is_file() {
-        return Err("VI-Body-Preset-Installer.exe was not found in your launcher folder. Click Install / Update on the Install tab first.".into());
+        return Err("在你的启动器文件夹中没有找到 VI-Body-Preset-Installer.exe。请先在「安装」标签页点击「安装 / 更新」。".into());
     }
     std::process::Command::new(&exe)
         .current_dir(&layout.home)
         .spawn()
-        .map_err(|e| format!("Could not launch VI-Body-Preset-Installer.exe: {e}"))?;
+        .map_err(|e| format!("无法启动 VI-Body-Preset-Installer.exe：{e}"))?;
     Ok(())
 }
 
@@ -3649,7 +3649,7 @@ async fn open_radio_editor(window: tauri::WebviewWindow, app: State<'_, App>) ->
             .stdout(stdout_cfg)
             .stderr(stderr_cfg)
             .spawn()
-            .map_err(|e| format!("Could not launch PowerShell for the Radio Station Editor: {e}"))?;
+            .map_err(|e| format!("无法为电台编辑器启动 PowerShell：{e}"))?;
 
         // Catch immediate startup crashes instead of silently reporting success.
         for _ in 0..10 {
@@ -3667,9 +3667,9 @@ async fn open_radio_editor(window: tauri::WebviewWindow, app: State<'_, App>) ->
                                 .join(" | ")
                         })
                         .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| format!("see {}", log_path.display()));
+                        .unwrap_or_else(|| format!("详见 {}", log_path.display()));
                     return Err(format!(
-                        "Radio Station Editor exited early ({exit}): {detail}"
+                        "电台编辑器提前退出（{exit}）：{detail}"
                     ));
                 }
                 return Ok(());
@@ -3678,7 +3678,7 @@ async fn open_radio_editor(window: tauri::WebviewWindow, app: State<'_, App>) ->
         Ok(())
     })
     .await
-    .map_err(|e| format!("Could not open the Radio Station Editor: {e}"))?
+    .map_err(|e| format!("无法打开电台编辑器：{e}"))?
 }
 
 #[tauri::command]
@@ -4310,7 +4310,7 @@ mod tests {
         let (ver, mode, up) = detect_install(&app, &layout, &cat);
         assert_eq!(mode, Some("universal"));
         assert!(!up, "expected missing packs to mark install as not up-to-date");
-        assert!(ver.unwrap_or_default().contains("missing animation packs"));
+        assert!(ver.unwrap_or_default().contains("缺少动画包"));
 
         // Present packs -> up to date!
         for pack in BUNDLED_INTIMACY_PACKS {

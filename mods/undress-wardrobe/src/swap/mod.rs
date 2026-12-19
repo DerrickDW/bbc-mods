@@ -51,7 +51,7 @@ pub(crate) fn log(line: &str) {
     }
 }
 
-const GROUP: &str = "Undress";
+const GROUP: &str = "脱衣";
 
 /// For Undress: the model key of the character Lucia plays as (0 = Lucia herself).
 pub fn lucia_plays_as() -> u64 {
@@ -103,11 +103,11 @@ pub fn install(base: usize) {
         return;
     }
     use bbc_mods::switches::{Choice, register_choice};
-    let help_lead = "Play as this character: their face, body and hair, with the lead's own moves, phone and missions. They wear the lead's clothes from the wardrobe and shops; Undress takes them off.";
+    let help_lead = "以该角色身份游玩：她的面容、身体和发型，但保留主角自己的动作、手机与任务。她会穿主角衣柜和商店里的衣服，由「脱衣」模组脱下。";
     register_choice(Choice {
         group: GROUP,
         key: "swap.lucia",
-        label: "Lucia plays as",
+        label: "Lucia 扮演为",
         help: help_lead,
         values: || names(0),
         get: || settings::character_index(0),

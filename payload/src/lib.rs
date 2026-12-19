@@ -134,6 +134,26 @@ pub unsafe extern "C" fn bbc_sdk_register_choice(
     bbc_mods::switches::register_c_choice(group, key, label, help, values, get, set);
 }
 
+/// Returns 1 when the BBC Mods interface language is 简体中文, 0 for English.
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_is_zh() -> u8 {
+    u8::from(bbc_mods::lang::is_zh())
+}
+
+/// Translates a UTF-8 Chinese source text for display in the current BBC Mods language.
+/// Returns a host-owned NUL-terminated C string (valid for the process lifetime), or NULL on bad input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_tr(utf8_ptr: *const u8, utf8_len: usize) -> *const c_char {
+    if utf8_ptr.is_null() || utf8_len == 0 {
+        return std::ptr::null();
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(utf8_ptr, utf8_len) };
+    match std::str::from_utf8(bytes) {
+        Ok(s) => bbc_mods::lang::tr_to_cstr(s),
+        Err(_) => std::ptr::null(),
+    }
+}
+
 /// Logs an info line from a plugin DLL into `logs/bbc-mods.log`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bbc_sdk_log(utf8_ptr: *const u8, utf8_len: usize) {

@@ -361,8 +361,8 @@ pub fn set_tab_bar_visible(vis: bool) {
 }
 
 pub fn init_labels() {
-    wardrobe_studio::set_local_label(TXT_OUTFIT_NAKED, "Naked");
-    wardrobe_studio::set_local_label(TXT_OUTFIT_NAKED_EQ, "Naked [Equipped]");
+    wardrobe_studio::set_local_label(TXT_OUTFIT_NAKED, "裸体");
+    wardrobe_studio::set_local_label(TXT_OUTFIT_NAKED_EQ, "裸体 [已装备]");
 }
 
 #[inline]

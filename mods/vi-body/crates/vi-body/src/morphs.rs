@@ -348,7 +348,7 @@ pub fn restore_vanilla_bodyshape(ped: usize, is_male: bool, story_slot: Option<C
     }
     // Fallback if `ped_cloth_comp` isn't resident yet: neutralize channels cleanly.
     let neutral = BodyPreset::stock(
-        "Vanilla Stock",
+        "原版身材",
         if is_male {
             body_core::BodyGender::Male
         } else {

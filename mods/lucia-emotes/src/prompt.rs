@@ -167,6 +167,8 @@ unsafe fn set_enabled(b: usize, prompt: usize, enabled: bool) {
 }
 
 unsafe fn set_text(b: usize, prompt: usize, text: &str) {
+    // Display point: translate the Chinese source text into the current BBC Mods UI language.
+    let text = crate::sdk::tr(text);
     let Ok(cs) = CString::new(text.replace('\0', "")) else { return };
     let set_cstr: unsafe extern "win64" fn(usize, *const i8) -> u8 =
         unsafe { std::mem::transmute(b + RVA_UIPROMPT_SET_TEXT_CSTR) };
@@ -265,9 +267,9 @@ pub unsafe fn update_locked(
             return PromptEvents::default();
         }
         unsafe {
-            mgr.slots[0].ptr = create_slot(b, sys, PROMPT_ID_NEXT, Y_HASHES, "Next Emote Move", 0);
-            mgr.slots[1].ptr = create_slot(b, sys, PROMPT_ID_MOOD, X_HASHES, "Mood: Flirty Smile", 1);
-            mgr.slots[2].ptr = create_slot(b, sys, PROMPT_ID_STOP, B_HASHES, "Stop Emote", 2);
+            mgr.slots[0].ptr = create_slot(b, sys, PROMPT_ID_NEXT, Y_HASHES, "下一个表情动作", 0);
+            mgr.slots[1].ptr = create_slot(b, sys, PROMPT_ID_MOOD, X_HASHES, "神情: 妩媚微笑", 1);
+            mgr.slots[2].ptr = create_slot(b, sys, PROMPT_ID_STOP, B_HASHES, "停止表情", 2);
         }
         sdk::log(&format!(
             "lucia_emotes[prompt]: registered 3 native CUiPrompts ({:#x}, {:#x}, {:#x})",
@@ -281,7 +283,7 @@ pub unsafe fn update_locked(
     let specs = [
         (show_next, next_label),
         (show_mood, mood_label),
-        (show_stop, "Stop Emote"),
+        (show_stop, "停止表情"),
     ];
     let mut fired = [false; 3];
 

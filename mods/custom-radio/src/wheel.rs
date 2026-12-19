@@ -211,17 +211,21 @@ pub fn request_redraw() {
 }
 
 pub fn update_dynamic_labels(np: &NowPlaying) {
+    // 曲目标题与艺人里有本模组的中文状态文本（"正在连接..." 等）：设置动态标签后宿主只按整串查表，
+    // 拼上暂停标记与控制提示后整串不再命中，故在这里先把两段各自翻成当前界面语言。
+    let title = crate::sdk::tr(&np.title);
+    let artist = crate::sdk::tr(&np.artist);
     let song_line = if np.title.is_empty() {
         np.station.clone()
     } else if !np.playing {
-        format!("{} [{}]", np.title, crate::lang::t(crate::lang::Text::Paused))
+        format!("{} [{}]", title, crate::lang::t(crate::lang::Text::Paused))
     } else {
-        np.title.clone()
+        title.into_owned()
     };
     let raw_artist = if np.artist.is_empty() {
         np.station.as_str()
     } else {
-        np.artist.as_str()
+        artist.as_ref()
     };
     // Keep artist concise so the native inline Radio Wheel controls fit cleanly on one line.
     let short_artist: String = if raw_artist.chars().count() > 24 {
@@ -242,7 +246,8 @@ pub fn update_dynamic_labels(np: &NowPlaying) {
         hints.push(if using_kb { t(Text::SkipKeyboard) } else { t(Text::SkipPad) }.to_string());
     }
     if show_mod_vol {
-        hints.push(if using_kb { format!("Home/End Vol {vol}%") } else { format!("R3 Vol {vol}%") });
+        let vol_hint = if using_kb { format!("Home/End 音量 {vol}%") } else { format!("R3 音量 {vol}%") };
+        hints.push(crate::sdk::tr(&vol_hint).into_owned());
     }
     hints.push(if using_kb { format!("F6 {play_lbl}") } else { format!("X {play_lbl}") });
     let controls_hint = hints.join("  •  ");

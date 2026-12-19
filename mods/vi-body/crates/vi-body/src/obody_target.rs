@@ -203,7 +203,7 @@ pub fn friendly_ped_name(
 ) -> String {
     if let Some(slot) = story_slot {
         return if is_player {
-            format!("{} (You)", slot.display_name())
+            format!("{}（你）", slot.display_name())
         } else {
             slot.display_name().to_owned()
         };
@@ -232,10 +232,10 @@ pub fn friendly_ped_name(
         return nm.to_owned();
     }
     if is_player {
-        return "Player".to_owned();
+        return "玩家".to_owned();
     }
     let id = ((handle.wrapping_mul(2654435761) >> 24) % 99) + 1;
-    format!("Female NPC #{id:02}")
+    format!("女性 NPC #{id:02}")
 }
 
 /// Finds the female NPC the player is currently staring at (validated with `WorldProbe` LOS).

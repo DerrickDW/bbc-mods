@@ -809,10 +809,10 @@ pub fn install(base: usize) {
             // Start value: the launcher's switch, then the choice saved from Mod Settings (mods.ini).
             ENABLED.store(env.as_deref().is_some_and(|v| v.trim() == "1"), Ordering::Release);
             bbc_mods::switches::register(bbc_mods::switches::Switch {
-                group: "First Person",
+                group: "第一人称",
                 key: "first_person.enabled",
-                label: "First person view",
-                help: "Adds first person as camera view 4, on foot and in vehicles: hold D-pad down + X to change camera, or F4.",
+                label: "第一人称视角",
+                help: "把第一人称添加为第 4 个镜头视角，步行和乘坐载具时都可用：按住 D-Pad 下 + X 切换镜头，或按 F4。",
                 get: enabled_get,
                 set: enabled_set,
             });

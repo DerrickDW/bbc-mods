@@ -34,18 +34,18 @@ NIBBLES_ZIP = os.path.join(
 
 # (output_stem, display_label, zip_path, hkx_basename, yaw_deg)
 SOLO_POSES = [
-    ("01_tease_sway", "Seductive Tease 1", ANUB_ZIP, "AnubsAdultTease2_1_1.hkx", 0.0),
-    ("02_tease_arch", "Seductive Tease 2", ANUB_ZIP, "AnubsAdultTease2_2_1.hkx", 0.0),
-    ("03_tease_kneel", "Seductive Tease 3", ANUB_ZIP, "AnubsAdultTease2_3_1.hkx", 0.0),
-    ("04_tease_floor", "Seductive Tease 4", ANUB_ZIP, "AnubsAdultTease2_4_1.hkx", 0.0),
-    ("05_tease_climax", "Seductive Tease 5", ANUB_ZIP, "AnubsAdultTease2_5_1.hkx", 0.0),
-    ("06_solo_touch_slow", "Sensual Solo Pose 1", ANUB_ZIP, "AnubsFMast1_1_0.hkx", 0.0),
-    ("07_solo_touch_arch", "Sensual Solo Pose 2", ANUB_ZIP, "AnubsFMast1_3_0.hkx", 0.0),
-    ("08_solo_kneel_1", "Sensual Kneel Pose 1", ANUB_ZIP, "AnubsFMast2_1_0.hkx", 0.0),
-    ("09_solo_kneel_2", "Sensual Kneel Pose 2", ANUB_ZIP, "AnubsFMast2_3_0.hkx", 0.0),
-    ("10_solo_lounge_1", "Sultry Lounge Pose 1", NIBBLES_ZIP, "NibblesFingeringn_1_0.hkx", 0.0),
-    ("11_solo_lounge_2", "Sultry Lounge Pose 2", NIBBLES_ZIP, "NibblesFingeringn_3_0.hkx", 0.0),
-    ("12_solo_recline", "Sultry Floor Recline", NIBBLES_ZIP, "NibblesDrunkmasturbation_2_0.hkx", 0.0),
+    ("01_tease_sway", "诱惑挑逗 1", ANUB_ZIP, "AnubsAdultTease2_1_1.hkx", 0.0),
+    ("02_tease_arch", "诱惑挑逗 2", ANUB_ZIP, "AnubsAdultTease2_2_1.hkx", 0.0),
+    ("03_tease_kneel", "诱惑挑逗 3", ANUB_ZIP, "AnubsAdultTease2_3_1.hkx", 0.0),
+    ("04_tease_floor", "诱惑挑逗 4", ANUB_ZIP, "AnubsAdultTease2_4_1.hkx", 0.0),
+    ("05_tease_climax", "诱惑挑逗 5", ANUB_ZIP, "AnubsAdultTease2_5_1.hkx", 0.0),
+    ("06_solo_touch_slow", "感官单人姿势 1", ANUB_ZIP, "AnubsFMast1_1_0.hkx", 0.0),
+    ("07_solo_touch_arch", "感官单人姿势 2", ANUB_ZIP, "AnubsFMast1_3_0.hkx", 0.0),
+    ("08_solo_kneel_1", "感官跪姿 1", ANUB_ZIP, "AnubsFMast2_1_0.hkx", 0.0),
+    ("09_solo_kneel_2", "感官跪姿 2", ANUB_ZIP, "AnubsFMast2_3_0.hkx", 0.0),
+    ("10_solo_lounge_1", "慵懒倚卧姿势 1", NIBBLES_ZIP, "NibblesFingeringn_1_0.hkx", 0.0),
+    ("11_solo_lounge_2", "慵懒倚卧姿势 2", NIBBLES_ZIP, "NibblesFingeringn_3_0.hkx", 0.0),
+    ("12_solo_recline", "慵懒地板斜倚", NIBBLES_ZIP, "NibblesDrunkmasturbation_2_0.hkx", 0.0),
 ]
 
 

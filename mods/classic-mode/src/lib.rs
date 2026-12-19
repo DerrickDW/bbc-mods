@@ -5277,12 +5277,12 @@ extern "C" fn hook_aim_friendly_site_8(p: usize, t: usize, a3: u8, a4: u8, a5: u
 /// The Classic Mode switches & actions in Pause Menu > Mod Settings (choices kept in mods.ini).
 fn register_switches() {
     use bbc_mods::switches::{Switch, register};
-    let group = "Classic Mode";
+    let group = "经典模式";
     register(Switch {
         group,
         key: "classic_mode.free_combat",
-        label: "Free combat",
-        help: "Guns work everywhere: no-weapon areas, calm zones and protected targets no longer stop you.",
+        label: "自由战斗",
+        help: "枪械在任何地方都能使用：禁用武器的区域、安宁区域和受保护目标都不再阻止你。",
         get: || FREE_COMBAT_ON.load(Ordering::Acquire),
         set: |on| {
             FREE_COMBAT_ON.store(on, Ordering::Release);
@@ -5292,40 +5292,40 @@ fn register_switches() {
     register(Switch {
         group,
         key: "classic_mode.steal_any_car",
-        label: "Steal any car",
-        help: "Steal any vehicle using vanilla the Xbox title break-in/minigame mechanics, including neighborhood and locked cars (also active with Free combat).",
+        label: "偷取任意车辆",
+        help: "使用原版（Xbox 版）的破门闯入与小游戏机制偷取任意车辆，包括街区车辆和上锁车辆（开启自由战斗时同样生效）。",
         get: || STEAL_ANY_CAR_ON.load(Ordering::Acquire),
         set: |on| STEAL_ANY_CAR_ON.store(on, Ordering::Release),
     });
     register(Switch {
         group,
         key: "classic_mode.kill_essential",
-        label: "Kill essential characters",
-        help: "With Free combat: the other protagonist, companions and story characters can be hurt and killed.",
+        label: "杀死关键角色",
+        help: "配合自由战斗：另一位主角、同伴和剧情角色也能被伤害并杀死。",
         get: || KILL_ESSENTIAL.load(Ordering::Acquire),
         set: |on| KILL_ESSENTIAL.store(on, Ordering::Release),
     });
     register(Switch {
         group,
         key: "classic_mode.kill_allies",
-        label: "Kill mission allies",
-        help: "With Free combat: allies on your side in a mission can be targeted too.",
+        label: "杀死任务盟友",
+        help: "配合自由战斗：任务中站在你这一边的盟友也可以被瞄准攻击。",
         get: || KILL_ALLIES.load(Ordering::Acquire),
         set: |on| KILL_ALLIES.store(on, Ordering::Release),
     });
     register(Switch {
         group,
         key: "classic_mode.free_karma",
-        label: "Free karma",
-        help: "No negative reputation or relationship changes from what you do.",
+        label: "自由因果",
+        help: "你的任何行为都不会带来负面的声望或关系变化。",
         get: || FREE_KARMA_ON.load(Ordering::Acquire),
         set: |on| FREE_KARMA_ON.store(on, Ordering::Release),
     });
     register(Switch {
         group,
         key: "classic_mode.reset_karma_positive",
-        label: "Reset karma & relationship to positive max",
-        help: "Maxes Jason & Lucia's relationship (100/100) and resets all reputation/temperament stats to positive max immediately and on save load.",
+        label: "重置因果与关系为正向满值",
+        help: "把 Jason 与 Lucia 的关系拉满（100/100），并立即以及每次读取存档时把全部声望／性情数值重置为正向最大值。",
         get: || RESET_KARMA_POSITIVE_ON.load(Ordering::Acquire),
         set: |on| {
             RESET_KARMA_POSITIVE_ON.store(on, Ordering::Release);

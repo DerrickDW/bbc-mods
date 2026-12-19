@@ -671,7 +671,7 @@ impl FolderPlaylist {
     }
 
     pub fn current_meta(&self) -> (String, String) {
-        self.current().map(parse_track_filename).unwrap_or_else(|| ("Custom Radio".into(), "Empty Folder".into()))
+        self.current().map(parse_track_filename).unwrap_or_else(|| ("Custom Radio".into(), "空文件夹".into()))
     }
 
     pub fn next(&mut self) {

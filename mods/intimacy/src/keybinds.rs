@@ -174,11 +174,11 @@ impl Preset {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Default => "Default (Full KB)",
-            Self::Tkl => "TKL / 60% (No Numpad)",
-            Self::VodkaSafe => "VODKA-Safe (No F7/F10)",
-            Self::VodkaTkl => "VODKA + TKL",
-            Self::Custom => "Custom (intimacy-keys.ini)",
+            Self::Default => "默认（完整键盘）",
+            Self::Tkl => "TKL / 60%（无小键盘）",
+            Self::VodkaSafe => "VODKA 安全版（不含 F7/F10）",
+            Self::VodkaTkl => "VODKA + TKL（无小键盘）",
+            Self::Custom => "自定义（intimacy-keys.ini）",
         }
     }
 
@@ -745,17 +745,19 @@ impl Bindings {
     }
 
     pub fn to_ini(&self) -> String {
-        let mut s = String::from(
-            "; VISF (VI Sex Framework) Keybinds (Keyboard + Mouse + Controller) — edit here, in Pause Menu > Mod Settings > Intimacy, or in BBC Mod Manager.\r\n\
-             ; Changes hot-reload automatically in-game (~1.5s).\r\n\
-             ; Keyboard & Mouse names: F1..F12, Backspace, Tab, Enter, Space, Insert, Delete, Home, End, PageUp, PageDown,\r\n\
+        // The ini header is player-facing (opened in an editor / BBC Mod Manager), so it is
+        // translated for the current interface language; ini keys and values are left as-is.
+        let mut s = String::from(bbc_mods::lang::tr(
+            "; VISF（VI Sex Framework）按键绑定（键盘 + 鼠标 + 手柄）—— 可在此处、暂停菜单 > 模组设置 > 亲密，或 BBC Mod Manager 中编辑。\r\n\
+             ; 修改后游戏内会自动热重载（约 1.5 秒）。\r\n\
+             ; 键鼠名称：F1..F12, Backspace, Tab, Enter, Space, Insert, Delete, Home, End, PageUp, PageDown,\r\n\
              ; Left, Right, Up, Down, A..Z, 0..9, Numpad0..Numpad9, NumpadDiv, NumpadMul, NumpadAdd, NumpadSub,\r\n\
              ; LeftBracket, RightBracket, Plus, Minus, Semicolon, Quote, Comma, Period, Slash, Backslash, Tilde,\r\n\
              ; Shift, Ctrl, Alt, LMB, RMB, MMB, Mouse4, Mouse5, WheelUp, WheelDown, None.\r\n\
-             ; KB+M combos use '+' (e.g. spend_time = Alt+E, send_home = Ctrl+G, next_stage = Alt+WheelUp). Comma separates 2 alternates.\r\n\
-             ; Controller names: A, B, X, Y, LB, RB, LT, RT, L3, R3, DpadUp, DpadDown, DpadLeft, DpadRight, Start, Back, None.\r\n\
-             ; Combos use '+' (e.g. pad_end_scene = LB+B). PlayStation names (L1/R1/L2/R2/Cross/Circle/Square/Triangle) also parse.\r\n\r\n",
-        );
+             ; 键鼠组合键用 '+' 连接（例如 spend_time = Alt+E、send_home = Ctrl+G、next_stage = Alt+WheelUp）。逗号用于分隔 2 个备用按键。\r\n\
+             ; 手柄名称：A, B, X, Y, LB, RB, LT, RT, L3, R3, DpadUp, DpadDown, DpadLeft, DpadRight, Start, Back, None.\r\n\
+             ; 组合键用 '+' 连接（例如 pad_end_scene = LB+B）。PlayStation 名称（L1/R1/L2/R2/Cross/Circle/Square/Triangle）同样可解析。\r\n\r\n",
+        ).into_owned());
         s.push_str(&format!("preset = {}\r\n", self.detect_preset().id()));
         s.push_str(&format!(
             "controller_swap_modifiers = {}\r\n\r\n",
@@ -764,7 +766,7 @@ impl Bindings {
         for &a in Action::ALL {
             s.push_str(&format!("{} = {}\r\n", a.ini_key(), self.keys[a.idx()].format_ini()));
         }
-        s.push_str("\r\n; Controller bindings\r\n");
+        s.push_str(bbc_mods::lang::tr("\r\n; 手柄绑定\r\n").as_ref());
         for &pa in PadAction::ALL {
             s.push_str(&format!("{} = {}\r\n", pa.ini_key(), self.pad[pa.idx()].format_ini()));
         }
@@ -1523,14 +1525,14 @@ pub fn choice_values(action: Action) -> Vec<String> {
     let is_prompt_action = matches!(action, Action::SpendTime | Action::SendHome);
     let fmt = |kp: KeyPair| {
         if is_prompt_action && kp == KeyPair::NONE {
-            "Game Prompt (Default)".to_owned()
+            "游戏提示（默认）".to_owned()
         } else {
             kp.format_ini()
         }
     };
     let mut vals: Vec<String> = opts.iter().map(|&kp| fmt(kp)).collect();
     if !opts.contains(&cur) {
-        vals.push(format!("Custom ({})", cur.format_ini()));
+        vals.push(format!("自定义（{}）", cur.format_ini()));
     }
     vals
 }
@@ -1698,14 +1700,14 @@ pub fn pad_choice_values(action: PadAction) -> Vec<String> {
     let is_prompt_action = matches!(action, PadAction::SpendTime | PadAction::SendHome);
     let fmt = |pb: PadBind| {
         if is_prompt_action && pb == PadBind::NONE {
-            "Game Prompt (Default)".to_owned()
+            "游戏提示（默认）".to_owned()
         } else {
             pb.format_display()
         }
     };
     let mut vals: Vec<String> = opts.iter().map(|&pb| fmt(pb)).collect();
     if !opts.contains(&cur) {
-        vals.push(format!("Custom ({})", cur.format_display()));
+        vals.push(bbc_mods::lang::tr(&format!("自定义（{}）", cur.format_display())).into_owned());
     }
     vals
 }

@@ -502,12 +502,12 @@ unsafe fn tick_script_thread_locked(now: u64) {
         let n_vars = catalog::variant_count(slot);
         let show_hud = !wheel::is_emote_wheel_active();
         let next_lbl = format!(
-            "Next {} ({}/{})",
-            WHEEL_SLOTS[slot % 8].category,
+            "下一个 {} ({}/{})",
+            sdk::tr(WHEEL_SLOTS[slot % 8].category).as_ref(),
             wheel::get_variant(slot) + 1,
             n_vars
         );
-        let mood_lbl = format!("Mood: {}", face::mood().label());
+        let mood_lbl = format!("神情: {}", sdk::tr(face::mood().label()).as_ref());
         let ev = unsafe {
             prompt::update_locked(
                 show_hud && n_vars > 1,
@@ -576,7 +576,7 @@ extern "win64" fn hook_unlock(lock_ptr: usize) {
 // Pause Menu -> Mod Settings -> "Lucia Emotes" Registration
 // ============================================================================
 
-const GROUP: &str = "Lucia Emotes";
+const GROUP: &str = "Lucia 表情";
 
 extern "C" fn cb_enabled_get() -> bool {
     config::enabled()
@@ -643,16 +643,16 @@ fn register_mod_settings() {
     sdk::register_switch(
         GROUP,
         "lucia_emotes.enabled",
-        "Enable Lucia Emotes Tab",
-        "Adds a native EMOTES tab to the loadout wheel (WEAPONS | ITEMS | EMOTES | CLOTHES via Q / RB) for Lucia and female character swaps.",
+        "启用 Lucia 表情分页",
+        "为 Lucia 与女性角色替换在武器轮盘添加原生表情分页（WEAPONS | 物品 | 表情 | 衣物，用 Q / RB 切换）。",
         cb_enabled_get,
         cb_enabled_set,
     );
     sdk::register_choice(
         GROUP,
         "lucia_emotes.default_mood",
-        "Facial Expression Mood",
-        "Native FaceEngine expression layered on Lucia during emotes and poses (also cycleable live with X).",
+        "面部神情模式",
+        "表情与姿势播放期间叠加在 Lucia 上的原生 FaceEngine 神情（也可以随时按 X 循环切换）。",
         cb_mood_values,
         cb_mood_get,
         cb_mood_set,
@@ -660,32 +660,32 @@ fn register_mod_settings() {
     sdk::register_switch(
         GROUP,
         "lucia_emotes.expressions",
-        "Enable Facial Expressions",
-        "Layers seductive FaceEngine expressions (Flirty Smile, Lip Bite, Kissy Face, Sultry Gaze) while emoting.",
+        "启用面部神情",
+        "播放表情时叠加诱人的 FaceEngine 神情（妩媚微笑、咬唇、嘟嘴、魅惑凝视）。",
         cb_expr_get,
         cb_expr_set,
     );
     sdk::register_switch(
         GROUP,
         "lucia_emotes.move_to_cancel",
-        "Move to Cancel Emote",
-        "Automatically blends out of any active emote or pose when you press WASD or push the left stick.",
+        "移动即取消表情",
+        "按下 WASD 或推动左摇杆时，自动平滑结束当前表情或姿势。",
         cb_move_cancel_get,
         cb_move_cancel_set,
     );
     sdk::register_switch(
         GROUP,
         "lucia_emotes.panim_jiggle",
-        "Custom .panim Breast & Butt Jiggle",
-        "Enables live spring-damper breast and buttock physics during Custom .panim solo poses.",
+        "自定义 .panim 胸臀晃动",
+        "在自定义 .panim 单人姿势期间启用实时的弹簧阻尼胸部与臀部物理。",
         cb_jiggle_get,
         cb_jiggle_set,
     );
     sdk::register_switch(
         GROUP,
         "lucia_emotes.reload_poses",
-        "Reload Custom .panim Poses",
-        "Hot-reloads all solo .panim files from mods\\lucia_emotes\\poses\\ right away.",
+        "重新加载自定义 .panim 姿势",
+        "立即热重载 mods\\lucia_emotes\\poses\\ 下的所有单人 .panim 文件。",
         cb_reload_get,
         cb_reload_set,
     );

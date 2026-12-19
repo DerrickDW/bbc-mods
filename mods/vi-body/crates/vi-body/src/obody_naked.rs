@@ -549,7 +549,7 @@ pub fn toggle_naked_for_ped(
     now_ms: u64,
 ) -> Result<bool, &'static str> {
     if !rva::is_ped_handle_live(ped, handle) {
-        return Err("target ped is no longer live");
+        return Err("目标 NPC 已不在场景中");
     }
     let key = (ped, handle);
 

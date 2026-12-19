@@ -49,17 +49,19 @@ impl CamMode {
         Self::from_u8(((self as u8) + 1) % 5)
     }
 
+    /// Player-visible camera mode name (shown in the scene HUD toast / prompt text), translated for
+    /// the current interface language. Only used for display, never for matching.
     pub fn label(self) -> String {
-        match self {
-            Self::Game => "Game Camera".to_string(),
-            Self::Orbit => "Scene Free Orbit".to_string(),
+        let raw = match self {
+            Self::Game => "游戏镜头".to_string(),
+            Self::Orbit => "场景自由环绕".to_string(),
             Self::Actor0Pov => {
                 POV_LABELS
                     .lock()
                     .ok()
                     .filter(|l| !l.0.is_empty())
                     .map(|l| l.0.clone())
-                    .unwrap_or_else(|| "Jason POV".to_string())
+                    .unwrap_or_else(|| "Jason 视角".to_string())
             }
             Self::Actor1Pov => {
                 POV_LABELS
@@ -67,10 +69,11 @@ impl CamMode {
                     .ok()
                     .filter(|l| !l.1.is_empty())
                     .map(|l| l.1.clone())
-                    .unwrap_or_else(|| "Mandy POV".to_string())
+                    .unwrap_or_else(|| "Mandy 视角".to_string())
             }
-            Self::CinematicSide => "Cinematic Close-Up".to_string(),
-        }
+            Self::CinematicSide => "电影特写".to_string(),
+        };
+        bbc_mods::lang::tr(&raw).into_owned()
     }
 }
 

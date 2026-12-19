@@ -669,10 +669,10 @@ fn leave_clothes_tab(new_tab: u8, grace_swallow: bool) {
 
 /// Apply or clear the top-bar tab labels (`WEAPONS | ITEMS | CLOTHES`).
 fn apply_tab_labels(on: bool) {
-    bbc_mods::pause_entries::set_label(WW_TAB_VEHICLE_LO, on.then_some(c"ITEMS"));
-    bbc_mods::pause_entries::set_label(WW_TAB_VEHICLE_UP, on.then_some(c"ITEMS"));
-    bbc_mods::pause_entries::set_label(WW_TAB_ITEMS_LO, on.then_some(c"CLOTHES"));
-    bbc_mods::pause_entries::set_label(WW_TAB_ITEMS_UP, on.then_some(c"CLOTHES"));
+    bbc_mods::pause_entries::set_label(WW_TAB_VEHICLE_LO, on.then_some(c"物品"));
+    bbc_mods::pause_entries::set_label(WW_TAB_VEHICLE_UP, on.then_some(c"物品"));
+    bbc_mods::pause_entries::set_label(WW_TAB_ITEMS_LO, on.then_some(c"衣物"));
+    bbc_mods::pause_entries::set_label(WW_TAB_ITEMS_UP, on.then_some(c"衣物"));
 }
 
 /// Bitmask of which of our 6 clothing categories (bits 0..5) the player is currently wearing.
@@ -1067,7 +1067,7 @@ fn write_root_field(r: usize, off: usize, i: usize, (worn_here, taken_here): (bo
         _ => return,
     }
     if off == R_USE_VISIBLE {
-        bbc_mods::pause_entries::set_label(TXT_PROMPT_FALLBACK, Some(if worn_here { c"Take Off" } else { c"Put On" }));
+        bbc_mods::pause_entries::set_label(TXT_PROMPT_FALLBACK, Some(if worn_here { c"脱下" } else { c"穿上" }));
     }
 }
 
@@ -1724,14 +1724,14 @@ pub fn install(base: usize) {
         tracing::warn!("undress: failed to hook pad button setter: {e}; mod left off");
         return;
     }
-    bbc_mods::pause_entries::set_label(TXT_BRA, Some(c"Bra / Pasties"));
-    bbc_mods::pause_entries::set_label(TXT_UNDERWEAR, Some(c"Underwear"));
-    bbc_mods::pause_entries::set_label(TXT_ACCESSORIES, Some(c"Accessories"));
+    bbc_mods::pause_entries::set_label(TXT_BRA, Some(c"胸罩 / 胸贴"));
+    bbc_mods::pause_entries::set_label(TXT_UNDERWEAR, Some(c"内裤"));
+    bbc_mods::pause_entries::set_label(TXT_ACCESSORIES, Some(c"配饰"));
     bbc_mods::switches::register(bbc_mods::switches::Switch {
-        group: "Undress",
+        group: "脱衣",
         key: "undress.on",
-        label: "Undress",
-        help: "Adds a dedicated CLOTHES tab at the top of the loadout wheel (WEAPONS | ITEMS | CLOTHES, cycled with RB / Q) with fixed slots for Top, Bra / Pasties, Bottoms, Underwear, Shoes, and Accessories.",
+        label: "脱衣",
+        help: "在武器轮盘顶部添加专属的衣物分页（WEAPONS | 物品 | 衣物，用 RB / Q 切换），固定槽位为上衣、胸罩 / 胸贴、下装、内裤、鞋子和配饰。",
         get: get_on,
         set: set_on,
     });

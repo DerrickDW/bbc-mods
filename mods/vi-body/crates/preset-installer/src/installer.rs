@@ -31,26 +31,26 @@ impl ImportReport {
     pub fn summary_line(&self, total_installed: usize) -> String {
         let mut parts = Vec::new();
         if self.seeded_starters > 0 {
-            parts.push(format!("initialized {} starter preset(s)", self.seeded_starters));
+            parts.push(format!("已初始化 {} 个起始预设", self.seeded_starters));
         }
         if self.added > 0 {
-            parts.push(format!("added {} new preset(s)", self.added));
+            parts.push(format!("新增 {} 个预设", self.added));
         }
         if self.updated > 0 {
-            parts.push(format!("updated {} matching preset(s)", self.updated));
+            parts.push(format!("更新 {} 个同名预设", self.updated));
         }
         if self.skipped_identical > 0 {
-            parts.push(format!("{} already installed", self.skipped_identical));
+            parts.push(format!("{} 个已安装（跳过）", self.skipped_identical));
         }
         if parts.is_empty() {
             if self.errors.is_empty() {
-                "No presets found in the selected file(s).".to_string()
+                "所选文件中没有找到预设。".to_string()
             } else {
-                format!("Import failed: {}", self.errors[0])
+                format!("导入失败：{}", self.errors[0])
             }
         } else {
             format!(
-                "{} ({} total installed — existing presets preserved).",
+                "{}（共 {} 个已安装 —— 现有预设已保留）。",
                 parts.join(", "),
                 total_installed
             )
@@ -122,7 +122,7 @@ pub fn detect_launcher_kind(store_dir: &Path) -> &'static str {
             return "LARP";
         }
     }
-    "Custom Folder"
+    "自定义文件夹"
 }
 
 /// Attempts to automatically locate the user's VODKA or LARP `mods/body_studio` folder.
@@ -169,7 +169,7 @@ pub fn detect_default_store_dir() -> Option<PathBuf> {
 /// Seeds built-in starter presets ONLY if the target store has ZERO presets installed.
 /// Never touches existing presets or existing `assignments.json`.
 pub fn ensure_starters_if_empty(store: &BodyStore) -> Result<usize, String> {
-    fs::create_dir_all(store.presets_dir()).map_err(|e| format!("create presets dir: {e}"))?;
+    fs::create_dir_all(store.presets_dir()).map_err(|e| format!("创建 presets 目录失败：{e}"))?;
     let mut seeded = 0usize;
     if store.list_preset_slugs().is_empty() {
         for (slug, preset) in builtin_starter_presets() {
@@ -254,11 +254,11 @@ fn parse_presets_from_file(
                         out.push((slug, preset));
                     }
                     Ok(_) => errors.push(format!(
-                        "{}: JSON file is not a VI Body preset (missing name/morphs)",
+                        "{}：JSON 文件不是 VI Body 预设（缺少 name/morphs）",
                         path.file_name().unwrap_or_default().to_string_lossy()
                     )),
                     Err(e) => errors.push(format!(
-                        "{}: invalid JSON preset ({e})",
+                        "{}：无效的 JSON 预设（{e}）",
                         path.file_name().unwrap_or_default().to_string_lossy()
                     )),
                 }
@@ -287,7 +287,7 @@ fn parse_presets_from_file(
                 }
                 if out.len() == before {
                     errors.push(format!(
-                        "{}: no CBBE/BodySlide .xml or VI Body .json presets found inside .zip",
+                        "{}：.zip 内没有找到 CBBE/BodySlide .xml 或 VI Body .json 预设",
                         path.file_name().unwrap_or_default().to_string_lossy()
                     ));
                 }
@@ -298,7 +298,7 @@ fn parse_presets_from_file(
             )),
         },
         _ => errors.push(format!(
-            "{}: unsupported file type (use .xml, .zip, .json, or a folder)",
+            "{}：不支持的文件类型（请使用 .xml、.zip、.json 或文件夹）",
             path.file_name().unwrap_or_default().to_string_lossy()
         )),
     }
@@ -329,7 +329,7 @@ pub fn import_paths_additive(
     if files.is_empty() {
         report
             .errors
-            .push("No .xml, .zip, or .json files found in the selected path(s).".into());
+            .push("在所选路径中没有找到 .xml、.zip 或 .json 文件。".into());
         return report;
     }
 

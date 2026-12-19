@@ -121,13 +121,13 @@ impl NormalTier {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Auto (From Sliders)",
-            Self::Smooth => "Smooth / Vanilla",
-            Self::Athletic => "Athletic / Toned",
-            Self::SixPackAbs => "Shredded Six-Pack Abs",
-            Self::Ripped => "Ripped / Shredded (Lv4)",
-            Self::Bodybuilder => "Bodybuilder / Steroid (Lv5)",
-            Self::Heavy => "Soft / Heavy Curves",
+            Self::Auto => "自动（根据滑块）",
+            Self::Smooth => "平滑 / 原版",
+            Self::Athletic => "健美 / 有线条",
+            Self::SixPackAbs => "刀刻六块腹肌",
+            Self::Ripped => "精壮 / 刀刻（4 级）",
+            Self::Bodybuilder => "健美运动员 / 类固醇（5 级）",
+            Self::Heavy => "柔软 / 丰腴曲线",
         }
     }
 
@@ -159,10 +159,10 @@ impl StretchmarksStyle {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Off => "Off",
-            Self::HipsThighs => "Hips & Thighs",
-            Self::HipsButt => "Hips & Butt",
-            Self::FullBody => "Full Body (Belly+Hips)",
+            Self::Off => "关",
+            Self::HipsThighs => "臀胯与大腿",
+            Self::HipsButt => "臀胯与臀部",
+            Self::FullBody => "全身（腹部+臀胯）",
         }
     }
 
@@ -219,24 +219,24 @@ impl TanlinesStyle {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Off => "Off",
-            Self::Bikini => "Bikini",
-            Self::HalterBikini => "Halter Bikini",
-            Self::TankShorts => "Tank & Shorts",
-            Self::CropBikini => "Crop & Bikini",
-            Self::SunburnBikini => "Sunburn Bikini",
+            Self::Off => "关",
+            Self::Bikini => "比基尼",
+            Self::HalterBikini => "吊带比基尼",
+            Self::TankShorts => "背心与短裤",
+            Self::CropBikini => "露脐上衣与比基尼",
+            Self::SunburnBikini => "晒伤比基尼",
         }
     }
 
     pub const fn label_for_gender(self, is_male: bool) -> &'static str {
         if is_male {
             match self {
-                Self::Off => "Off",
-                Self::Bikini => "Swim Trunks",
-                Self::HalterBikini => "Boardshorts",
-                Self::TankShorts => "Tank & Shorts",
-                Self::CropBikini => "T-Shirt (Farmer's)",
-                Self::SunburnBikini => "Beach Sunburn",
+                Self::Off => "关",
+                Self::Bikini => "泳裤",
+                Self::HalterBikini => "冲浪短裤",
+                Self::TankShorts => "背心与短裤",
+                Self::CropBikini => "T 恤（农夫晒）",
+                Self::SunburnBikini => "海滩晒伤",
             }
         } else {
             self.label()
@@ -289,11 +289,11 @@ impl PubicHairStyle {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Default => "Default (Stock)",
-            Self::Shaved => "Shaved / Bare",
-            Self::Light => "Light Trimmed",
-            Self::Natural => "Natural Bush",
-            Self::FullBush => "Full Thick Bush",
+            Self::Default => "默认（原版）",
+            Self::Shaved => "剃净 / 光洁",
+            Self::Light => "轻度修整",
+            Self::Natural => "自然",
+            Self::FullBush => "浓密",
         }
     }
 
@@ -343,12 +343,12 @@ impl ArmpitHairStyle {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Default => "Default (Stock)",
-            Self::Shaved => "Shaved / Smooth",
-            Self::Stubble => "Light Stubble",
-            Self::Light => "Light Hair",
-            Self::Regular => "Natural Hairy",
-            Self::Thick => "Full Thick Hair",
+            Self::Default => "默认（原版）",
+            Self::Shaved => "剃净 / 光滑",
+            Self::Stubble => "轻微胡茬",
+            Self::Light => "稀疏",
+            Self::Regular => "自然",
+            Self::Thick => "浓密",
         }
     }
 
@@ -432,28 +432,28 @@ impl HairColorChoice {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::MatchHead => "Match Head Hair",
-            Self::JetBlack => "Jet Black",
-            Self::NaturalBlack => "Natural Black",
-            Self::DarkBrown => "Dark Brown",
-            Self::Chestnut => "Chestnut Brown",
-            Self::AshBrown => "Ash Brown",
-            Self::Copper => "Copper Brown",
-            Self::Auburn => "Auburn Red",
-            Self::Burgundy => "Burgundy Red",
-            Self::Ginger => "Ginger / Orange",
-            Self::DarkBlonde => "Dark Blonde",
-            Self::GoldenBlonde => "Golden Blonde",
-            Self::BleachBlonde => "Bleach Blonde",
-            Self::Platinum => "Platinum",
-            Self::Silver => "Silver / Gray",
-            Self::White => "White",
-            Self::Pink => "Hot Pink",
-            Self::RosePink => "Rose Pink",
-            Self::NeonRed => "Neon Red",
-            Self::Blue => "Electric Blue",
-            Self::Purple => "Purple",
-            Self::NeonGreen => "Neon Green",
+            Self::MatchHead => "匹配头发颜色",
+            Self::JetBlack => "亮黑",
+            Self::NaturalBlack => "自然黑",
+            Self::DarkBrown => "深棕",
+            Self::Chestnut => "栗棕",
+            Self::AshBrown => "灰棕",
+            Self::Copper => "铜棕",
+            Self::Auburn => "赤褐红",
+            Self::Burgundy => "酒红",
+            Self::Ginger => "姜黄 / 橙色",
+            Self::DarkBlonde => "深金",
+            Self::GoldenBlonde => "金黄",
+            Self::BleachBlonde => "漂白金",
+            Self::Platinum => "铂金",
+            Self::Silver => "银 / 灰",
+            Self::White => "白色",
+            Self::Pink => "亮粉",
+            Self::RosePink => "玫瑰粉",
+            Self::NeonRed => "霓虹红",
+            Self::Blue => "电光蓝",
+            Self::Purple => "紫色",
+            Self::NeonGreen => "霓虹绿",
         }
     }
 
@@ -682,22 +682,22 @@ impl FacepaintStyle {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Off => "None",
-            Self::FullFaceLipSafe => "Full Face (Lip-Safe)",
-            Self::FullFaceSmeared => "Full Face (Smeared)",
-            Self::FullFaceMask => "Full-Face Mask",
-            Self::VStripe => "Cheek V-Stripe",
-            Self::WarPaint => "War Paint",
-            Self::Tribal => "Tribal Face",
-            Self::EyeStripes => "Under-Eye Stripes",
-            Self::NoseStripe => "Nose Bridge Stripe",
-            Self::NoseZinc => "Beach Nose Zinc",
-            Self::LowerFace => "Lower Face",
-            Self::JawPaint => "Jaw & Chin",
-            Self::SootFullFace => "Soot / Grunge Face",
-            Self::CamoFull => "Tactical Camo",
-            Self::BloodSplatter => "Blood Splatter",
-            Self::MudPark => "Mud Splatter",
+            Self::Off => "无",
+            Self::FullFaceLipSafe => "全脸（不遮唇）",
+            Self::FullFaceSmeared => "全脸（涂抹）",
+            Self::FullFaceMask => "全脸面具",
+            Self::VStripe => "颊部 V 形纹",
+            Self::WarPaint => "战斗彩绘",
+            Self::Tribal => "部落面纹",
+            Self::EyeStripes => "眼下条纹",
+            Self::NoseStripe => "鼻梁条纹",
+            Self::NoseZinc => "海滩鼻梁防晒",
+            Self::LowerFace => "下半脸",
+            Self::JawPaint => "下颌与下巴",
+            Self::SootFullFace => "煤灰 / 脏污脸",
+            Self::CamoFull => "战术迷彩",
+            Self::BloodSplatter => "血迹飞溅",
+            Self::MudPark => "泥点飞溅",
         }
     }
 
@@ -985,27 +985,27 @@ impl FacepaintColor {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Default => "Default (Preset)",
-            Self::White => "Pure White",
-            Self::Porcelain => "Porcelain / Pale",
-            Self::JetBlack => "Jet Black",
-            Self::Charcoal => "Charcoal",
-            Self::CrimsonRed => "Crimson Red",
-            Self::BloodRed => "Dark Blood Red",
-            Self::HotPink => "Hot Pink",
-            Self::PastelPink => "Pastel Pink",
-            Self::NeonOrange => "Neon Orange",
-            Self::Gold => "Gold",
-            Self::Yellow => "Bright Yellow",
-            Self::LimeGreen => "Lime Green",
-            Self::Emerald => "Emerald Green",
-            Self::Teal => "Teal",
-            Self::Cyan => "Electric Cyan",
-            Self::RoyalBlue => "Royal Blue",
-            Self::NavyBlue => "Navy Blue",
-            Self::Purple => "Deep Purple",
-            Self::Magenta => "Magenta",
-            Self::Silver => "Silver",
+            Self::Default => "默认（预设）",
+            Self::White => "纯白",
+            Self::Porcelain => "瓷白 / 苍白",
+            Self::JetBlack => "亮黑",
+            Self::Charcoal => "炭黑",
+            Self::CrimsonRed => "绯红",
+            Self::BloodRed => "暗血红",
+            Self::HotPink => "亮粉",
+            Self::PastelPink => "柔粉",
+            Self::NeonOrange => "霓虹橙",
+            Self::Gold => "金色",
+            Self::Yellow => "亮黄",
+            Self::LimeGreen => "青柠绿",
+            Self::Emerald => "祖母绿",
+            Self::Teal => "青蓝",
+            Self::Cyan => "电光青",
+            Self::RoyalBlue => "宝蓝",
+            Self::NavyBlue => "藏青",
+            Self::Purple => "深紫",
+            Self::Magenta => "洋红",
+            Self::Silver => "银色",
         }
     }
 
@@ -1112,10 +1112,10 @@ impl FacepaintFinish {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Glossy => "Glossy",
-            Self::WetGloss => "Wet Gloss",
-            Self::Satin => "Satin",
-            Self::Matte => "Matte",
+            Self::Glossy => "亮面",
+            Self::WetGloss => "湿亮",
+            Self::Satin => "缎面",
+            Self::Matte => "哑光",
         }
     }
 
@@ -1191,20 +1191,20 @@ impl EyeColor {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Default => "Default (Stock)",
-            Self::DeepEspresso => "Deep Espresso",
-            Self::DarkChestnut => "Dark Chestnut",
-            Self::WarmChocolate => "Warm Chocolate",
-            Self::MediumBrown => "Medium Brown",
-            Self::LightBrown => "Light Brown",
-            Self::AmberHoney => "Amber / Honey",
-            Self::Hazel => "Hazel",
-            Self::EmeraldGreen => "Emerald Green",
-            Self::AquaSeaGreen => "Aqua / Sea Green",
-            Self::SageGreyGreen => "Sage Grey-Green",
-            Self::SlateGrey => "Slate Grey",
-            Self::IceBlue => "Ice Blue",
-            Self::OceanBlue => "Ocean Blue",
+            Self::Default => "默认（原版）",
+            Self::DeepEspresso => "深意式浓缩",
+            Self::DarkChestnut => "深栗",
+            Self::WarmChocolate => "暖巧克力",
+            Self::MediumBrown => "中棕",
+            Self::LightBrown => "浅棕",
+            Self::AmberHoney => "琥珀 / 蜜色",
+            Self::Hazel => "淡褐",
+            Self::EmeraldGreen => "祖母绿",
+            Self::AquaSeaGreen => "水蓝 / 海绿",
+            Self::SageGreyGreen => "鼠尾草灰绿",
+            Self::SlateGrey => "石板灰",
+            Self::IceBlue => "冰蓝",
+            Self::OceanBlue => "海洋蓝",
         }
     }
 
@@ -1298,13 +1298,13 @@ impl HeadEthnicity {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Default => "Default (Stock)",
-            Self::African => "African",
-            Self::EastAsian => "East Asian",
-            Self::Caucasian => "Caucasian",
-            Self::HispanicLatino => "Hispanic / Latino",
-            Self::MiddleEastern => "Middle Eastern",
-            Self::SouthAsian => "South Asian",
+            Self::Default => "默认（原版）",
+            Self::African => "非洲裔",
+            Self::EastAsian => "东亚裔",
+            Self::Caucasian => "白人",
+            Self::HispanicLatino => "西语裔 / 拉丁裔",
+            Self::MiddleEastern => "中东裔",
+            Self::SouthAsian => "南亚裔",
         }
     }
 
@@ -1433,13 +1433,13 @@ impl BodySkinShade {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::MatchEthnicity => "Match Ethnicity",
-            Self::PorcelainFair => "Porcelain Fair",
-            Self::Light => "Light",
-            Self::WarmGolden => "Warm Golden",
-            Self::OliveMedium => "Olive / Medium",
-            Self::RichBrown => "Rich Brown",
-            Self::DeepEbony => "Deep Ebony",
+            Self::MatchEthnicity => "匹配种族",
+            Self::PorcelainFair => "瓷白",
+            Self::Light => "白皙",
+            Self::WarmGolden => "暖金",
+            Self::OliveMedium => "橄榄 / 中等",
+            Self::RichBrown => "深棕",
+            Self::DeepEbony => "乌木黑",
         }
     }
 
@@ -1806,14 +1806,14 @@ impl LipShapePreset {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Natural => "Natural (Stock)",
-            Self::FullPlump => "Full & Plump",
-            Self::PoutyDoll => "Pouty / Doll",
-            Self::CupidsBow => "Cupid's Bow",
-            Self::WideFull => "Wide & Full",
-            Self::HeartShaped => "Heart-Shaped",
-            Self::SubtleThin => "Subtle / Thin",
-            Self::HeavyFiller => "Heavy Filler",
+            Self::Natural => "自然（原版）",
+            Self::FullPlump => "饱满丰润",
+            Self::PoutyDoll => "嘟唇 / 娃娃唇",
+            Self::CupidsBow => "爱神之弓",
+            Self::WideFull => "宽厚饱满",
+            Self::HeartShaped => "心形唇",
+            Self::SubtleThin => "含蓄 / 薄唇",
+            Self::HeavyFiller => "大量填充",
         }
     }
 
@@ -1909,13 +1909,13 @@ impl SliderCategory {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::BreastsChest => "Breasts & Chest",
-            Self::ButtHips => "Butt & Hips",
-            Self::WaistAbs => "Waist, Belly & Abs",
-            Self::LegsArms => "Legs & Arms",
-            Self::TorsoProportions => "Torso & Proportions",
-            Self::MaleAnatomy => "Male Anatomy (Jason)",
-            Self::HyperBones => "Hyper Bone Sculpt (Extra)",
+            Self::BreastsChest => "胸部与上胸",
+            Self::ButtHips => "臀部与臀胯",
+            Self::WaistAbs => "腰部、腹部与腹肌",
+            Self::LegsArms => "腿部与手臂",
+            Self::TorsoProportions => "躯干与比例",
+            Self::MaleAnatomy => "男性解剖（Jason）",
+            Self::HyperBones => "超级骨骼雕刻（额外）",
         }
     }
 }
@@ -1945,7 +1945,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     // --- Breasts & Chest ---
     NativeMorphChannel {
         id: "gcbreasts",
-        label: "Breast Size",
+        label: "胸部大小",
         category: SliderCategory::BreastsChest,
         female: true,
         male: false,
@@ -1959,7 +1959,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcbreastheight",
-        label: "Breast Height (Perk / Sag)",
+        label: "胸部高度（挺度 / 下垂）",
         category: SliderCategory::BreastsChest,
         female: true,
         male: false,
@@ -1973,7 +1973,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcbreastspacing",
-        label: "Breast Spacing (Close / Wide)",
+        label: "胸部间距（靠拢 / 分开）",
         category: SliderCategory::BreastsChest,
         female: true,
         male: false,
@@ -1987,7 +1987,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gccleavage",
-        label: "Cleavage / Push-Up",
+        label: "乳沟 / 聚拢上托",
         category: SliderCategory::BreastsChest,
         female: true,
         male: false,
@@ -2001,7 +2001,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcplasticbreasts",
-        label: "Breast Roundness / Implants",
+        label: "胸部圆润度 / 假体感",
         category: SliderCategory::BreastsChest,
         female: true,
         male: false,
@@ -2015,7 +2015,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcchestheight",
-        label: "Chest Height",
+        label: "上胸高度",
         category: SliderCategory::BreastsChest,
         female: true,
         male: true,
@@ -2029,7 +2029,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcweightchest",
-        label: "Chest Fullness / Volume",
+        label: "上胸饱满度 / 体积",
         category: SliderCategory::BreastsChest,
         female: true,
         male: true,
@@ -2043,7 +2043,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmusclechest",
-        label: "Chest / Pecs Muscle",
+        label: "上胸 / 胸肌",
         category: SliderCategory::BreastsChest,
         female: true,
         male: true,
@@ -2058,7 +2058,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     // --- Butt & Hips ---
     NativeMorphChannel {
         id: "gcbutt",
-        label: "Butt Shape / Projection",
+        label: "臀部形状 / 翘度",
         category: SliderCategory::ButtHips,
         female: true,
         male: true,
@@ -2072,7 +2072,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcweightbutt",
-        label: "Butt Size / Fullness",
+        label: "臀部大小 / 饱满度",
         category: SliderCategory::ButtHips,
         female: true,
         male: true,
@@ -2086,7 +2086,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmusclebutt",
-        label: "Glute Muscle / Lift",
+        label: "臀肌 / 上翘",
         category: SliderCategory::ButtHips,
         female: true,
         male: true,
@@ -2100,7 +2100,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gchipwidth",
-        label: "Hip Width",
+        label: "臀部宽度",
         category: SliderCategory::ButtHips,
         female: true,
         male: true,
@@ -2114,7 +2114,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gchipheight",
-        label: "Hip Height",
+        label: "臀部高度",
         category: SliderCategory::ButtHips,
         female: true,
         male: true,
@@ -2128,7 +2128,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcweighthip",
-        label: "Hip Curves / Volume",
+        label: "臀部曲线 / 体积",
         category: SliderCategory::ButtHips,
         female: true,
         male: true,
@@ -2142,7 +2142,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmusclehip",
-        label: "Hip Muscle",
+        label: "臀部肌肉",
         category: SliderCategory::ButtHips,
         female: true,
         male: true,
@@ -2157,7 +2157,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     // --- Waist, Belly & Abs ---
     NativeMorphChannel {
         id: "gcweightmuffin",
-        label: "Waist Width (Neg=Snatched)",
+        label: "腰宽（负值=收细）",
         category: SliderCategory::WaistAbs,
         female: true,
         male: true,
@@ -2171,7 +2171,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcweightbelly",
-        label: "Belly (Neg=Flat, Pos=Full)",
+        label: "腹部（负值=平坦，正值=饱满）",
         category: SliderCategory::WaistAbs,
         female: true,
         male: true,
@@ -2185,7 +2185,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmusclebelly",
-        label: "Abs / Core Sculpt",
+        label: "腹肌 / 核心雕刻",
         category: SliderCategory::WaistAbs,
         female: true,
         male: true,
@@ -2199,7 +2199,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmusclemuffin",
-        label: "Obliques / Side Abs",
+        label: "腹斜肌 / 侧腹",
         category: SliderCategory::WaistAbs,
         female: true,
         male: true,
@@ -2214,7 +2214,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     // --- Legs & Arms ---
     NativeMorphChannel {
         id: "gcweightthigh",
-        label: "Thigh Thickness / Curves",
+        label: "大腿粗细 / 曲线",
         category: SliderCategory::LegsArms,
         female: true,
         male: true,
@@ -2228,7 +2228,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmusclethigh",
-        label: "Thigh / Quad Muscle",
+        label: "大腿 / 股四头肌",
         category: SliderCategory::LegsArms,
         female: true,
         male: true,
@@ -2242,7 +2242,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcweightcalf",
-        label: "Calf Volume",
+        label: "小腿围度",
         category: SliderCategory::LegsArms,
         female: true,
         male: true,
@@ -2256,7 +2256,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmusclecalf",
-        label: "Calf Muscle",
+        label: "小腿肌肉",
         category: SliderCategory::LegsArms,
         female: true,
         male: true,
@@ -2270,7 +2270,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcweightupperarm",
-        label: "Upper Arm Fullness",
+        label: "上臂饱满度",
         category: SliderCategory::LegsArms,
         female: true,
         male: true,
@@ -2284,7 +2284,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmuscleupperarm",
-        label: "Upper Arm Muscle",
+        label: "上臂肌肉",
         category: SliderCategory::LegsArms,
         female: true,
         male: true,
@@ -2298,7 +2298,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmusclebiceps",
-        label: "Biceps Peak",
+        label: "肱二头肌峰",
         category: SliderCategory::LegsArms,
         female: true,
         male: true,
@@ -2312,7 +2312,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmuscletriceps",
-        label: "Triceps Definition",
+        label: "肱三头肌线条",
         category: SliderCategory::LegsArms,
         female: true,
         male: true,
@@ -2326,7 +2326,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcweightforearm",
-        label: "Forearm Fullness",
+        label: "前臂饱满度",
         category: SliderCategory::LegsArms,
         female: true,
         male: true,
@@ -2340,7 +2340,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmuscleforearm",
-        label: "Forearm Muscle",
+        label: "前臂肌肉",
         category: SliderCategory::LegsArms,
         female: true,
         male: true,
@@ -2355,7 +2355,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     // --- Torso & Proportions ---
     NativeMorphChannel {
         id: "gcweightshoulder",
-        label: "Shoulder Width / Mass",
+        label: "肩宽 / 肩部体量",
         category: SliderCategory::TorsoProportions,
         female: true,
         male: true,
@@ -2369,7 +2369,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmuscleshoulder",
-        label: "Shoulder / Deltoid Muscle",
+        label: "肩部 / 三角肌",
         category: SliderCategory::TorsoProportions,
         female: true,
         male: true,
@@ -2383,7 +2383,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcweightback",
-        label: "Back Fullness",
+        label: "背部饱满度",
         category: SliderCategory::TorsoProportions,
         female: true,
         male: true,
@@ -2397,7 +2397,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmuscleback",
-        label: "Back / Lats Muscle",
+        label: "背部 / 背阔肌",
         category: SliderCategory::TorsoProportions,
         female: true,
         male: true,
@@ -2411,7 +2411,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcweightneck",
-        label: "Neck Thickness",
+        label: "颈部粗细",
         category: SliderCategory::TorsoProportions,
         female: true,
         male: true,
@@ -2425,7 +2425,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcmuscleneck",
-        label: "Neck / Traps Muscle",
+        label: "颈部 / 斜方肌",
         category: SliderCategory::TorsoProportions,
         female: true,
         male: true,
@@ -2439,7 +2439,7 @@ pub const NATIVE_MORPH_CHANNELS: &[NativeMorphChannel] = &[
     },
     NativeMorphChannel {
         id: "gcheadscale",
-        label: "Head Scale",
+        label: "头部缩放",
         category: SliderCategory::TorsoProportions,
         female: true,
         male: false,
@@ -2550,7 +2550,7 @@ pub struct BodyPreset {
 
 impl Default for BodyPreset {
     fn default() -> Self {
-        Self::stock("Vanilla Stock", BodyGender::Universal)
+        Self::stock("原版身材", BodyGender::Universal)
     }
 }
 
@@ -2559,9 +2559,9 @@ impl BodyPreset {
         Self {
             schema_version: 1,
             name: name.into(),
-            author: "VI Body Studio".into(),
+            author: "VI 身材工作室".into(),
             gender,
-            description: "Neutral baseline — preserves character stock shape.".into(),
+            description: "中性基线 —— 保留角色原版体型。".into(),
             uncapped: false,
             normal_tier: NormalTier::Auto,
             skin_wetness: 0.0,
@@ -2580,12 +2580,12 @@ impl BodyPreset {
     /// (extracted directly from `packs.rpf` `0DRP` `tag[0x6b3fb5a6]` / `0x36313cc7` -> `real_expr_psin.json`).
     pub fn vanilla_character(slot: CharacterSlot) -> Self {
         let gender = if slot.is_male() { BodyGender::Male } else { BodyGender::Female };
-        let mut p = Self::stock(format!("{} Stock (Look 0)", slot.display_name()), gender);
-        p.author = "Rockstar the Xbox title Look 0".into();
+        let mut p = Self::stock(format!("{} 原版（Look 0）", slot.display_name()), gender);
+        p.author = "Rockstar 原版游戏 Look 0".into();
         match slot {
             CharacterSlot::Mandy => {
                 // Mandy Look 0 (0xde172cc1) exact 0DRP body-shape channels
-                p.description = "Literal the Xbox title Mandy Look 0 (0xde172cc1) native body-shape preset.".into();
+                p.description = "原版游戏 Mandy Look 0（0xde172cc1）原样原生体形预设。".into();
                 p.set_morph("gchipwidth", 0.60);
                 p.set_morph("gcbreasts", 0.40);
                 p.set_morph("gcmusclebutt", 0.40);
@@ -2614,7 +2614,7 @@ impl BodyPreset {
             }
             CharacterSlot::Vicky => {
                 // Vicky Look 0 (0x4858a4fc) exact 0DRP body-shape channels
-                p.description = "Literal the Xbox title Vicky Look 0 (0x4858a4fc) native body-shape preset.".into();
+                p.description = "原版游戏 Vicky Look 0（0x4858a4fc）原样原生体形预设。".into();
                 p.set_morph("gcbreasts", 0.70);
                 p.set_morph("gcweightbutt", 0.40);
                 p.set_morph("gcweighthip", -0.40);
@@ -2626,10 +2626,10 @@ impl BodyPreset {
                 p.set_morph("gcheadscale", 0.08);
             }
             CharacterSlot::Lucia => {
-                p.description = "Literal the Xbox title Lucia Look 0 (0x04ae0608) native fr1 (1.72m) reference shape.".into();
+                p.description = "原版游戏 Lucia Look 0（0x04ae0608）原样原生 fr1（1.72m）参考体型。".into();
             }
             CharacterSlot::Jason => {
-                p.description = "Literal the Xbox title Jason Look 0 (0xd9d8598e) native mr1 (1.82m) reference shape.".into();
+                p.description = "原版游戏 Jason Look 0（0xd9d8598e）原样原生 mr1（1.82m）参考体型。".into();
             }
         }
         p
@@ -2727,7 +2727,7 @@ impl BodyPreset {
     /// Resets ONLY body fields to neutral Vanilla Stock while preserving all face settings
     /// (facepaint, eyebrow color, 3D lip sculpt, and grooming).
     pub fn clear_body_to_stock(&mut self) {
-        let stock = Self::stock("Vanilla Stock", self.gender);
+        let stock = Self::stock("原版身材", self.gender);
         self.apply_body_only_from(&stock);
     }
 
@@ -2853,7 +2853,7 @@ pub struct FacePreset {
 
 impl Default for FacePreset {
     fn default() -> Self {
-        Self::stock("Default Face", BodyGender::Universal)
+        Self::stock("默认面部", BodyGender::Universal)
     }
 }
 
@@ -2862,9 +2862,9 @@ impl FacePreset {
         Self {
             schema_version: 1,
             name: name.into(),
-            author: "VI Body Studio".into(),
+            author: "VI 身材工作室".into(),
             gender,
-            description: "Custom face & head look preset.".into(),
+            description: "自定义面部与头部外观预设。".into(),
             facepaint_style: FacepaintStyle::Off,
             facepaint_color: FacepaintColor::Default,
             facepaint_finish: FacepaintFinish::Glossy,
@@ -2893,9 +2893,9 @@ impl FacePreset {
         Self {
             schema_version: 1,
             name: name.into(),
-            author: "Custom (In-Game)".into(),
+            author: "自定义（游戏内）".into(),
             gender,
-            description: format!("Custom face preset created in-game for {}.", slot.display_name()),
+            description: format!("为 {} 在游戏内创建的自定义面部预设。", slot.display_name()),
             facepaint_style: draft.details.facepaint_style,
             facepaint_color: draft.details.facepaint_color,
             facepaint_finish: draft.details.facepaint_finish,
@@ -3029,8 +3029,8 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
     // moderate `gcweightbutt`/`gcbutt` (avoiding high `gcbutt` + `gcweightbutt` + deep negative
     // `gcweightmuffin` stacking, which creates a hard 90° upper-pelvis shelf in RAGE's rig).
     {
-        let mut p = BodyPreset::stock("CBBE Curvy Hourglass", BodyGender::Female);
-        p.description = "Classic CBBE curvy silhouette: fuller bust, snatched waist, wide hips & lifted glutes.".into();
+        let mut p = BodyPreset::stock("CBBE 曲线沙漏", BodyGender::Female);
+        p.description = "经典 CBBE 曲线轮廓：更丰满的胸部、收紧的腰线、宽臀与上翘臀肌。".into();
         p.normal_tier = NormalTier::Auto;
         p.set_morph("gcbreasts", 0.85);
         p.set_morph("gcplasticbreasts", 0.25);
@@ -3051,8 +3051,8 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 2. Fit Athletic Six-Pack (Female)
     {
-        let mut p = BodyPreset::stock("Fit Athletic Six-Pack", BodyGender::Female);
-        p.description = "Toned athletic physique with defined six-pack abs, firm glutes & lean waist.".into();
+        let mut p = BodyPreset::stock("健美六块腹肌", BodyGender::Female);
+        p.description = "线条分明的健美体型：清晰的六块腹肌、紧实臀肌与纤细腰线。".into();
         p.normal_tier = NormalTier::SixPackAbs;
         p.set_morph("gcbreasts", 0.45);
         p.set_morph("gcbreastheight", 0.40);
@@ -3074,9 +3074,9 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 2b. Lucia Steroid Bodybuilder (Lv5 — exact retail Chapter 4 "Making Gainz" kit 0x60b2aa8f / 0x71d41a06)
     {
-        let mut p = BodyPreset::stock("Lucia Steroid Bodybuilder (Lv5)", BodyGender::Female);
-        p.author = "Rockstar the Xbox title (Lv5 Steroid Kit)".into();
-        p.description = "Exact retail the Xbox title Chapter 4 'Making Gainz' Muscle Level 5 steroid physique (kit 0x60b2aa8f) + native 0x88b37d85 Bodybuilder vascular normal maps.".into();
+        let mut p = BodyPreset::stock("Lucia 类固醇健美（5 级）", BodyGender::Female);
+        p.author = "Rockstar 原版游戏（5 级类固醇素材包）".into();
+        p.description = "原版游戏第 4 章《Making Gainz》肌肉 5 级类固醇体型的原样复刻（素材包 0x60b2aa8f）+ 原生 0x88b37d85 健美血管法线贴图。".into();
         p.normal_tier = NormalTier::Bodybuilder;
         p.set_morph("gcbreasts", -0.30);
         p.set_morph("gcbreastheight", 0.40);
@@ -3100,8 +3100,8 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 2c. Female Jacked Bodybuilder (Uncapped — massive cut quads, broad delts/arms/lats + Lv5 vascularity)
     {
-        let mut p = BodyPreset::stock("Female Jacked Bodybuilder", BodyGender::Female);
-        p.description = "Extreme buff female bodybuilder silhouette: massive cut quads, wide delts & lats, thick muscular arms, razor-sharp six-pack abs & Lv5 vascularity.".into();
+        let mut p = BodyPreset::stock("女性肌肉健美", BodyGender::Female);
+        p.description = "极端强壮的女性健美轮廓：粗壮分明的股四头肌、宽肩与宽背、粗壮肌肉手臂、刀刻般六块腹肌与 5 级血管度。".into();
         p.uncapped = true;
         p.normal_tier = NormalTier::Bodybuilder;
         p.set_morph("gcbreasts", 0.35);
@@ -3134,8 +3134,8 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 3. Bombshell Voluptuous (Female — Uncapped)
     {
-        let mut p = BodyPreset::stock("Bombshell Voluptuous", BodyGender::Female);
-        p.description = "Ultra-curvy bombshell preset pushing the game's native rig cleanly without pelvis shelf distortion.".into();
+        let mut p = BodyPreset::stock("性感尤物·丰满", BodyGender::Female);
+        p.description = "极度曲线的性感尤物预设，干净地推到游戏原生骨架上限而不产生胯部台阶式畸变。".into();
         p.uncapped = true;
         p.normal_tier = NormalTier::Auto;
         p.set_morph("gcbreasts", 1.10);
@@ -3158,8 +3158,8 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 4. Slim Petite (Female)
     {
-        let mut p = BodyPreset::stock("Slim Petite", BodyGender::Female);
-        p.description = "Slender, petite frame with light curves and narrow waist.".into();
+        let mut p = BodyPreset::stock("纤细娇小", BodyGender::Female);
+        p.description = "纤瘦娇小的身形，轻度曲线与纤细腰身。".into();
         p.normal_tier = NormalTier::Smooth;
         p.set_morph("gcbreasts", 0.15);
         p.set_morph("gcbreastheight", 0.35);
@@ -3175,8 +3175,8 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 5. Thick & Soft BBW (Female)
     {
-        let mut p = BodyPreset::stock("Thick & Soft Curves", BodyGender::Female);
-        p.description = "Full-figured curvy preset using the game's heavy female morphs & normal maps cleanly.".into();
+        let mut p = BodyPreset::stock("丰腴柔润曲线", BodyGender::Female);
+        p.description = "丰腴曲线预设，干净地使用游戏的重型女性形变与法线贴图。".into();
         p.uncapped = true;
         p.normal_tier = NormalTier::Heavy;
         p.set_morph("gcbreasts", 1.05);
@@ -3196,9 +3196,9 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 6. Fit Fantasy Body v3 - Preset (Female, imported from Skyrim CBBE 3BBB Body Amazing)
     {
-        let mut p = BodyPreset::stock("Fit Fantasy Body v3 - Preset", BodyGender::Female);
-        p.author = "Imported from Skyrim (CBBE 3BBB Body Amazing)".into();
-        p.description = "Calibrated 1:1 from Skyrim BodySlide XML preset 'Fit Fantasy Body v3 - Preset' (set: CBBE 3BBB Body Amazing).".into();
+        let mut p = BodyPreset::stock("Fit Fantasy 身材 v3 - 预设", BodyGender::Female);
+        p.author = "导入自 Skyrim（CBBE 3BBB Body Amazing）".into();
+        p.description = "按 Skyrim BodySlide XML 预设《Fit Fantasy Body v3 - Preset》1:1 校准（预设集：CBBE 3BBB Body Amazing）。".into();
         p.normal_tier = NormalTier::Auto;
         p.set_morph("gcbreastheight", 0.206);
         p.set_morph("gcbreasts", 0.756);
@@ -3225,8 +3225,8 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 7. Vicky Custom (Female)
     {
-        let mut p = BodyPreset::stock("Vicky Custom", BodyGender::Female);
-        p.description = "Ultra-curvy bombshell preset pushing the game's native rig cleanly without pelvis shelf distortion.".into();
+        let mut p = BodyPreset::stock("Vicky 自定义", BodyGender::Female);
+        p.description = "极度曲线的性感尤物预设，干净地推到游戏原生骨架上限而不产生胯部台阶式畸变。".into();
         p.normal_tier = NormalTier::Smooth;
         p.set_morph("gcbreastheight", 0.35);
         p.set_morph("gcbreasts", 1.9);
@@ -3251,8 +3251,8 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 8. Jason Shredded Athletic (Male)
     {
-        let mut p = BodyPreset::stock("Jason Shredded Athletic", BodyGender::Male);
-        p.description = "Chiseled athletic physique for Jason: defined six-pack abs, sculpted pecs, broad delts & lean waist.".into();
+        let mut p = BodyPreset::stock("Jason 刀刻健美", BodyGender::Male);
+        p.description = "Jason 的雕刻般健美体型：清晰的六块腹肌、雕塑感胸肌、宽阔三角肌与纤细腰线。".into();
         p.normal_tier = NormalTier::SixPackAbs;
         p.set_morph("gcmusclechest", 0.85);
         p.set_morph("gcmuscleshoulder", 0.80);
@@ -3275,8 +3275,8 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 9. Jason Muscular Bulk (Male)
     {
-        let mut p = BodyPreset::stock("Jason Muscular Bulk", BodyGender::Male);
-        p.description = "Heavy gym / bodybuilder mass for Jason: thick pecs, wide lats & traps, big arms and strong quads.".into();
+        let mut p = BodyPreset::stock("Jason 肌肉壮硕", BodyGender::Male);
+        p.description = "Jason 的重型健身房 / 健美体量：厚实胸肌、宽阔背阔肌与斜方肌、粗壮手臂与强壮股四头肌。".into();
         p.uncapped = true;
         p.normal_tier = NormalTier::SixPackAbs;
         p.set_morph("gcmusclechest", 1.20);
@@ -3306,8 +3306,8 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 10. Jason Lean Runner (Male)
     {
-        let mut p = BodyPreset::stock("Jason Lean Runner", BodyGender::Male);
-        p.description = "Slim, wiry athletic build for Jason with clean tone and zero excess bulk.".into();
+        let mut p = BodyPreset::stock("Jason 精瘦跑者", BodyGender::Male);
+        p.description = "Jason 的瘦削精干健美身材，线条干净、毫无多余赘肉。".into();
         p.normal_tier = NormalTier::Athletic;
         p.set_morph("gcmusclechest", 0.40);
         p.set_morph("gcweightchest", -0.35);
@@ -3328,8 +3328,8 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 11. Jason Heavy Brawler (Male)
     {
-        let mut p = BodyPreset::stock("Jason Heavy Brawler", BodyGender::Male);
-        p.description = "Thick powerlifter / brawler frame for Jason using the game's native heavy male normal maps.".into();
+        let mut p = BodyPreset::stock("Jason 重型斗士", BodyGender::Male);
+        p.description = "Jason 的厚重力量举 / 斗士体格，使用游戏原生重型男性法线贴图。".into();
         p.normal_tier = NormalTier::Heavy;
         p.set_morph("gcmusclechest", 0.70);
         p.set_morph("gcweightchest", 0.75);
@@ -3354,8 +3354,8 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 12. Jason Hung Alpha (Male — Athletic + Enhanced Anatomy)
     {
-        let mut p = BodyPreset::stock("Jason Hung Alpha", BodyGender::Male);
-        p.description = "Sculpted athletic physique for Jason paired with enhanced male anatomy bone scaling (composes on top of VISF).".into();
+        let mut p = BodyPreset::stock("Jason 巨根猛男", BodyGender::Male);
+        p.description = "Jason 的雕刻健美体型，配合增强的男性解剖骨骼缩放（叠加在 VISF 之上）。".into();
         p.normal_tier = NormalTier::SixPackAbs;
         p.set_morph("gcmusclechest", 0.90);
         p.set_morph("gcmuscleshoulder", 0.85);
@@ -3382,9 +3382,9 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 13. Jason Steroid Bodybuilder (Lv5 — Male-proportioned mr1 counterpart + 0x9FA193C9 vascular male normals)
     {
-        let mut p = BodyPreset::stock("Jason Steroid Bodybuilder (Lv5)", BodyGender::Male);
-        p.author = "VI Body Studio (Male mr1 Lv5 Steroid)".into();
-        p.description = "Male-proportioned Level 5 Steroid Bodybuilder physique for Jason (mr1): massive vascular pecs, wide delts & lats, thick traps/arms, razor-cut six-pack abs & striated quads using Rockstar's native 0x9fa193c9 male bodybuilder normal maps.".into();
+        let mut p = BodyPreset::stock("Jason 类固醇健美（5 级）", BodyGender::Male);
+        p.author = "VI 身材工作室（男性 mr1 5 级类固醇）".into();
+        p.description = "Jason（mr1）的男性比例 5 级类固醇健美体型：巨大的血管化胸肌、宽阔三角肌与背阔肌、厚实斜方肌/手臂、刀刻六块腹肌与条纹股四头肌，使用 Rockstar 原生 0x9fa193c9 男性健美法线贴图。".into();
         p.uncapped = true;
         p.normal_tier = NormalTier::Bodybuilder;
         p.set_morph("gcmusclechest", 1.55);
@@ -3421,9 +3421,9 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 14. NPC: Manny Muscles (Exact retail cs_manny_muscles / cs_big_mike / cs_theimmigrator mr1 preset e23f1bf0)
     {
-        let mut p = BodyPreset::stock("NPC: Manny Muscles (Jacked)", BodyGender::Male);
-        p.author = "Rockstar the Xbox title (cs_manny_muscles)".into();
-        p.description = "Exact retail body shape of Manny Muscles (cs_manny_muscles / cs_big_mike, preset 0xe23f1bf0): maxed 1.0 across all 12 male muscle groups + vascular Lv5 male normal maps.".into();
+        let mut p = BodyPreset::stock("NPC：Manny Muscles（肌肉壮汉）", BodyGender::Male);
+        p.author = "Rockstar 原版游戏（cs_manny_muscles）".into();
+        p.description = "Manny Muscles（cs_manny_muscles / cs_big_mike，预设 0xe23f1bf0）的原样零售体形：全部 12 个男性肌肉组拉满至 1.0 + 血管化 5 级男性法线贴图。".into();
         p.normal_tier = NormalTier::Bodybuilder;
         p.set_morph("gcmuscleback", 1.00);
         p.set_morph("gcmusclebelly", 1.00);
@@ -3444,9 +3444,9 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 15. NPC: Mr. Mangrove / Bush (Exact retail cs_mister_mangrove / cs_bush heavyweight jacked mr1 preset 75df4852)
     {
-        let mut p = BodyPreset::stock("NPC: Mr. Mangrove / Bush (Giant)", BodyGender::Male);
-        p.author = "Rockstar the Xbox title (cs_mister_mangrove / cs_bush)".into();
-        p.description = "Exact retail body shape of Mr. Mangrove & Bush (shape 0x75df4852): massive heavyweight jacked frame (M=+12.2, W=+3.6) + bulky Lv4 male powerlifter normal maps.".into();
+        let mut p = BodyPreset::stock("NPC：Mangrove 先生 / Bush（巨人）", BodyGender::Male);
+        p.author = "Rockstar 原版游戏（cs_mister_mangrove / cs_bush）".into();
+        p.description = "Mangrove 先生与 Bush（体型 0x75df4852）的原样零售体形：巨大的重量级肌肉壮汉骨架（M=+12.2，W=+3.6）+ 粗壮 4 级男性力量举法线贴图。".into();
         p.normal_tier = NormalTier::Ripped;
         p.set_morph("gcmuscleneck", 1.00);
         p.set_morph("gcmuscleshoulder", 1.00);
@@ -3477,9 +3477,9 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 16. NPC: Bones (Exact retail cs_bones ultra-shredded low-bodyfat mr1 vector)
     {
-        let mut p = BodyPreset::stock("NPC: Bones (Shredded Cut)", BodyGender::Male);
-        p.author = "Rockstar the Xbox title (cs_bones)".into();
-        p.description = "Exact retail body shape of Bones (cs_bones): ultra-lean low-bodyfat cut musculature (M=+11.4, W=-3.7) with vascular Lv5 male normal maps.".into();
+        let mut p = BodyPreset::stock("NPC：Bones（刀刻精瘦）", BodyGender::Male);
+        p.author = "Rockstar 原版游戏（cs_bones）".into();
+        p.description = "Bones（cs_bones）的原样零售体形：超精瘦低体脂的刀刻肌肉（M=+11.4，W=-3.7）配合血管化 5 级男性法线贴图。".into();
         p.normal_tier = NormalTier::Bodybuilder;
         p.set_morph("gcmusclechest", 1.00);
         p.set_morph("gcmuscleback", 1.00);
@@ -3513,9 +3513,9 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 17. NPC: Bledar / Erjon (Exact retail cs_bledar / cs_erjon lean fighter mr1 vector)
     {
-        let mut p = BodyPreset::stock("NPC: Bledar / Erjon (Fighter)", BodyGender::Male);
-        p.author = "Rockstar the Xbox title (cs_bledar / cs_erjon)".into();
-        p.description = "Exact retail body shape of Bledar & Erjon (cs_bledar / cs_erjon): tight waist, high-muscle fighter build (M=+11.2, W=-3.4).".into();
+        let mut p = BodyPreset::stock("NPC：Bledar / Erjon（格斗者）", BodyGender::Male);
+        p.author = "Rockstar 原版游戏（cs_bledar / cs_erjon）".into();
+        p.description = "Bledar 与 Erjon（cs_bledar / cs_erjon）的原样零售体形：紧致腰身、高肌肉量的格斗者身材（M=+11.2，W=-3.4）。".into();
         p.normal_tier = NormalTier::SixPackAbs;
         p.set_morph("gcmuscleback", 0.90);
         p.set_morph("gcmusclebelly", 0.90);
@@ -3550,9 +3550,9 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 18. NPC: Castro / Dardan (Exact retail cs_castro / cs_dardan / cs_jasir V-taper mr1 vector)
     {
-        let mut p = BodyPreset::stock("NPC: Castro / Dardan (V-Taper)", BodyGender::Male);
-        p.author = "Rockstar the Xbox title (cs_castro / cs_dardan)".into();
-        p.description = "Exact retail body shape of Castro, Dardan & Jasir: lean 0.9 full-body athletic muscle with clean V-taper (M=+10.8, W=-1.8).".into();
+        let mut p = BodyPreset::stock("NPC：Castro / Dardan（倒三角）", BodyGender::Male);
+        p.author = "Rockstar 原版游戏（cs_castro / cs_dardan）".into();
+        p.description = "Castro、Dardan 与 Jasir 的原样零售体形：精瘦的 0.9 全身健美肌肉，干净的倒三角（M=+10.8，W=-1.8）。".into();
         p.normal_tier = NormalTier::SixPackAbs;
         p.set_morph("gcmuscleback", 0.90);
         p.set_morph("gcmusclebelly", 0.90);
@@ -3578,9 +3578,9 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 19. NPC: Boobie Ike (Exact retail cs_boobie_ike heavy imposing boss mr1 vector)
     {
-        let mut p = BodyPreset::stock("NPC: Boobie Ike (Heavy Boss)", BodyGender::Male);
-        p.author = "Rockstar the Xbox title (cs_boobie_ike)".into();
-        p.description = "Exact retail body shape of Boobie Ike (cs_boobie_ike): broad, heavy, imposing boss build with bulky male Lv4 normal maps.".into();
+        let mut p = BodyPreset::stock("NPC：Boobie Ike（重量级老大）", BodyGender::Male);
+        p.author = "Rockstar 原版游戏（cs_boobie_ike）".into();
+        p.description = "Boobie Ike（cs_boobie_ike）的原样零售体形：宽阔、厚重、有压迫感的老大身材，配合粗壮男性 4 级法线贴图。".into();
         p.normal_tier = NormalTier::Ripped;
         p.set_morph("gcweightback", 0.70);
         p.set_morph("gcweightchest", 0.60);
@@ -3605,9 +3605,9 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
 
     // 20. NPC: Linebacker Male (Exact retail common.rpf PED_BODYSHAPE_LINEBACKERMALE, strictly male-proportioned)
     {
-        let mut p = BodyPreset::stock("NPC: Linebacker (Powerhouse)", BodyGender::Male);
-        p.author = "Rockstar the Xbox title (PED_BODYSHAPE_LINEBACKERMALE)".into();
-        p.description = "Exact retail PED_BODYSHAPE_LINEBACKERMALE powerhouse build: maxed 1.0 muscle + 0.75 heavy athletic mass across every male group + bulky Lv4 male normal maps.".into();
+        let mut p = BodyPreset::stock("NPC：线卫（力量型）", BodyGender::Male);
+        p.author = "Rockstar 原版游戏（PED_BODYSHAPE_LINEBACKERMALE）".into();
+        p.description = "PED_BODYSHAPE_LINEBACKERMALE 的原样零售力量型身材：所有男性肌肉组拉满至 1.0 肌肉 + 0.75 重型健美体量 + 粗壮 4 级男性法线贴图。".into();
         p.normal_tier = NormalTier::Ripped;
         p.set_morph("gcmuscleback", 1.00);
         p.set_morph("gcmusclebelly", 1.00);
@@ -3799,7 +3799,7 @@ impl BodyStore {
     }
 
     pub fn save_obody_config(&self, cfg: &ObodyConfig) -> Result<(), String> {
-        fs::create_dir_all(&self.root).map_err(|e| format!("mkdir: {e}"))?;
+        fs::create_dir_all(&self.root).map_err(|e| format!("创建目录失败：{e}"))?;
         write_json_atomic(&self.obody_config_path(), cfg)
     }
 
@@ -3811,7 +3811,7 @@ impl BodyStore {
     }
 
     pub fn save_garment_refit(&self, cfg: &GarmentRefitConfig) -> Result<(), String> {
-        fs::create_dir_all(&self.root).map_err(|e| format!("mkdir: {e}"))?;
+        fs::create_dir_all(&self.root).map_err(|e| format!("创建目录失败：{e}"))?;
         write_json_atomic(&self.garment_refit_path(), cfg)
     }
 
@@ -3822,7 +3822,7 @@ impl BodyStore {
     /// - One-time additive seed for the Jason Level 5 Steroid + Jacked Male NPC presets
     ///   (`.seeded_jason_npcs_v1`) so existing installs gain them without overwriting user presets.
     pub fn ensure_initialized(&self) -> Result<(), String> {
-        fs::create_dir_all(self.presets_dir()).map_err(|e| format!("create presets dir: {e}"))?;
+        fs::create_dir_all(self.presets_dir()).map_err(|e| format!("创建 presets 目录失败：{e}"))?;
         let _ = fs::create_dir_all(self.face_presets_dir());
         let existing = self.load_all_presets();
         let has_female = existing.values().any(|p| p.gender == BodyGender::Female);
@@ -3893,12 +3893,12 @@ impl BodyStore {
 
     pub fn load_preset(&self, slug: &str) -> Result<BodyPreset, String> {
         let path = self.preset_path(slug);
-        let text = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))
+        let text = fs::read_to_string(&path).map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("解析 {} 失败：{e}", path.display()))
     }
 
     pub fn save_preset(&self, slug: &str, preset: &BodyPreset) -> Result<PathBuf, String> {
-        fs::create_dir_all(self.presets_dir()).map_err(|e| format!("mkdir: {e}"))?;
+        fs::create_dir_all(self.presets_dir()).map_err(|e| format!("创建目录失败：{e}"))?;
         let path = self.preset_path(slug);
         write_json_atomic(&path, preset)?;
         Ok(path)
@@ -3907,7 +3907,7 @@ impl BodyStore {
     pub fn delete_preset(&self, slug: &str) -> Result<(), String> {
         let path = self.preset_path(slug);
         if path.is_file() {
-            fs::remove_file(&path).map_err(|e| format!("delete {}: {e}", path.display()))?;
+            fs::remove_file(&path).map_err(|e| format!("删除 {} 失败：{e}", path.display()))?;
         }
         Ok(())
     }
@@ -3947,12 +3947,12 @@ impl BodyStore {
 
     pub fn load_face_preset(&self, slug: &str) -> Result<FacePreset, String> {
         let path = self.face_preset_path(slug);
-        let text = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))
+        let text = fs::read_to_string(&path).map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("解析 {} 失败：{e}", path.display()))
     }
 
     pub fn save_face_preset(&self, slug: &str, preset: &FacePreset) -> Result<PathBuf, String> {
-        fs::create_dir_all(self.face_presets_dir()).map_err(|e| format!("mkdir: {e}"))?;
+        fs::create_dir_all(self.face_presets_dir()).map_err(|e| format!("创建目录失败：{e}"))?;
         let path = self.face_preset_path(slug);
         write_json_atomic(&path, preset)?;
         Ok(path)
@@ -3961,7 +3961,7 @@ impl BodyStore {
     pub fn delete_face_preset(&self, slug: &str) -> Result<(), String> {
         let path = self.face_preset_path(slug);
         if path.is_file() {
-            fs::remove_file(&path).map_err(|e| format!("delete {}: {e}", path.display()))?;
+            fs::remove_file(&path).map_err(|e| format!("删除 {} 失败：{e}", path.display()))?;
         }
         Ok(())
     }
@@ -3975,7 +3975,7 @@ impl BodyStore {
     }
 
     pub fn save_assignments(&self, a: &CharacterAssignments) -> Result<(), String> {
-        fs::create_dir_all(&self.root).map_err(|e| format!("mkdir: {e}"))?;
+        fs::create_dir_all(&self.root).map_err(|e| format!("创建目录失败：{e}"))?;
         write_json_atomic(&self.assignments_path(), a)
     }
 
@@ -4035,7 +4035,7 @@ pub struct LivePreviewPayload {
 
 impl BodyStore {
     pub fn write_live_preview(&self, payload: &LivePreviewPayload) -> Result<(), String> {
-        fs::create_dir_all(&self.root).map_err(|e| format!("mkdir: {e}"))?;
+        fs::create_dir_all(&self.root).map_err(|e| format!("创建目录失败：{e}"))?;
         write_json_atomic(&self.live_preview_path(), payload)
     }
 
@@ -4051,13 +4051,13 @@ impl BodyStore {
 }
 
 fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
-    let json = serde_json::to_string_pretty(value).map_err(|e| format!("serialize: {e}"))?;
+    let json = serde_json::to_string_pretty(value).map_err(|e| format!("序列化失败：{e}"))?;
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json.as_bytes()).map_err(|e| format!("write tmp: {e}"))?;
+    fs::write(&tmp, json.as_bytes()).map_err(|e| format!("写入临时文件失败：{e}"))?;
     // On Windows, `rename` fails if destination exists; remove or retry safely.
     if fs::rename(&tmp, path).is_err() {
         let _ = fs::remove_file(path);
-        fs::rename(&tmp, path).map_err(|e| format!("rename {}: {e}", path.display()))?;
+        fs::rename(&tmp, path).map_err(|e| format!("重命名 {} 失败：{e}", path.display()))?;
     }
     Ok(())
 }
@@ -4610,12 +4610,12 @@ mod tests {
         assert_eq!(round.eye_color, EyeColor::IceBlue);
 
         // Gender-aware tanline labels never show Bikini/Halter/Crop on Jason.
-        assert_eq!(TanlinesStyle::Bikini.label_for_gender(false), "Bikini");
-        assert_eq!(TanlinesStyle::Bikini.label_for_gender(true), "Swim Trunks");
-        assert_eq!(TanlinesStyle::HalterBikini.label_for_gender(true), "Boardshorts");
-        assert_eq!(TanlinesStyle::TankShorts.label_for_gender(true), "Tank & Shorts");
-        assert_eq!(TanlinesStyle::CropBikini.label_for_gender(true), "T-Shirt (Farmer's)");
-        assert_eq!(TanlinesStyle::SunburnBikini.label_for_gender(true), "Beach Sunburn");
+        assert_eq!(TanlinesStyle::Bikini.label_for_gender(false), "比基尼");
+        assert_eq!(TanlinesStyle::Bikini.label_for_gender(true), "泳裤");
+        assert_eq!(TanlinesStyle::HalterBikini.label_for_gender(true), "冲浪短裤");
+        assert_eq!(TanlinesStyle::TankShorts.label_for_gender(true), "背心与短裤");
+        assert_eq!(TanlinesStyle::CropBikini.label_for_gender(true), "T 恤（农夫晒）");
+        assert_eq!(TanlinesStyle::SunburnBikini.label_for_gender(true), "海滩晒伤");
         for st in TanlinesStyle::ALL {
             assert!(!st.label_for_gender(true).to_ascii_lowercase().contains("bikini"));
         }

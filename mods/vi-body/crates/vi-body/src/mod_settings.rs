@@ -47,7 +47,7 @@ fn current_draft_for_sculpt() -> BodyPreset {
     }
     state::effective_preset(slot).unwrap_or_else(|| {
         BodyPreset::stock(
-            format!("{} Custom", slot.display_name()),
+            format!("{} 自定义", slot.display_name()),
             if slot.is_male() { BodyGender::Male } else { BodyGender::Female },
         )
     })
@@ -59,7 +59,7 @@ fn update_sculpt_draft(mut f: impl FnMut(&mut BodyPreset)) {
     f(&mut draft);
     draft.gender = if slot.is_male() { BodyGender::Male } else { BodyGender::Female };
     // Keep built-in starter presets untouched by saving Pause Menu slider edits under `<Character> Custom`.
-    let custom_name = format!("{} Custom", slot.display_name());
+    let custom_name = format!("{} 自定义", slot.display_name());
     if draft.name != custom_name {
         draft.name = custom_name;
     }
@@ -116,7 +116,7 @@ extern "C" fn set_jason(i: usize) { set_char_preset_idx(CharacterSlot::Jason, i)
 
 // --- Sculpt target & actions ---
 extern "C" fn values_sculpt_target(ctx: *mut c_void, push: CValuesPush) {
-    push_str(ctx, push, "Active Player (Auto)");
+    push_str(ctx, push, "当前玩家（自动）");
     for s in CharacterSlot::ALL {
         push_str(ctx, push, s.display_name());
     }
@@ -142,10 +142,10 @@ extern "C" fn set_normal_tier(i: usize) {
 }
 
 extern "C" fn values_save_action(ctx: *mut c_void, push: CValuesPush) {
-    push_str(ctx, push, "Ready");
-    push_str(ctx, push, "Save & Auto-Load Now");
-    push_str(ctx, push, "Save as New Preset");
-    push_str(ctx, push, "Reset Sliders to Stock");
+    push_str(ctx, push, "就绪");
+    push_str(ctx, push, "立即保存并自动加载");
+    push_str(ctx, push, "另存为新预设");
+    push_str(ctx, push, "重置滑块为原版");
 }
 extern "C" fn get_save_action() -> usize { 0 }
 extern "C" fn set_save_action(i: usize) {
@@ -154,10 +154,10 @@ extern "C" fn set_save_action(i: usize) {
         let mut draft = current_draft_for_sculpt();
         let cur_slug = body_core::slugify(&draft.name);
         if draft.name.trim().is_empty()
-            || draft.name == "Vanilla Stock"
+            || draft.name == "原版身材" || draft.name == "Vanilla Stock"
             || state::is_starter_slug(&cur_slug)
         {
-            draft.name = format!("{} Custom", slot.display_name());
+            draft.name = format!("{} 自定义", slot.display_name());
         }
         let _ = state::save_and_assign_preset(slot, &draft);
     } else if i == 2 {
@@ -425,8 +425,8 @@ extern "C" fn set_armpit_color(i: usize) {
 }
 
 extern "C" fn values_body_hair_toggle(ctx: *mut c_void, push: CValuesPush) {
-    push_str(ctx, push, "On");
-    push_str(ctx, push, "Off (Shaved)");
+    push_str(ctx, push, "开");
+    push_str(ctx, push, "关（剃毛）");
 }
 extern "C" fn get_chest_hair_toggle() -> usize {
     if current_draft_for_sculpt().details.chest_hair_removed { 1 } else { 0 }
@@ -504,7 +504,7 @@ def_bone_slider!(get_calf_bone, set_calf_bone, calf_bone_scale, 0.70, 1.75);
 
 // --- OBody NPC Switcher & World Auto-Distribution Mod Settings ---
 const KB_KEY_OPTIONS: &[(&str, i32, i32)] = &[
-    ("O (Default)", 0x4F, 0),
+    ("O（默认）", 0x4F, 0),
     ("K", 0x4B, 0),
     ("L", 0x4C, 0),
     ("B", 0x42, 0),
@@ -514,16 +514,16 @@ const KB_KEY_OPTIONS: &[(&str, i32, i32)] = &[
     ("F6", 0x75, 0),
     ("F8", 0x77, 0),
     ("Alt + O", 0x4F, 0x12),
-    ("Disabled", 0, 0),
+    ("禁用", 0, 0),
 ];
 
 const PAD_COMBO_OPTIONS: &[(&str, u16, u16)] = &[
-    ("LB + D-Pad Down (Default)", 0x0100, 0x0002),
-    ("RB + D-Pad Down", 0x0200, 0x0002),
-    ("LB + D-Pad Up", 0x0100, 0x0001),
-    ("LB + Right Stick Click", 0x0100, 0x0080),
-    ("RB + Right Stick Click", 0x0200, 0x0080),
-    ("Disabled", 0, 0),
+    ("LB + 方向键下（默认）", 0x0100, 0x0002),
+    ("RB + 方向键下", 0x0200, 0x0002),
+    ("LB + 方向键上", 0x0100, 0x0001),
+    ("LB + 右摇杆按下", 0x0100, 0x0080),
+    ("RB + 右摇杆按下", 0x0200, 0x0080),
+    ("禁用", 0, 0),
 ];
 
 extern "C" fn get_obody_enabled() -> bool { state::obody_config().enabled }
@@ -577,7 +577,7 @@ extern "C" fn set_obody_pad(i: usize) {
 
 extern "C" fn values_obody_range(ctx: *mut c_void, push: CValuesPush) {
     for m in (6..=20).step_by(2) {
-        let s = format!("{m} m");
+        let s = format!("{m} 米");
         push_str(ctx, push, &s);
     }
 }
@@ -591,8 +591,8 @@ extern "C" fn set_obody_range(i: usize) {
 }
 
 extern "C" fn values_obody_clear_models(ctx: *mut c_void, push: CValuesPush) {
-    push_str(ctx, push, "Ready");
-    push_str(ctx, push, "Clear All Saved NPC Models");
+    push_str(ctx, push, "就绪");
+    push_str(ctx, push, "清除所有已保存 NPC 模型");
 }
 extern "C" fn get_obody_clear_models() -> usize { 0 }
 extern "C" fn set_obody_clear_models(i: usize) {
@@ -608,87 +608,87 @@ pub fn register_all() {
     }
 
     // Tab 1: Body Studio (Auto-Load Assignments & Master Controls)
-    let g1 = "Body Studio";
-    sdk::register_switch(g1, "vi_body.enabled", "Enable Body Studio", "Auto-load custom body morphs & presets onto Mandy, Vicky, Lucia, and Jason.", get_enabled, set_enabled);
-    sdk::register_switch(g1, "vi_body.npcs", "Apply To World & VISF NPCs", "Also apply assigned presets onto world, cutscene, and VISF NPCs.", get_npcs, set_npcs);
-    sdk::register_choice(g1, "vi_body.mandy", "Mandy Auto-Load Preset", "Female body preset automatically loaded onto Mandy.", values_female_presets, get_mandy, set_mandy);
-    sdk::register_choice(g1, "vi_body.vicky", "Vicky Auto-Load Preset", "Female body preset automatically loaded onto Vicky.", values_female_presets, get_vicky, set_vicky);
-    sdk::register_choice(g1, "vi_body.lucia", "Lucia Auto-Load Preset", "Female body preset automatically loaded onto Lucia.", values_female_presets, get_lucia, set_lucia);
-    sdk::register_choice(g1, "vi_body.jason", "Jason Auto-Load Preset", "Male body preset automatically loaded onto Jason (includes male anatomy).", values_male_presets, get_jason, set_jason);
-    sdk::register_choice(g1, "vi_body.target", "Sculpt Target Character", "Which character the Body slider tabs below edit live.", values_sculpt_target, get_sculpt_target, set_sculpt_target);
-    sdk::register_choice(g1, "vi_body.normals", "Skin Normal / Abs Tier", "Select Smooth, Athletic, Six-Pack Abs, or Heavy sculpted skin normals.", values_normal_tier, get_normal_tier, set_normal_tier);
-    sdk::register_switch(g1, "vi_body.uncapped", "Uncapped Slider Limits", "Allow extreme slider ranges beyond Rockstar's vanilla clamps.", get_uncapped, set_uncapped);
-    sdk::register_choice(g1, "vi_body.save", "Save / Reset Sculpt Draft", "Step Right to save & auto-load your sculpted sliders for the active target character.", values_save_action, get_save_action, set_save_action);
+    let g1 = "身材工作室";
+    sdk::register_switch(g1, "vi_body.enabled", "启用身材工作室", "自动将自定义身材形变与预设加载到 Mandy、Vicky、Lucia 和 Jason。", get_enabled, set_enabled);
+    sdk::register_switch(g1, "vi_body.npcs", "应用到世界与 VISF NPC", "同时将已分配的预设应用到世界、过场动画和 VISF NPC。", get_npcs, set_npcs);
+    sdk::register_choice(g1, "vi_body.mandy", "Mandy 自动加载预设", "自动加载到 Mandy 的女性身材预设。", values_female_presets, get_mandy, set_mandy);
+    sdk::register_choice(g1, "vi_body.vicky", "Vicky 自动加载预设", "自动加载到 Vicky 的女性身材预设。", values_female_presets, get_vicky, set_vicky);
+    sdk::register_choice(g1, "vi_body.lucia", "Lucia 自动加载预设", "自动加载到 Lucia 的女性身材预设。", values_female_presets, get_lucia, set_lucia);
+    sdk::register_choice(g1, "vi_body.jason", "Jason 自动加载预设", "自动加载到 Jason 的男性身材预设（包含男性解剖）。", values_male_presets, get_jason, set_jason);
+    sdk::register_choice(g1, "vi_body.target", "捏体目标角色", "下方身材滑块标签页实时编辑的角色。", values_sculpt_target, get_sculpt_target, set_sculpt_target);
+    sdk::register_choice(g1, "vi_body.normals", "皮肤法线 / 腹肌层级", "选择平滑、健美、六块腹肌或重型雕刻皮肤法线。", values_normal_tier, get_normal_tier, set_normal_tier);
+    sdk::register_switch(g1, "vi_body.uncapped", "解除滑块上限", "允许超出 Rockstar 原版限制的极端滑块范围。", get_uncapped, set_uncapped);
+    sdk::register_choice(g1, "vi_body.save", "保存 / 重置捏体草稿", "向右切换以保存并自动加载当前目标角色的捏体滑块。", values_save_action, get_save_action, set_save_action);
 
     // Tab 2: Chest & Butt
-    let g2 = "Body: Chest & Butt";
-    sdk::register_choice(g2, "vi_body.breasts", "Breasts / Bust Size", "native in-game breast size morph (gcbreasts).", values_morph_pct, get_breasts, set_breasts);
-    sdk::register_choice(g2, "vi_body.bheight", "Breast Height / Perk", "Vertical breast lift & fullness (gcbreastheight).", values_morph_pct, get_bheight, set_bheight);
-    sdk::register_choice(g2, "vi_body.bspace", "Breast Spacing", "Horizontal breast spacing (gcbreastspacing).", values_morph_pct, get_bspace, set_bspace);
-    sdk::register_choice(g2, "vi_body.cleavage", "Cleavage Push", "Inner chest cleavage depth (gccleavage).", values_morph_pct, get_cleavage, set_cleavage);
-    sdk::register_choice(g2, "vi_body.plastic", "Breast Roundness", "High-set round breast shape (gcplasticbreasts).", values_morph_pct, get_plastic, set_plastic);
-    sdk::register_choice(g2, "vi_body.butt", "Butt Size", "Native glute projection & fullness (gcbutt).", values_morph_pct, get_butt, set_butt);
-    sdk::register_choice(g2, "vi_body.hipw", "Hip Width", "Hip & hourglass width (gchipwidth).", values_morph_pct, get_hipw, set_hipw);
-    sdk::register_choice(g2, "vi_body.hiph", "Hip Height", "Hip curve vertical height (gchipheight).", values_morph_pct, get_hiph, set_hiph);
-    sdk::register_choice(g2, "vi_body.bbone", "Breast Hyper Bone", "Multiplicative BM_L/R_Breast bone scale (100% = stock).", values_bone_pct, get_breast_bone, set_breast_bone);
-    sdk::register_choice(g2, "vi_body.glbone", "Butt Hyper Bone", "Multiplicative BM/MH_L/R_Butt bone scale (100% = stock).", values_bone_pct, get_butt_bone, set_butt_bone);
+    let g2 = "身材：胸部与臀部";
+    sdk::register_choice(g2, "vi_body.breasts", "胸部 / 罩杯大小", "游戏内原生胸部大小形变（gcbreasts）。", values_morph_pct, get_breasts, set_breasts);
+    sdk::register_choice(g2, "vi_body.bheight", "胸部高度 / 挺度", "胸部垂直提升与饱满度（gcbreastheight）。", values_morph_pct, get_bheight, set_bheight);
+    sdk::register_choice(g2, "vi_body.bspace", "胸部间距", "胸部水平间距（gcbreastspacing）。", values_morph_pct, get_bspace, set_bspace);
+    sdk::register_choice(g2, "vi_body.cleavage", "乳沟聚拢", "胸部内侧乳沟深度（gccleavage）。", values_morph_pct, get_cleavage, set_cleavage);
+    sdk::register_choice(g2, "vi_body.plastic", "胸部圆润度", "高位圆形胸部造型（gcplasticbreasts）。", values_morph_pct, get_plastic, set_plastic);
+    sdk::register_choice(g2, "vi_body.butt", "臀部大小", "原生臀部翘度与饱满度（gcbutt）。", values_morph_pct, get_butt, set_butt);
+    sdk::register_choice(g2, "vi_body.hipw", "臀部宽度", "臀部与沙漏型宽度（gchipwidth）。", values_morph_pct, get_hipw, set_hipw);
+    sdk::register_choice(g2, "vi_body.hiph", "臀部高度", "臀部曲线垂直高度（gchipheight）。", values_morph_pct, get_hiph, set_hiph);
+    sdk::register_choice(g2, "vi_body.bbone", "胸部超级骨骼", "BM_L/R_Breast 骨骼缩放乘法系数（100% = 原版）。", values_bone_pct, get_breast_bone, set_breast_bone);
+    sdk::register_choice(g2, "vi_body.glbone", "臀部超级骨骼", "BM/MH_L/R_Butt 骨骼缩放乘法系数（100% = 原版）。", values_bone_pct, get_butt_bone, set_butt_bone);
 
     // Tab 3: Abs, Muscle & Curves
-    let g3 = "Body: Abs & Curves";
-    sdk::register_choice(g3, "vi_body.mabs", "Abs / Abdomen Muscle", "Sculpted abs & core definition (gcmusclebelly).", values_morph_pct, get_mabs, set_mabs);
-    sdk::register_choice(g3, "vi_body.mglutes", "Glutes Muscle", "Athletic lifted glute muscle (gcmusclebutt).", values_morph_pct, get_mglutes, set_mglutes);
-    sdk::register_choice(g3, "vi_body.mquads", "Thigh / Quad Muscle", "Athletic thigh & quad definition (gcmusclethigh).", values_morph_pct, get_mquads, set_mquads);
-    sdk::register_choice(g3, "vi_body.mcalves", "Calf Muscle", "Athletic calf muscle definition (gcmusclecalf).", values_morph_pct, get_mcalves, set_mcalves);
-    sdk::register_choice(g3, "vi_body.mchest", "Chest / Pec Muscle", "Upper chest / pec muscle volume (gcmusclechest).", values_morph_pct, get_mchest, set_mchest);
-    sdk::register_choice(g3, "vi_body.mbiceps", "Biceps Muscle", "Upper arm biceps volume (gcmusclebiceps).", values_morph_pct, get_mbiceps, set_mbiceps);
-    sdk::register_choice(g3, "vi_body.mshoulders", "Shoulders Muscle", "Deltoid & shoulder width (gcmuscleshoulder).", values_morph_pct, get_mshoulders, set_mshoulders);
-    sdk::register_choice(g3, "vi_body.wbelly", "Waist / Belly Weight", "Midriff & belly fullness (negative = slimmer waist).", values_morph_pct, get_wbelly, set_wbelly);
-    sdk::register_choice(g3, "vi_body.wmuffin", "Love Handles / Muffin", "Side waist fullness (negative = tighter hourglass).", values_morph_pct, get_wmuffin, set_wmuffin);
-    sdk::register_choice(g3, "vi_body.whip", "Hip Fullness", "Soft hip curve fullness (gcweighthip).", values_morph_pct, get_whip, set_whip);
-    sdk::register_choice(g3, "vi_body.wthigh", "Thigh Fullness", "Thick soft thighs (gcweightthigh).", values_morph_pct, get_wthigh, set_wthigh);
-    sdk::register_choice(g3, "vi_body.wcalf", "Calf Fullness", "Lower-leg calf fullness & thickness (gcweightcalf).", values_morph_pct, get_wcalf, set_wcalf);
-    sdk::register_choice(g3, "vi_body.wbutt", "Butt Softness", "Plush glute volume (gcweightbutt).", values_morph_pct, get_wbutt, set_wbutt);
-    sdk::register_choice(g3, "vi_body.wchest", "Chest Fullness", "Soft chest & bust weight (gcweightchest).", values_morph_pct, get_wchest, set_wchest);
-    sdk::register_choice(g3, "vi_body.waistb", "Waist Hyper Bone", "Multiplicative BM_Stomach bone scale (100% = stock).", values_bone_pct, get_waist_bone, set_waist_bone);
-    sdk::register_choice(g3, "vi_body.thighb", "Thigh Hyper Bone", "Multiplicative BM_L/R_Thigh bone scale (100% = stock).", values_bone_pct, get_thigh_bone, set_thigh_bone);
-    sdk::register_choice(g3, "vi_body.calfb", "Calf Hyper Bone", "Multiplicative BM_L/R_Calf radial bone scale (100% = stock).", values_bone_pct, get_calf_bone, set_calf_bone);
+    let g3 = "身材：腹肌与曲线";
+    sdk::register_choice(g3, "vi_body.mabs", "腹部 / 腹肌", "雕刻腹肌与核心线条（gcmusclebelly）。", values_morph_pct, get_mabs, set_mabs);
+    sdk::register_choice(g3, "vi_body.mglutes", "臀部肌肉", "健美上翘的臀部肌肉（gcmusclebutt）。", values_morph_pct, get_mglutes, set_mglutes);
+    sdk::register_choice(g3, "vi_body.mquads", "大腿 / 股四头肌", "健美的大腿与股四头肌线条（gcmusclethigh）。", values_morph_pct, get_mquads, set_mquads);
+    sdk::register_choice(g3, "vi_body.mcalves", "小腿肌肉", "健美的小腿肌肉线条（gcmusclecalf）。", values_morph_pct, get_mcalves, set_mcalves);
+    sdk::register_choice(g3, "vi_body.mchest", "胸部 / 胸肌", "上胸 / 胸肌体积（gcmusclechest）。", values_morph_pct, get_mchest, set_mchest);
+    sdk::register_choice(g3, "vi_body.mbiceps", "肱二头肌", "上臂肱二头肌体积（gcmusclebiceps）。", values_morph_pct, get_mbiceps, set_mbiceps);
+    sdk::register_choice(g3, "vi_body.mshoulders", "肩部肌肉", "三角肌与肩宽（gcmuscleshoulder）。", values_morph_pct, get_mshoulders, set_mshoulders);
+    sdk::register_choice(g3, "vi_body.wbelly", "腰部 / 腹部脂肪", "腰腹与腹部饱满度（负值 = 腰更细）。", values_morph_pct, get_wbelly, set_wbelly);
+    sdk::register_choice(g3, "vi_body.wmuffin", "腰侧赘肉", "侧腰饱满度（负值 = 沙漏更紧致）。", values_morph_pct, get_wmuffin, set_wmuffin);
+    sdk::register_choice(g3, "vi_body.whip", "臀部饱满度", "柔和的臀部曲线饱满度（gcweighthip）。", values_morph_pct, get_whip, set_whip);
+    sdk::register_choice(g3, "vi_body.wthigh", "大腿饱满度", "丰腴柔润的大腿（gcweightthigh）。", values_morph_pct, get_wthigh, set_wthigh);
+    sdk::register_choice(g3, "vi_body.wcalf", "小腿饱满度", "小腿的饱满度与粗细（gcweightcalf）。", values_morph_pct, get_wcalf, set_wcalf);
+    sdk::register_choice(g3, "vi_body.wbutt", "臀部柔软度", "丰满的臀部体积（gcweightbutt）。", values_morph_pct, get_wbutt, set_wbutt);
+    sdk::register_choice(g3, "vi_body.wchest", "胸部饱满度", "柔和的胸部与罩杯厚度（gcweightchest）。", values_morph_pct, get_wchest, set_wchest);
+    sdk::register_choice(g3, "vi_body.waistb", "腰部超级骨骼", "BM_Stomach 骨骼缩放乘法系数（100% = 原版）。", values_bone_pct, get_waist_bone, set_waist_bone);
+    sdk::register_choice(g3, "vi_body.thighb", "大腿超级骨骼", "BM_L/R_Thigh 骨骼缩放乘法系数（100% = 原版）。", values_bone_pct, get_thigh_bone, set_thigh_bone);
+    sdk::register_choice(g3, "vi_body.calfb", "小腿超级骨骼", "BM_L/R_Calf 径向骨骼缩放乘法系数（100% = 原版）。", values_bone_pct, get_calf_bone, set_calf_bone);
 
     // Tab 4: Jason Male Anatomy
-    let g4 = "Body: Jason Anatomy";
-    sdk::register_choice(g4, "vi_body.plen", "Jason Dick Length", "Multiplicative MH_C_Penis shaft length (composes on top of VISF).", values_bone_pct, get_penis_len, set_penis_len);
-    sdk::register_choice(g4, "vi_body.pgirth", "Jason Dick Girth", "Multiplicative MH_C_Penis girth / thickness.", values_bone_pct, get_penis_girth, set_penis_girth);
-    sdk::register_choice(g4, "vi_body.phead", "Jason Glans / Head Size", "Multiplicative MH_C_PenisHead scale.", values_bone_pct, get_penis_head, set_penis_head);
-    sdk::register_choice(g4, "vi_body.scrot", "Jason Scrotum / Balls", "Multiplicative MH_C_Scrotum & testicles scale.", values_bone_pct, get_scrotum, set_scrotum);
+    let g4 = "身材：Jason 解剖";
+    sdk::register_choice(g4, "vi_body.plen", "Jason 阴茎长度", "MH_C_Penis 杆部长度乘法系数（叠加在 VISF 之上）。", values_bone_pct, get_penis_len, set_penis_len);
+    sdk::register_choice(g4, "vi_body.pgirth", "Jason 阴茎粗度", "MH_C_Penis 粗细 / 厚度的乘法系数。", values_bone_pct, get_penis_girth, set_penis_girth);
+    sdk::register_choice(g4, "vi_body.phead", "Jason 龟头大小", "MH_C_PenisHead 缩放乘法系数。", values_bone_pct, get_penis_head, set_penis_head);
+    sdk::register_choice(g4, "vi_body.scrot", "Jason 阴囊 / 睾丸", "MH_C_Scrotum 与睾丸的缩放乘法系数。", values_bone_pct, get_scrotum, set_scrotum);
 
     // Tab 5: Skin Details & Body Hair (Cellulite, Stretchmarks, Tanlines, Pubic & Armpit Hair)
-    let g5 = "Body: Skin & Hair";
-    sdk::register_choice(g5, "vi_body.cellulite", "Cellulite", "Native lower-body cellulite normal-map dimpling (0-100%).", values_unit_pct, get_cellulite, set_cellulite);
-    sdk::register_choice(g5, "vi_body.stretch_style", "Stretchmark Area", "Native pure-normal stretchmarks on hips/thighs, butt, or full body.", values_stretch_style, get_stretch_style, set_stretch_style);
-    sdk::register_choice(g5, "vi_body.stretch_amt", "Stretchmarks Strength", "Stretchmark normal-map intensity (0-100%).", values_unit_pct, get_stretch_amt, set_stretch_amt);
-    sdk::register_choice(g5, "vi_body.tan_style", "Tanlines Style", "Native chromophore tanline / sunburn silhouette (Bikini, Halter, Tank & Shorts, Crop, Sunburn).", values_tan_style, get_tan_style, set_tan_style);
-    sdk::register_choice(g5, "vi_body.tan_amt", "Tanlines Strength", "Tanline / sunburn intensity (0-100%).", values_unit_pct, get_tan_amt, set_tan_amt);
-    sdk::register_choice(g5, "vi_body.body_sweat", "Body Sweat", "Native the Xbox title glistening sweat & anatomical Mode 9 sweat sheen (0-100%, updates live).", values_unit_pct, get_body_sweat, set_body_sweat);
-    sdk::register_choice(g5, "vi_body.body_oil", "Body Oil", "Native the Xbox title Mode 7 glossy body oil film across torso, arms, legs & light neck/face blend (0-100%, skin only).", values_unit_pct, get_body_oil, set_body_oil);
-    sdk::register_choice(g5, "vi_body.facepaint_style", "Facepaint Style", "Native the Xbox title head decoration facepaint (renders cleanly under all native makeup across all 15 styles).", values_facepaint_style, get_facepaint_style, set_facepaint_style);
-    sdk::register_choice(g5, "vi_body.facepaint_color", "Facepaint Color", "Live RGB tint override for facepaint (Default, White, Porcelain, Black, Red, Pink, Gold, Green, Cyan, Blue, Purple, Silver).", values_facepaint_color, get_facepaint_color, set_facepaint_color);
-    sdk::register_choice(g5, "vi_body.facepaint_finish", "Facepaint Finish", "Smooth cosmetic surface finish for facepaint (Glossy, Wet Gloss, Satin, Matte — zero powdery grain).", values_facepaint_finish, get_facepaint_finish, set_facepaint_finish);
-    sdk::register_choice(g5, "vi_body.facepaint_opacity", "Facepaint Opacity", "Native facepaint opacity (0-100%).", values_unit_pct, get_facepaint_opacity, set_facepaint_opacity);
-    sdk::register_choice(g5, "vi_body.pubic_style", "Pubic Hair Style", "Native 3D strand pubic hair density (Default, Shaved, Light, Natural, Full Bush).", values_pubic_style, get_pubic_style, set_pubic_style);
-    sdk::register_choice(g5, "vi_body.pubic_color", "Pubic Hair Color", "native in-game hair colour set override for pubic hair.", values_hair_color, get_pubic_color, set_pubic_color);
-    sdk::register_choice(g5, "vi_body.armpit_style", "Armpit Hair Style", "Native 3D strand armpit hair density (Default, Shaved, Stubble, Light, Regular, Thick).", values_armpit_style, get_armpit_style, set_armpit_style);
-    sdk::register_choice(g5, "vi_body.armpit_color", "Armpit Hair Color", "native in-game hair colour set override for armpit hair.", values_hair_color, get_armpit_color, set_armpit_color);
-    sdk::register_choice(g5, "vi_body.chest_hair", "Jason Chest Hair", "Show or hide Jason's 3D chest hair independently of arm hair.", values_body_hair_toggle, get_chest_hair_toggle, set_chest_hair_toggle);
-    sdk::register_choice(g5, "vi_body.arm_hair", "Jason Arm Hair", "Show or hide Jason's 3D arm hair independently of chest hair.", values_body_hair_toggle, get_arm_hair_toggle, set_arm_hair_toggle);
+    let g5 = "身材：皮肤与体毛";
+    sdk::register_choice(g5, "vi_body.cellulite", "橘皮组织", "原生下半身橘皮组织法线凹凸（0-100%）。", values_unit_pct, get_cellulite, set_cellulite);
+    sdk::register_choice(g5, "vi_body.stretch_style", "生长纹区域", "原生纯法线生长纹，可选臀胯与大腿、臀部或全身。", values_stretch_style, get_stretch_style, set_stretch_style);
+    sdk::register_choice(g5, "vi_body.stretch_amt", "生长纹强度", "生长纹法线强度（0-100%）。", values_unit_pct, get_stretch_amt, set_stretch_amt);
+    sdk::register_choice(g5, "vi_body.tan_style", "晒痕样式", "原生发色团晒痕 / 晒伤轮廓（比基尼、吊带、背心与短裤、露脐、晒伤）。", values_tan_style, get_tan_style, set_tan_style);
+    sdk::register_choice(g5, "vi_body.tan_amt", "晒痕强度", "晒痕 / 晒伤强度（0-100%）。", values_unit_pct, get_tan_amt, set_tan_amt);
+    sdk::register_choice(g5, "vi_body.body_sweat", "身体汗液", "原版游戏的闪亮汗液与解剖 Mode 9 汗泽（0-100%，实时更新）。", values_unit_pct, get_body_sweat, set_body_sweat);
+    sdk::register_choice(g5, "vi_body.body_oil", "身体油光", "原版游戏 Mode 7 光泽身体油膜，覆盖躯干、手臂、腿部并轻微过渡颈部/面部（0-100%，仅皮肤）。", values_unit_pct, get_body_oil, set_body_oil);
+    sdk::register_choice(g5, "vi_body.facepaint_style", "面绘样式", "原版游戏头部装饰面绘（全部 15 种样式，都能干净渲染于所有原生妆容之下）。", values_facepaint_style, get_facepaint_style, set_facepaint_style);
+    sdk::register_choice(g5, "vi_body.facepaint_color", "面绘颜色", "面绘的实时 RGB 色调覆盖（默认、白、瓷白、黑、红、粉、金、绿、青、蓝、紫、银）。", values_facepaint_color, get_facepaint_color, set_facepaint_color);
+    sdk::register_choice(g5, "vi_body.facepaint_finish", "面绘质感", "面绘的平滑化妆品表面质感（亮面、湿亮、缎面、哑光 —— 无粉末颗粒）。", values_facepaint_finish, get_facepaint_finish, set_facepaint_finish);
+    sdk::register_choice(g5, "vi_body.facepaint_opacity", "面绘不透明度", "原生面绘不透明度（0-100%）。", values_unit_pct, get_facepaint_opacity, set_facepaint_opacity);
+    sdk::register_choice(g5, "vi_body.pubic_style", "阴毛样式", "原生 3D 毛发丝阴毛密度（默认、剃净、稀疏、自然、浓密）。", values_pubic_style, get_pubic_style, set_pubic_style);
+    sdk::register_choice(g5, "vi_body.pubic_color", "阴毛颜色", "阴毛使用游戏内原生发色组覆盖。", values_hair_color, get_pubic_color, set_pubic_color);
+    sdk::register_choice(g5, "vi_body.armpit_style", "腋毛样式", "原生 3D 毛发丝腋毛密度（默认、剃净、胡茬、稀疏、普通、浓密）。", values_armpit_style, get_armpit_style, set_armpit_style);
+    sdk::register_choice(g5, "vi_body.armpit_color", "腋毛颜色", "腋毛使用游戏内原生发色组覆盖。", values_hair_color, get_armpit_color, set_armpit_color);
+    sdk::register_choice(g5, "vi_body.chest_hair", "Jason 胸毛", "独立于手臂毛发显示或隐藏 Jason 的 3D 胸毛。", values_body_hair_toggle, get_chest_hair_toggle, set_chest_hair_toggle);
+    sdk::register_choice(g5, "vi_body.arm_hair", "Jason 手臂毛发", "独立于胸毛显示或隐藏 Jason 的 3D 手臂毛发。", values_body_hair_toggle, get_arm_hair_toggle, set_arm_hair_toggle);
 
     // Tab 6: VI OBody (Real-Time NPC Switcher & Optional World Auto-Distribution)
-    let g6 = "OBody: NPC Switcher";
-    sdk::register_switch(g6, "vi_body.obody.on", "Enable OBody NPC Switcher", "Stare at any female NPC and press your keybind to open the native CBBE preset list window.", get_obody_enabled, set_obody_enabled);
-    sdk::register_choice(g6, "vi_body.obody.kb", "Keyboard Keybind", "Key to open the live OBody preset list while staring at an NPC (default: O).", values_obody_kb, get_obody_kb, set_obody_kb);
-    sdk::register_choice(g6, "vi_body.obody.pad", "Controller Combo", "Controller button combo to open OBody live (default: LB + D-Pad Down).", values_obody_pad, get_obody_pad, set_obody_pad);
-    sdk::register_switch(g6, "vi_body.obody.hold", "Hold Targeted NPC Still", "Pause the targeted NPC's walking while you browse CBBE presets so she stays in front of you.", get_obody_hold, set_obody_hold);
-    sdk::register_choice(g6, "vi_body.obody.range", "Max Stare Range", "Maximum distance in meters for staring at an NPC to target her.", values_obody_range, get_obody_range, set_obody_range);
-    sdk::register_switch(g6, "vi_body.obody.autodist", "World Auto-Distribution (Female NPCs)", "Optional OBody NG style random CBBE preset distribution across spawned female street & club NPCs.", get_obody_autodist, set_obody_autodist);
-    sdk::register_choice(g6, "vi_body.obody.clear", "Clear Saved NPC Models", "Step Right to clear all persistent 'Save Preset For This NPC Model' overrides.", values_obody_clear_models, get_obody_clear_models, set_obody_clear_models);
+    let g6 = "OBody：NPC 切换";
+    sdk::register_switch(g6, "vi_body.obody.on", "启用 OBody NPC 切换", "凝视任意女性 NPC 并按下按键绑定即可打开原生 CBBE 预设列表窗口。", get_obody_enabled, set_obody_enabled);
+    sdk::register_choice(g6, "vi_body.obody.kb", "键盘按键绑定", "凝视 NPC 时打开实时 OBody 预设列表的按键（默认：O）。", values_obody_kb, get_obody_kb, set_obody_kb);
+    sdk::register_choice(g6, "vi_body.obody.pad", "手柄组合键", "打开实时 OBody 的手柄按键组合（默认：LB + 方向键下）。", values_obody_pad, get_obody_pad, set_obody_pad);
+    sdk::register_switch(g6, "vi_body.obody.hold", "固定目标 NPC 不动", "浏览 CBBE 预设期间暂停目标 NPC 的走动，让她留在你面前。", get_obody_hold, set_obody_hold);
+    sdk::register_choice(g6, "vi_body.obody.range", "最大凝视距离", "凝视 NPC 以锁定她的最大距离（米）。", values_obody_range, get_obody_range, set_obody_range);
+    sdk::register_switch(g6, "vi_body.obody.autodist", "世界自动分配（女性 NPC）", "可选的 OBody NG 风格随机 CBBE 预设分配，作用于生成的女性街头与俱乐部 NPC。", get_obody_autodist, set_obody_autodist);
+    sdk::register_choice(g6, "vi_body.obody.clear", "清除已保存的 NPC 模型", "向右切换以清除所有持久化的“为此 NPC 模型保存预设”覆盖。", values_obody_clear_models, get_obody_clear_models, set_obody_clear_models);
 
     tracing::info!("vi_body: registered 6 native Pause Menu > Mod Settings tabs (incl. Skin & Hair + OBody)");
 }

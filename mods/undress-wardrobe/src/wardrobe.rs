@@ -317,7 +317,7 @@ struct Entry {
 const MV_CATALOG: &[Entry] = &[
     // --- Mandy's Bikini & mix-and-match ---
     Entry {
-        label: c"Mandy's Bikini",
+        label: c"Mandy 的比基尼",
         pack: 1,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -329,14 +329,14 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Mandy's Bikini Top",
+        label: c"Mandy 的比基尼上衣",
         pack: 1,
         strip_slots: BRA_PIECE_STRIP,
         topless: false,
         pieces: &[(0x662d_9bf7, SLOT_BRAS)],
     },
     Entry {
-        label: c"Mandy's Bikini Bottom",
+        label: c"Mandy 的比基尼下装",
         pack: 1,
         strip_slots: UNDIES_PIECE_STRIP,
         topless: false,
@@ -344,7 +344,7 @@ const MV_CATALOG: &[Entry] = &[
     },
     // --- Vicki's Bikinis, Fishnets & mix-and-match ---
     Entry {
-        label: c"Vicki's G-String Bikini",
+        label: c"Vicki 的丁字比基尼",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -357,7 +357,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki's Fishnet Bikini",
+        label: c"Vicki 的渔网比基尼",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -371,7 +371,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki's Bikini & Hotpants",
+        label: c"Vicki 的比基尼配热裤",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -384,7 +384,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki's Fishnet Stockings",
+        label: c"Vicki 的渔网长袜",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: true,
@@ -397,7 +397,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki's Corset & X-Pasties",
+        label: c"Vicki 的束胸与 X 形胸贴",
         pack: 3,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -411,49 +411,49 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki's X-Pasties (Tape)",
+        label: c"Vicki 的 X 形胸贴 (胶带)",
         pack: 3,
         strip_slots: TAPE_PIECE_STRIP,
         topless: false,
         pieces: &[(0xfe94_1ccf, SLOT_TAPES)],
     },
     Entry {
-        label: c"Vicki's Black Corset",
+        label: c"Vicki 的黑色束胸",
         pack: 3,
         strip_slots: CORSET_PIECE_STRIP,
         topless: false,
         pieces: &[(0x8445_3f32, SLOT_BRAS)],
     },
     Entry {
-        label: c"Vicki's G-String Bikini Top",
+        label: c"Vicki 的丁字比基尼上衣",
         pack: 2,
         strip_slots: BRA_PIECE_STRIP,
         topless: false,
         pieces: &[(0x4a3a_9b7b, SLOT_BRAS)],
     },
     Entry {
-        label: c"Vicki's G-String",
+        label: c"Vicki 的丁字裤",
         pack: 2,
         strip_slots: UNDIES_PIECE_STRIP,
         topless: false,
         pieces: &[(0xd4eb_5470, SLOT_UNDIES)],
     },
     Entry {
-        label: c"Vicki's Fishnet Top",
+        label: c"Vicki 的渔网上衣",
         pack: 2,
         strip_slots: TOP_OUTER_SLOTS,
         topless: false,
         pieces: &[(0x11a1_bdcf, SLOT_BASETOPS)],
     },
     Entry {
-        label: c"Vicki's Fishnet Stockings (Bottom)",
+        label: c"Vicki 的渔网长袜 (下装)",
         pack: 2,
         strip_slots: BASEBOTTOM_PIECE_STRIP,
         topless: false,
         pieces: &[(0x18b3_299a, SLOT_BASEBOTTOMS)],
     },
     Entry {
-        label: c"Vicki's Hotpants",
+        label: c"Vicki 的热裤",
         pack: 2,
         strip_slots: SHORTS_PIECE_STRIP,
         topless: false,
@@ -461,7 +461,7 @@ const MV_CATALOG: &[Entry] = &[
     },
     // --- Mandy's Outfits ---
     Entry {
-        label: c"Mandy - Tank & Jean Shorts",
+        label: c"Mandy - 背心配牛仔短裤",
         pack: 1,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -476,7 +476,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Mandy - Track Shorts & Tank",
+        label: c"Mandy - 运动短裤配背心",
         pack: 1,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -487,7 +487,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Mandy - Crop Tee & Leggings",
+        label: c"Mandy - 露脐 T 恤配紧身裤",
         pack: 1,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -500,7 +500,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Mandy - Cropped Tank & Shades",
+        label: c"Mandy - 露脐背心配墨镜",
         pack: 1,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -514,7 +514,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Mandy - Zip Hoodie & Shorts",
+        label: c"Mandy - 拉链连帽衫配短裤",
         pack: 1,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -526,7 +526,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Mandy - Cropped Tank & Denim",
+        label: c"Mandy - 露脐背心配牛仔",
         pack: 1,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -539,7 +539,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Mandy - Bikini Top & Shorts",
+        label: c"Mandy - 比基尼上衣配短裤",
         pack: 1,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -553,7 +553,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Mandy - Crop Tee & Denim Shorts",
+        label: c"Mandy - 露脐 T 恤配牛仔短裤",
         pack: 1,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -567,7 +567,7 @@ const MV_CATALOG: &[Entry] = &[
     },
     // --- Vicki's Outfits ---
     Entry {
-        label: c"Vicki - Cropped Tank & Shades",
+        label: c"Vicki - 露脐背心配墨镜",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -581,7 +581,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki - Tied Shirt & Boots",
+        label: c"Vicki - 系结衬衫配靴子",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -596,7 +596,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki - Cropped Tank & Boots",
+        label: c"Vicki - 露脐背心配靴子",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -610,7 +610,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki - Casual Tank & Sneakers",
+        label: c"Vicki - 休闲背心配运动鞋",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -623,7 +623,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki - Jeans & Bandana",
+        label: c"Vicki - 牛仔裤配头巾",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -637,7 +637,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki - Aviators & Logger Boots",
+        label: c"Vicki - 飞行员墨镜配工装靴",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -649,7 +649,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki - Sports Tank & Chinos",
+        label: c"Vicki - 运动背心配休闲裤",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -663,7 +663,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki - Loose Tank & Boots",
+        label: c"Vicki - 宽松背心配靴子",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -676,7 +676,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki - Casual Tank & Chinos",
+        label: c"Vicki - 休闲背心配休闲裤",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -689,7 +689,7 @@ const MV_CATALOG: &[Entry] = &[
         ],
     },
     Entry {
-        label: c"Vicki - Bandana & Jean Shorts",
+        label: c"Vicki - 头巾配牛仔短裤",
         pack: 2,
         strip_slots: FULL_OUTFIT_STRIP,
         topless: false,
@@ -3136,7 +3136,7 @@ pub fn install(base: usize) {
     }
 
     // Register custom localized labels for the tab and all 30 entries.
-    bbc_mods::pause_entries::set_label(TXT_TAB_MV, Some(c"Mandy and Vicki"));
+    bbc_mods::pause_entries::set_label(TXT_TAB_MV, Some(c"Mandy 与 Vicki"));
     for (i, entry) in MV_CATALOG.iter().enumerate() {
         bbc_mods::pause_entries::set_label(TXT_ITEM_BASE + i as u32, Some(entry.label));
     }
@@ -3163,10 +3163,10 @@ pub fn install(base: usize) {
         return;
     }
     bbc_mods::switches::register(bbc_mods::switches::Switch {
-        group: "Undress",
+        group: "脱衣",
         key: "wardrobe.mv_tab",
-        label: "Mandy & Vicki Wardrobe Tab",
-        help: "Adds a 'Mandy and Vicki' mix-and-match tab with 33 outfits & pieces to Lucia/Mandy/Vicki's safehouse wardrobe.",
+        label: "Mandy 与 Vicki 衣柜分页",
+        help: "为 Lucia / Mandy / Vicki 的安全屋衣柜添加「Mandy 与 Vicki」自由搭配分页，内含 33 套服装与单品。",
         get: || MV_TAB_ON.load(Ordering::Relaxed),
         set: |on| {
             MV_TAB_ON.store(on, Ordering::Relaxed);

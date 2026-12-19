@@ -14,90 +14,90 @@ const el = (tag, cls, text) => {
 
 const VISF_KEYBIND_GROUPS = [
   {
-    title: "Mandy Hangout & Bootycall Prompts",
+    title: "Mandy 约会与邀约提示",
     items: [
-      ["spend_time", "Spend Time With Mandy (Initiate)"],
-      ["send_home", "Send Mandy Home (Dismiss)"],
-      ["open_modal", "Open Choice Dialog"],
-      ["quick_start", "Quick Start / Replay"],
-      ["end_scene", "End Scene"],
+      ["spend_time", "与 Mandy 共度时光（发起）"],
+      ["send_home", "送 Mandy 回家（离开）"],
+      ["open_modal", "打开选项对话框"],
+      ["quick_start", "快速开始 / 重播"],
+      ["end_scene", "结束场景"],
     ],
   },
   {
-    title: "Scene Controls",
+    title: "场景控制",
     items: [
-      ["next_stage", "Next Stage"],
-      ["prev_stage", "Previous Stage"],
-      ["next_pack", "Next Animation Pack"],
-      ["prev_pack", "Previous Animation Pack"],
-      ["speed_up", "Speed Up"],
-      ["speed_down", "Speed Down"],
-      ["cycle_camera", "Cycle Camera"],
-      ["cycle_outfit", "Cycle Outfit"],
+      ["next_stage", "下一阶段"],
+      ["prev_stage", "上一阶段"],
+      ["next_pack", "下一个动画包"],
+      ["prev_pack", "上一个动画包"],
+      ["speed_up", "加速"],
+      ["speed_down", "减速"],
+      ["cycle_camera", "切换镜头"],
+      ["cycle_outfit", "切换服装"],
     ],
   },
   {
-    title: "Positioning & Erection",
+    title: "位置调整与勃起",
     items: [
-      ["kb_move_mod", "Hold to Move / Lift / Rotate Scene (WASD + Mouse)"],
-      ["nudge_target", "Cycle Move Target"],
-      ["nudge_forward", "Move Forward"],
-      ["nudge_back", "Move Back"],
-      ["nudge_left", "Move Left"],
-      ["nudge_right", "Move Right"],
-      ["nudge_up", "Move Up"],
-      ["nudge_down", "Move Down"],
-      ["nudge_rot_left", "Rotate Left"],
-      ["nudge_rot_right", "Rotate Right"],
-      ["nudge_reset", "Reset Position"],
-      ["erect_up", "Erection Angle Up"],
-      ["erect_down", "Erection Angle Down"],
+      ["kb_move_mod", "按住以移动 / 抬起 / 旋转场景（WASD + 鼠标）"],
+      ["nudge_target", "切换移动目标"],
+      ["nudge_forward", "向前移动"],
+      ["nudge_back", "向后移动"],
+      ["nudge_left", "向左移动"],
+      ["nudge_right", "向右移动"],
+      ["nudge_up", "向上移动"],
+      ["nudge_down", "向下移动"],
+      ["nudge_rot_left", "向左旋转"],
+      ["nudge_rot_right", "向右旋转"],
+      ["nudge_reset", "重置位置"],
+      ["erect_up", "勃起角度上调"],
+      ["erect_down", "勃起角度下调"],
     ],
   },
   {
-    title: "Orbit Camera (Keyboard)",
+    title: "环绕镜头（键盘）",
     items: [
-      ["cam_yaw_left", "Orbit Left"],
-      ["cam_yaw_right", "Orbit Right"],
-      ["cam_pitch_up", "Orbit Up"],
-      ["cam_pitch_down", "Orbit Down"],
-      ["cam_zoom_in", "Zoom In"],
-      ["cam_zoom_out", "Zoom Out"],
+      ["cam_yaw_left", "向左环绕"],
+      ["cam_yaw_right", "向右环绕"],
+      ["cam_pitch_up", "向上环绕"],
+      ["cam_pitch_down", "向下环绕"],
+      ["cam_zoom_in", "放大"],
+      ["cam_zoom_out", "缩小"],
     ],
   },
 ];
 
 const VISF_PADBIND_GROUPS = [
   {
-    title: "Mandy Hangout & Bootycall (Controller)",
+    title: "Mandy 约会与邀约（手柄）",
     items: [
-      ["pad_spend_time", "Spend Time With Mandy (Initiate)"],
-      ["pad_send_home", "Send Mandy Home (Dismiss)"],
-      ["pad_open_modal", "Open Choice Dialog"],
-      ["pad_quick_start", "Quick Start / Replay"],
-      ["pad_end_scene", "End Scene"],
+      ["pad_spend_time", "与 Mandy 共度时光（发起）"],
+      ["pad_send_home", "送 Mandy 回家（离开）"],
+      ["pad_open_modal", "打开选项对话框"],
+      ["pad_quick_start", "快速开始 / 重播"],
+      ["pad_end_scene", "结束场景"],
     ],
   },
   {
-    title: "Scene Controls (Controller)",
+    title: "场景控制（手柄）",
     items: [
-      ["pad_next_stage", "Next Stage"],
-      ["pad_prev_stage", "Previous Stage"],
-      ["pad_next_pack", "Next Animation Pack"],
-      ["pad_prev_pack", "Previous Animation Pack"],
-      ["pad_speed_up", "Speed Up"],
-      ["pad_speed_down", "Speed Down"],
-      ["pad_cycle_camera", "Cycle Camera"],
-      ["pad_cycle_outfit", "Cycle Outfit"],
+      ["pad_next_stage", "下一阶段"],
+      ["pad_prev_stage", "上一阶段"],
+      ["pad_next_pack", "下一个动画包"],
+      ["pad_prev_pack", "上一个动画包"],
+      ["pad_speed_up", "加速"],
+      ["pad_speed_down", "减速"],
+      ["pad_cycle_camera", "切换镜头"],
+      ["pad_cycle_outfit", "切换服装"],
     ],
   },
   {
-    title: "Positioning & Erection (Controller)",
+    title: "位置调整与勃起（手柄）",
     items: [
-      ["pad_move_mod", "Hold to Move / Lift / Rotate Scene"],
-      ["pad_reset_pos", "Reset Scene Position"],
-      ["pad_erect_up", "Erection Angle Up"],
-      ["pad_erect_down", "Erection Angle Down"],
+      ["pad_move_mod", "按住以移动 / 抬起 / 旋转场景"],
+      ["pad_reset_pos", "重置场景位置"],
+      ["pad_erect_up", "勃起角度上调"],
+      ["pad_erect_down", "勃起角度下调"],
     ],
   },
 ];
@@ -151,7 +151,7 @@ async function commitKeyBind(act, val) {
   kbCapSuppressUntil = performance.now() + 200;
   try {
     S = await call("set_visf_keybind", { action: act, value: val });
-    toast(`KB+M bound ${act} → ${val}`, true);
+    toast(`键鼠已绑定 ${act} → ${val}`, true);
   } catch { /* toast shown */ }
   render();
 }
@@ -311,8 +311,8 @@ function confirmBox(title, text, yes, no) {
   return new Promise((resolve) => {
     $("modal-title").textContent = title;
     $("modal-text").textContent = text;
-    $("modal-yes").textContent = yes || "OK";
-    $("modal-no").textContent = no || "Cancel";
+    $("modal-yes").textContent = yes || "确定";
+    $("modal-no").textContent = no || "取消";
     $("modal").hidden = false;
     const done = (v) => { $("modal").hidden = true; $("modal-yes").onclick = $("modal-no").onclick = null; confirmBox.open = null; resolve(v); };
     $("modal-yes").onclick = () => done(true);
@@ -349,18 +349,18 @@ function renderPesterWarning(noticeEl, onVisfCard) {
   const txt = el(
     "span",
     "notice-text clickable",
-    "Pester & Fappages UI Art Patch isn't applied yet — Pester will show placeholder cards & icons until patched."
+    "Pester 与 Fappages 界面美术补丁尚未应用 —— 打补丁之前，Pester 只会显示占位的卡片和图标。"
   );
-  txt.title = "Click to jump to VISF → Pester & Fappages UI Art Patch";
+  txt.title = "点击跳转到 VISF → Pester 与 Fappages 界面美术补丁";
   txt.onclick = goToVisfTab;
   const actions = el("div", "notice-actions");
   if (!onVisfCard) {
-    const goBtn = el("button", null, "Open VISF");
+    const goBtn = el("button", null, "打开 VISF");
     goBtn.disabled = busy;
     goBtn.onclick = goToVisfTab;
     actions.append(goBtn);
   }
-  const applyBtn = el("button", "primary", busy ? "Patching…" : "Apply Now");
+  const applyBtn = el("button", "primary", busy ? "正在打补丁…" : "立即应用");
   applyBtn.disabled = busy || S.running || (S.pester_patch && S.pester_patch.state === "unknown");
   applyBtn.onclick = () => applyPesterPatch(true);
   actions.append(applyBtn);
@@ -382,11 +382,11 @@ function labelOf(key) {
 }
 
 function modValue(m) {
-  if (m.always_on) return S.installed ? { text: "Included", on: true } : { text: "Not installed", on: false };
+  if (m.always_on) return S.installed ? { text: "已包含", on: true } : { text: "未安装", on: false };
   const n = m.switches.filter((s) => switchOn(s.key, s.default_on)).length;
-  if (n === 0) return { text: "Off", on: false };
-  if (n === m.switches.length) return { text: "On", on: true };
-  return { text: `${n} of ${m.switches.length} on`, on: true };
+  if (n === 0) return { text: "关", on: false };
+  if (n === m.switches.length) return { text: "开", on: true };
+  return { text: `已开启 ${n}/${m.switches.length}`, on: true };
 }
 
 // ------------------------------------------------------------------ render
@@ -406,20 +406,20 @@ function render() {
 function renderChip() {
   const c = $("chip");
   c.replaceChildren();
-  if (!S.root) { c.className = "chip bad"; c.append("Launcher folder not picked"); return; }
+  if (!S.root) { c.className = "chip bad"; c.append("未选择启动器文件夹"); return; }
   const fam = S.launcher && S.launcher.family && S.launcher.family !== "Other" ? S.launcher.family + " · " : "";
-  if (S.legacy_compiled_exe) { c.className = "chip warn"; c.append(fam, "Needs stock ", el("b", null, "larp.exe")); return; }
-  const modeTag = S.install_mode === "universal" ? " (Universal)" : "";
-  if (S.installed && S.up_to_date) { c.className = "chip ok"; c.append(fam, "Mod support ", el("b", null, "v" + S.installed + modeTag)); return; }
-  if (S.installed) { c.className = "chip warn"; c.append(fam, "Update ready ", el("b", null, "v" + S.catalog.version)); return; }
-  c.className = "chip bad"; c.append(fam, "Mod support not installed");
+  if (S.legacy_compiled_exe) { c.className = "chip warn"; c.append(fam, "需要原版 ", el("b", null, "larp.exe")); return; }
+  const modeTag = S.install_mode === "universal" ? "（通用版）" : "";
+  if (S.installed && S.up_to_date) { c.className = "chip ok"; c.append(fam, "模组支持 ", el("b", null, "v" + S.installed + modeTag)); return; }
+  if (S.installed) { c.className = "chip warn"; c.append(fam, "可更新 ", el("b", null, "v" + S.catalog.version)); return; }
+  c.className = "chip bad"; c.append(fam, "模组支持未安装");
 }
 
 function renderPlay() {
   const p = $("btn-play");
   p.classList.toggle("running", !!S.running);
   const isVodkaGui = S.launcher && S.launcher.family === "VODKA" && S.start && S.start.toLowerCase() === "vodka-launcher.exe";
-  p.firstElementChild.textContent = S.running ? "Running" : (isVodkaGui ? "Open VODKA" : "Play");
+  p.firstElementChild.textContent = S.running ? "运行中" : (isVodkaGui ? "打开 VODKA" : "启动游戏");
   p.disabled = !S.root || !S.start || S.running || busy;
 }
 
@@ -429,34 +429,34 @@ function renderMods() {
   notice.hidden = true;
   const goInstall = (label) => { const b = el("button", null, label); b.onclick = () => setTab("install"); return b; };
   if (!S.root) {
-    notice.append(el("span", null, "First, show the manager where your launcher is."), goInstall("Set up"));
+    notice.append(el("span", null, "首先，请告诉管理器你的启动器在哪里。"), goInstall("去设置"));
     notice.hidden = false;
   } else if (S.legacy_compiled_exe) {
-    const fixBtn = el("button", null, "Install Stock LARP");
+    const fixBtn = el("button", null, "安装原版 LARP");
     fixBtn.onclick = () => installStockLarp();
     notice.append(
-      el("span", null, "Your bin\\larp.exe has older compiled-in mods, which blocks new Universal mods (like Custom Radio). Swap in stock larp.exe (keeps mods, custom radios & saves):"),
+      el("span", null, "你的 bin\\larp.exe 内置了旧版编译进去的模组，会阻止新的通用模组（如自定义电台）加载。请换成原版 larp.exe（会保留模组、自定义电台和存档）："),
       fixBtn
     );
     notice.hidden = false;
   } else if (!S.installed) {
-    notice.append(el("span", null, "Mod support isn't installed yet, so these switches do nothing in game."), goInstall("Install"));
+    notice.append(el("span", null, "模组支持尚未安装，因此这些开关在游戏内不会生效。"), goInstall("安装"));
     notice.hidden = false;
   } else if (S.manager_update_available && S.catalog.manager) {
-    const u = el("button", null, `Update Manager to v${S.catalog.manager.version}`);
+    const u = el("button", null, `将管理器更新到 v${S.catalog.manager.version}`);
     u.onclick = updateManager;
-    notice.append(el("span", null, `BBC Mod Manager v${S.catalog.manager.version} is available.`), u);
+    notice.append(el("span", null, `BBC Mod Manager v${S.catalog.manager.version} 已发布。`), u);
     notice.hidden = false;
   } else if (S.installed && !S.up_to_date && !S.running && (!S.launcher || S.launcher.ok)) {
-    const u = el("button", null, `Update Mods to v${S.catalog.version}`);
+    const u = el("button", null, `将模组更新到 v${S.catalog.version}`);
     u.onclick = install;
     notice.append(
-      el("span", null, `Your installed mod files are outdated (missing newer mods/fixes). Update to v${S.catalog.version}:`),
+      el("span", null, `你已安装的模组文件已过期（缺少较新的模组/修复）。请更新到 v${S.catalog.version}：`),
       u
     );
     notice.hidden = false;
   } else if (S.running) {
-    notice.append(el("span", null, "The game is running. Change mods in the pause menu › Mod Settings, or close the game to change them here."));
+    notice.append(el("span", null, "游戏正在运行。请在暂停菜单 › 模组设置 中更改模组，或关闭游戏后在此更改。"));
     notice.hidden = false;
   } else if (needsPesterPatch()) {
     const curMod = modsWithSwitches()[Math.min(nav.mods.idx[0], Math.max(0, modsWithSwitches().length - 1))];
@@ -491,29 +491,29 @@ function renderMods() {
   d.replaceChildren();
   if (!m) return;
   const hero = el("div", "hero" + (m.always_on ? " menu" : ""));
-  hero.append(el("h1", null, m.name), el("div", "meta", `v${m.version}  ·  ${m.tag || "MOD"}`));
+  hero.append(el("h1", null, m.name), el("div", "meta", `v${m.version}  ·  ${m.tag || "模组"}`));
   d.append(hero, el("div", "desc", m.description));
   if (m.always_on) {
     d.append(el("div", "included", S.installed
-      ? "Included with mod support. Press ESC in game: you'll find it below Settings."
-      : "Comes with mod support: install it on the Install tab."));
+      ? "随模组支持一同提供。在游戏内按 ESC：你会在“设置”下方找到它。"
+      : "随模组支持一同提供：请在“安装”标签页中安装。"));
     return;
   }
-  d.append(el("div", "section-title", "Switches"));
+  d.append(el("div", "section-title", "开关"));
   const box = el("div", "switches changer");
   m.switches.forEach((s, j) => {
     const needsOff = s.needs && !switchOn(s.needs);
     const locked = S.running || !S.root;
     const r = el("div", "row" + (needsOff ? " disabled" : ""));
     r.append(el("span", "name", s.label));
-    if (needsOff) r.append(el("span", "needs", "Needs " + labelOf(s.needs)));
+    if (needsOff) r.append(el("span", "needs", "需要 " + labelOf(s.needs)));
     const on = switchOn(s.key, s.default_on);
-    r.append(el("span", "val" + (on ? " on" : ""), on ? "On" : "Off"));
+    r.append(el("span", "val" + (on ? " on" : ""), on ? "开" : "关"));
     const toggle = async (want) => {
       if (needsOff || locked) {
-        if (S.running) toast("Close the game first, or use the pause menu › Mod Settings.");
-        else if (!S.root) toast("Pick your launcher folder first (Install tab).");
-        else toast(`Turn on ${labelOf(s.needs)} first.`);
+        if (S.running) toast("请先关闭游戏，或使用暂停菜单 › 模组设置。");
+        else if (!S.root) toast("请先选择你的启动器文件夹（安装标签页）。");
+        else toast(`请先开启${labelOf(s.needs)}。`);
         return;
       }
       const to = want === undefined ? !on : want;
@@ -522,10 +522,10 @@ function renderMods() {
       render();
       if (s.key === "intimacy.enabled" && to === true && needsPesterPatch()) {
         const applyNow = await confirmBox(
-          "Apply Pester & Fappages UI Art Patch?",
-          "VISF is now ON, but the Pester & Fappages UI Art Patch isn't applied yet. Without it, Pester shows stock placeholder cards & icons instead of the 50 AI portraits and custom Pester/Fappages phone icons.\n\nApply it now (~0.5 seconds, backs up ttdb_ui.ttpf.bbc-orig automatically)?",
-          "Apply Now",
-          "Later"
+          "应用 Pester 与 Fappages 界面美术补丁？",
+          "VISF 现已开启，但 Pester 与 Fappages 界面美术补丁尚未应用。若不应用，Pester 只会显示原版的占位卡片和图标，而不是 50 张 AI 头像与自定义的 Pester/Fappages 手机图标。\n\n现在应用吗（约 0.5 秒，会自动备份 ttdb_ui.ttpf.bbc-orig）？",
+          "立即应用",
+          "稍后"
         );
         if (applyNow) await applyPesterPatch(true);
       }
@@ -536,72 +536,72 @@ function renderMods() {
   });
   d.append(box);
   if (m.id === "custom-radio") {
-    d.append(el("div", "section-title", "Station Editor"));
+    d.append(el("div", "section-title", "电台编辑器"));
     const actions = el("div", "actions-row");
-    const editBtn = el("button", "btn primary", "Edit Radio Stations");
+    const editBtn = el("button", "btn primary", "编辑电台");
     editBtn.disabled = !S.root;
     const openEditor = async () => {
-      if (!S.root) { toast("Pick your launcher folder first (Install tab)."); return; }
+      if (!S.root) { toast("请先选择你的启动器文件夹（安装标签页）。"); return; }
       try {
         await call("open_radio_editor");
-        toast("Opened Custom Radio Station Editor.", true);
+        toast("已打开自定义电台编辑器。", true);
       } catch { /* toast shown */ }
     };
     editBtn.onclick = openEditor;
     actions.append(editBtn);
     zones[1].push({
       el: editBtn,
-      help: "Opens Edit-Radio-Stations.cmd to add YouTube playlists, Local Music folders, and view Free Spotify setup (no text editing needed).",
+      help: "打开 Edit-Radio-Stations.cmd，可添加 YouTube 播放列表、本地音乐文件夹，并查看免费 Spotify 的设置方法（无需手动编辑文本）。",
       act: openEditor,
       disabled: !S.root,
     });
-    const dirBtn = el("button", "btn", "Open custom-radios folder");
+    const dirBtn = el("button", "btn", "打开 custom-radios 文件夹");
     dirBtn.disabled = !S.root;
     const openDir = async () => {
-      if (!S.root) { toast("Pick your launcher folder first (Install tab)."); return; }
+      if (!S.root) { toast("请先选择你的启动器文件夹（安装标签页）。"); return; }
       await call("open_radio_folder");
     };
     dirBtn.onclick = openDir;
     actions.append(dirBtn);
     zones[1].push({
       el: dirBtn,
-      help: "Opens your custom-radios folder in Explorer to drop MP3/WAV/FLAC songs or edit stations.ini.",
+      help: "在资源管理器中打开你的 custom-radios 文件夹，可放入 MP3/WAV/FLAC 歌曲或编辑 stations.ini。",
       act: openDir,
       disabled: !S.root,
     });
     d.append(actions);
   }
   if (m.id === "vi-body") {
-    d.append(el("div", "section-title", "CBBE / HIMBO / BodySlide Preset Installer"));
+    d.append(el("div", "section-title", "CBBE / HIMBO / BodySlide 预设安装器"));
     const actions = el("div", "actions-row");
-    const instBtn = el("button", "btn primary", "Open Preset Installer");
+    const instBtn = el("button", "btn primary", "打开预设安装器");
     instBtn.disabled = !S.root;
     const openInstaller = async () => {
-      if (!S.root) { toast("Pick your launcher folder first (Install tab)."); return; }
+      if (!S.root) { toast("请先选择你的启动器文件夹（安装标签页）。"); return; }
       try {
         await call("open_body_preset_installer");
-        toast("Opened VI Body Preset Installer.", true);
+        toast("已打开 VI Body 预设安装器。", true);
       } catch { /* toast shown */ }
     };
     instBtn.onclick = openInstaller;
     actions.append(instBtn);
     zones[1].push({
       el: instBtn,
-      help: "Opens VI-Body-Preset-Installer.exe to drag & drop Skyrim CBBE / 3BA / BHUNP / UNP / HIMBO / OBody .xml or .zip presets (adds onto your installed library without overwriting).",
+      help: "打开 VI-Body-Preset-Installer.exe，可拖放 Skyrim CBBE / 3BA / BHUNP / UNP / HIMBO / OBody 的 .xml 或 .zip 预设（追加到已安装预设库中，不会覆盖）。",
       act: openInstaller,
       disabled: !S.root,
     });
-    const dirBtn = el("button", "btn", "Open presets folder");
+    const dirBtn = el("button", "btn", "打开预设文件夹");
     dirBtn.disabled = !S.root;
     const openDir = async () => {
-      if (!S.root) { toast("Pick your launcher folder first (Install tab)."); return; }
+      if (!S.root) { toast("请先选择你的启动器文件夹（安装标签页）。"); return; }
       await call("open_body_presets_folder");
     };
     dirBtn.onclick = openDir;
     actions.append(dirBtn);
     zones[1].push({
       el: dirBtn,
-      help: "Opens mods/body_studio/presets in Explorer.",
+      help: "在资源管理器中打开 mods/body_studio/presets。",
       act: openDir,
       disabled: !S.root,
     });
@@ -612,25 +612,25 @@ function renderMods() {
     warn.append(el(
       "div",
       "patch-status",
-      "WIP Compatibility Notice: Having other mods enabled alongside VISF may potentially cause bugs or conflicts. If you run into issues, disable other mods while using VISF. More partners and options are coming in future updates."
+      "开发中兼容性提示：与 VISF 同时启用其它模组可能引发错误或冲突。如果遇到问题，请在使用 VISF 时禁用其它模组。未来更新还会加入更多角色和选项。"
     ));
     warn.append(el(
       "div",
       "patch-path",
-      "Mandy Body & Pester UI Art: VISF automatically equips Mandy's skin-tone-matched vagina & nipples at runtime — click the 1-click patchers below for Pester's 50 AI portraits + custom Pester/Fappages phone icons and Mandy's matching chest areolas."
+      "Mandy 身体与 Pester 界面美术：VISF 会在运行时自动为 Mandy 换上肤色匹配的阴道与乳头 —— 点击下方的一键补丁，可获得 Pester 的 50 张 AI 头像 + 自定义 Pester/Fappages 手机图标，以及 Mandy 配套的胸部乳晕。"
     ));
     d.append(warn);
 
     const pp = S.pester_patch || { state: "not_set", game_dir: null, ttpf_path: null, backup: false, detail: "" };
-    const pTitle = el("div", "section-title", "Pester & Fappages UI Art Patch");
+    const pTitle = el("div", "section-title", "Pester 与 Fappages 界面美术补丁");
     pTitle.id = "pester-patch-section";
     d.append(pTitle);
     const pCard = el("div", "patch-card " + (pp.state === "patched" ? "ok" : pp.state === "stock" ? "warn" : pp.state === "unknown" ? "bad" : ""));
     const pStatusText = pp.state === "patched"
-      ? "Patched — 50 Pester AI profile portraits + custom Pester (flame) & Fappages (\"FP\") phone icons installed."
+      ? "已打补丁 —— 已安装 50 张 Pester AI 头像 + 自定义 Pester（火焰）与 Fappages（\"FP\"）手机图标。"
       : pp.state === "stock"
-        ? "Not patched — stock game has placeholder icons/cards. Click Apply below (takes ~0.5s, backs up original automatically)."
-        : pp.detail || "Pick your the Xbox title game folder to patch Pester portraits & custom phone app icons.";
+        ? "未打补丁 —— 原版游戏只有占位的图标/卡片。请点击下方的应用按钮（约 0.5 秒，会自动备份原始文件）。"
+        : pp.detail || "请选择你的 Xbox 版游戏文件夹，以便为 Pester 头像和自定义手机应用图标打补丁。";
     pCard.append(el("div", "patch-status", pStatusText));
     if (pp.game_dir) {
       pCard.append(el("div", "patch-path", pp.game_dir));
@@ -639,24 +639,24 @@ function renderMods() {
 
     const pActions = el("div", "actions-row");
     if (pp.state !== "patched") {
-      const pApplyBtn = el("button", "btn primary", busy ? "Patching…" : "Apply Pester & Fappages UI Patch");
+      const pApplyBtn = el("button", "btn primary", busy ? "正在打补丁…" : "应用 Pester 与 Fappages 界面补丁");
       pApplyBtn.disabled = busy || S.running || pp.state === "unknown";
       pApplyBtn.onclick = () => applyPesterPatch(false);
       pActions.append(pApplyBtn);
       zones[1].push({
         el: pApplyBtn,
-        help: "Backs up data\\ttdb\\ui\\ttdb_ui.ttpf (.bbc-orig) and patches ONLY 52 unused slots with 50 Pester AI portraits + custom Pester & Fappages phone icons.",
+        help: "备份 data\\ttdb\\ui\\ttdb_ui.ttpf（.bbc-orig），并仅修补 52 个未使用的槽位，写入 50 张 Pester AI 头像 + 自定义 Pester 与 Fappages 手机图标。",
         act: () => applyPesterPatch(false),
         disabled: pApplyBtn.disabled,
       });
     } else if (pp.backup) {
-      const pRestBtn = el("button", "btn", busy ? "Restoring…" : "Restore Original UI Archive");
+      const pRestBtn = el("button", "btn", busy ? "正在还原…" : "还原原始 UI 归档");
       pRestBtn.disabled = busy || S.running;
       pRestBtn.onclick = restorePesterPatch;
       pActions.append(pRestBtn);
       zones[1].push({
         el: pRestBtn,
-        help: "Restores the untouched stock ttdb_ui.ttpf from ttdb_ui.ttpf.bbc-orig.",
+        help: "从 ttdb_ui.ttpf.bbc-orig 还原未经修改的原版 ttdb_ui.ttpf。",
         act: restorePesterPatch,
         disabled: pRestBtn.disabled,
       });
@@ -665,13 +665,13 @@ function renderMods() {
   }
   if (m.id === "undress-wardrobe" || m.id === "intimacy" || m.id === "vi-body") {
     const mp = S.mandy_patch || { state: "not_set", game_dir: null, ttpf_path: null, backup: false, detail: "" };
-    d.append(el("div", "section-title", "Mandy Skin & Areola Texture Patch"));
+    d.append(el("div", "section-title", "Mandy 皮肤与乳晕贴图补丁"));
     const card = el("div", "patch-card " + (mp.state === "patched" ? "ok" : mp.state === "stock" ? "warn" : mp.state === "unknown" ? "bad" : ""));
     const statusText = mp.state === "patched"
-      ? "Patched — Mandy's chest skin has tone-matched rosy-tan areolas."
+      ? "已打补丁 —— Mandy 的胸部皮肤已换上肤色匹配的玫瑰棕色乳晕。"
       : mp.state === "stock"
-        ? "Not patched — stock game has no painted areolas on Mandy. Click Apply below (backs up original automatically)."
-        : mp.detail || "Pick your the Xbox title game folder to patch Mandy's chest texture.";
+        ? "未打补丁 —— 原版游戏中 Mandy 没有绘制乳晕。请点击下方的应用按钮（会自动备份原始文件）。"
+        : mp.detail || "请选择你的 Xbox 版游戏文件夹，以便为 Mandy 的胸部贴图打补丁。";
     card.append(el("div", "patch-status", statusText));
     if (mp.game_dir) {
       card.append(el("div", "patch-path", mp.game_dir));
@@ -680,35 +680,35 @@ function renderMods() {
 
     const actions = el("div", "actions-row");
     if (mp.state !== "patched") {
-      const applyBtn = el("button", "btn primary", busy ? "Patching…" : "Apply Mandy Areola Patch");
+      const applyBtn = el("button", "btn primary", busy ? "正在打补丁…" : "应用 Mandy 乳晕补丁");
       applyBtn.disabled = busy || S.running || mp.state === "unknown";
       applyBtn.onclick = applyMandyPatch;
       actions.append(applyBtn);
       zones[1].push({
         el: applyBtn,
-        help: "Backs up data\\ttdb\\peds\\ttdb_peds_1_3.ttpf (.bbc-orig) and patches ONLY Mandy's chest diffuse (#988) with rosy-tan areolas.",
+        help: "备份 data\\ttdb\\peds\\ttdb_peds_1_3.ttpf（.bbc-orig），并仅修补 Mandy 的胸部漫反射贴图（#988），换上玫瑰棕色乳晕。",
         act: applyMandyPatch,
         disabled: applyBtn.disabled,
       });
     } else if (mp.backup) {
-      const restBtn = el("button", "btn", busy ? "Restoring…" : "Restore Original Texture");
+      const restBtn = el("button", "btn", busy ? "正在还原…" : "还原原始贴图");
       restBtn.disabled = busy || S.running;
       restBtn.onclick = restoreMandyPatch;
       actions.append(restBtn);
       zones[1].push({
         el: restBtn,
-        help: "Restores the untouched stock ttdb_peds_1_3.ttpf from ttdb_peds_1_3.ttpf.bbc-orig.",
+        help: "从 ttdb_peds_1_3.ttpf.bbc-orig 还原未经修改的原版 ttdb_peds_1_3.ttpf。",
         act: restoreMandyPatch,
         disabled: restBtn.disabled,
       });
     }
-    const dirBtn = el("button", "btn", mp.game_dir ? "Change the Xbox title Folder" : "Pick the Xbox title Folder");
+    const dirBtn = el("button", "btn", mp.game_dir ? "更改 Xbox 版游戏文件夹" : "选择 Xbox 版游戏文件夹");
     dirBtn.disabled = busy || S.running;
     dirBtn.onclick = pickGameDir;
     actions.append(dirBtn);
     zones[1].push({
       el: dirBtn,
-      help: "Pick your the Xbox title game folder (the folder containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf).",
+      help: "选择你的 Xbox 版游戏文件夹（即包含 data\\ttdb\\peds\\ttdb_peds_1_3.ttpf 的文件夹）。",
       act: pickGameDir,
       disabled: dirBtn.disabled,
     });
@@ -723,13 +723,13 @@ function renderMods() {
       pad: {},
       ini_path: null,
     };
-    d.append(el("div", "section-title", "VISF Controls & Keybinds (Live Hot-Reload)"));
+    d.append(el("div", "section-title", "VISF 控制与按键绑定（实时热重载）"));
     const kbCard = el("div", "patch-card");
 
     const devRow = el("div", "launcher-switch");
     [
-      ["keyboard", "Keyboard + Mouse"],
-      ["controller", "Controller (Xbox / PlayStation)"],
+      ["keyboard", "键盘 + 鼠标"],
+      ["controller", "手柄（Xbox / PlayStation）"],
     ].forEach(([did, dlbl]) => {
       const db = el("button", "pill-btn" + (kbDeviceTab === did ? " active" : ""), dlbl);
       db.onclick = () => {
@@ -753,13 +753,13 @@ function renderMods() {
       "patch-status",
       capturingKeyAction
         ? (isPromptCapture
-            ? `Native prompt keycap bind — press or combine keys from your bindings.ini (${promptKeyList}) (Esc to cancel)...`
-            : "Press a key, hold Alt/Ctrl/Shift + key, click RMB/MMB/Mouse4/Mouse5, or scroll wheel (Esc to cancel)...")
+            ? `原生提示键帽绑定 —— 按下或组合 bindings.ini 中的按键（${promptKeyList}）（Esc 取消）…`
+            : "按下一个按键、按住 Alt/Ctrl/Shift + 按键、点击 RMB/MMB/Mouse4/Mouse5，或使用滚轮（Esc 取消）…")
         : capturingPadAction
-          ? "Tap any button for a singular bind, or hold any button + press a second for a combo (Esc to cancel)..."
+          ? "轻按任意按钮即为单键绑定，或按住一个按钮再按第二个组成组合键（Esc 取消）…"
           : kbDeviceTab === "controller"
-            ? "Pick a controller preset or click any bind below — tap one button (e.g. Y) or hold one + press another for any combo (e.g. LB+Y, LT+X, L3+Y). Saves to intimacy-keys.ini and applies live in-game."
-            : "Pick a KB+M preset or click any bind below — tap a key, hold Ctrl/Shift/Alt + key for a combo (e.g. Ctrl+E, Ctrl+R), click Mouse4/Mouse5/MMB/RMB, or scroll wheel. Spend Time & Send Home use native bindings.ini keycap icons."
+            ? "选择手柄预设，或点击下方任一绑定 —— 轻按一个按钮（如 Y），或按住一个再按另一个组成组合键（如 LB+Y、LT+X、L3+Y）。会保存到 intimacy-keys.ini 并在游戏内实时生效。"
+            : "选择键鼠预设，或点击下方任一绑定 —— 轻按一个按键、按住 Ctrl/Shift/Alt + 按键组成组合键（如 Ctrl+E、Ctrl+R）、点击 Mouse4/Mouse5/MMB/RMB，或使用滚轮。「共度时光」和「送回家」使用原生 bindings.ini 键帽图标。"
     ));
     if (kb.ini_path) {
       kbCard.append(el("div", "patch-path", kb.ini_path));
@@ -768,9 +768,9 @@ function renderMods() {
     if (kbDeviceTab === "keyboard") {
       const presetRow = el("div", "launcher-switch");
       [
-        ["default", "Default (Full KB)"],
-        ["tkl", "TKL / 60% (No Numpad)"],
-        ["vodka_safe", "VODKA-Safe (No F7/F10)"],
+        ["default", "默认（全键盘）"],
+        ["tkl", "TKL / 60%（无小键盘）"],
+        ["vodka_safe", "VODKA 安全（无 F7/F10）"],
         ["vodka_tkl", "VODKA + TKL"],
       ].forEach(([pid, plbl]) => {
         const pb = el("button", "pill-btn" + (kb.preset === pid ? " active" : ""), plbl);
@@ -779,7 +779,7 @@ function renderMods() {
           capturingKeyAction = null;
           kbCapMod = null;
           capturingPadAction = null;
-          try { S = await call("apply_visf_keybind_preset", { preset: pid }); toast(`Applied ${plbl} keybinds.`, true); } catch { return; }
+          try { S = await call("apply_visf_keybind_preset", { preset: pid }); toast(`已应用${plbl}按键绑定。`, true); } catch { return; }
           render();
         };
         presetRow.append(pb);
@@ -795,13 +795,13 @@ function renderMods() {
           const isCap = capturingKeyAction === act;
           const curVal = (kb.keys && kb.keys[act]) || "None";
           const isPromptDefault = (act === "spend_time" || act === "send_home") && curVal === "None";
-          const capText = kbCapMod ? `${kbCapMod}+… (or release)` : "Press key / mouse…";
-          const displayVal = isCap ? capText : (isPromptDefault ? "Game Prompt" : curVal);
+          const capText = kbCapMod ? `${kbCapMod}+…（或松开）` : "按下按键 / 鼠标…";
+          const displayVal = isCap ? capText : (isPromptDefault ? "游戏提示按键" : (curVal === "None" ? "无" : curVal));
           const kbtn = el("button", "kb-btn" + (isCap ? " capturing" : ""), displayVal);
           kbtn.disabled = !S.root || busy;
           kbtn.onclick = () => startKeyCapture(act);
           const clr = el("button", "kb-clear", "×");
-          clr.title = isPromptDefault ? "Already using Game Prompt" : "Reset to None / Game Prompt";
+          clr.title = isPromptDefault ? "已在使用游戏提示按键" : "重置为无 / 游戏提示按键";
           clr.disabled = !S.root || busy || curVal === "None";
           clr.onclick = async () => {
             capturingKeyAction = null;
@@ -817,8 +817,8 @@ function renderMods() {
     } else {
       const padPresetRow = el("div", "launcher-switch");
       [
-        [false, "standard", "Standard (LB Actions / RB Move)"],
-        [true, "swapped", "Swapped (RB Actions / LB Move)"],
+        [false, "standard", "标准（LB 动作 / RB 移动）"],
+        [true, "swapped", "互换（RB 动作 / LB 移动）"],
       ].forEach(([swapVal, pid, plbl]) => {
         const pb = el("button", "pill-btn" + (kb.pad_preset === pid ? " active" : ""), plbl);
         pb.disabled = !S.root || busy;
@@ -827,7 +827,7 @@ function renderMods() {
           kbCapMod = null;
           capturingPadAction = null;
           padCapFirstBtn = null;
-          try { S = await call("set_visf_controller_swap", { swap: swapVal }); toast(`Applied ${plbl} controller binds.`, true); } catch { return; }
+          try { S = await call("set_visf_controller_swap", { swap: swapVal }); toast(`已应用${plbl}手柄绑定。`, true); } catch { return; }
           render();
         };
         padPresetRow.append(pb);
@@ -843,13 +843,13 @@ function renderMods() {
           const isCap = capturingPadAction === act;
           const curVal = (kb.pad && kb.pad[act]) || "None";
           const isPromptDefault = (act === "pad_spend_time" || act === "pad_send_home") && curVal === "None";
-          const capText = padCapFirstBtn ? `${padCapFirstBtn}+… (or release)` : "Press button…";
-          const displayVal = isCap ? capText : (isPromptDefault ? "Game Prompt" : curVal);
+          const capText = padCapFirstBtn ? `${padCapFirstBtn}+…（或松开）` : "按下按钮…";
+          const displayVal = isCap ? capText : (isPromptDefault ? "游戏提示按键" : (curVal === "None" ? "无" : curVal));
           const pbtn = el("button", "kb-btn" + (isCap ? " capturing" : ""), displayVal);
           pbtn.disabled = !S.root || busy;
           pbtn.onclick = () => startPadCapture(act);
           const clr = el("button", "kb-clear", "×");
-          clr.title = isPromptDefault ? "Already using Game Prompt" : "Reset to None / Game Prompt";
+          clr.title = isPromptDefault ? "已在使用游戏提示按键" : "重置为无 / 游戏提示按键";
           clr.disabled = !S.root || busy || curVal === "None";
           clr.onclick = async () => {
             capturingPadAction = null;
@@ -887,8 +887,8 @@ function renderInstall() {
   const bVodka = $("btn-use-vodka");
   bLarp.classList.toggle("active", activeFam === "LARP");
   bVodka.classList.toggle("active", activeFam === "VODKA");
-  bLarp.textContent = larpDet ? `LARP (${larpDet.folder_name})` : "LARP (Browse...)";
-  bVodka.textContent = vodkaDet ? `VODKA (${vodkaDet.folder_name})` : "VODKA (Browse...)";
+  bLarp.textContent = larpDet ? `LARP（${larpDet.folder_name}）` : "LARP（浏览…）";
+  bVodka.textContent = vodkaDet ? `VODKA（${vodkaDet.folder_name}）` : "VODKA（浏览…）";
   bLarp.disabled = busy || S.running;
   bVodka.disabled = busy || S.running;
   bLarp.onclick = () => (larpDet ? selectLauncher(larpDet.path) : pickFolder());
@@ -898,7 +898,7 @@ function renderInstall() {
   detBox.replaceChildren();
   if (detected.length > 1) {
     detBox.hidden = false;
-    detBox.append(el("span", "det-label", "Detected:"));
+    detBox.append(el("span", "det-label", "已检测到："));
     detected.forEach((d) => {
       const cb = el("button", "det-chip" + (d.active ? " active" : ""), `${d.label} · ${d.folder_name}`);
       cb.title = d.path;
@@ -910,34 +910,34 @@ function renderInstall() {
     detBox.hidden = true;
   }
 
-  $("root-path").textContent = S.root || "Not picked yet";
+  $("root-path").textContent = S.root || "尚未选择";
   $("step1").classList.toggle("done", !!S.root);
-  $("btn-pick").textContent = S.root ? "Change" : "Browse";
+  $("btn-pick").textContent = S.root ? "更改" : "浏览";
   const ls = $("larp-state");
   const ubtn = $("btn-update-larp");
   if (S.larp_update) {
     ls.hidden = false;
     if (S.legacy_compiled_exe) {
-      ls.textContent = `Older compiled-in modded larp.exe detected — click Install Stock LARP (v${S.larp_update.latest}) so Universal mods like Custom Radio load properly (keeps mods, custom radios & saves).`;
+      ls.textContent = `检测到内置了旧版模组的 larp.exe —— 请点击“安装原版 LARP”（v${S.larp_update.latest}），以便通用模组（如自定义电台）正常加载（会保留模组、自定义电台和存档）。`;
       ls.className = "state warn";
       ubtn.hidden = false;
-      ubtn.textContent = `Install Stock v${S.larp_update.latest}`;
+      ubtn.textContent = `安装原版 v${S.larp_update.latest}`;
       ubtn.disabled = busy || S.running || !S.larp_update.asset_name;
     } else if (S.larp_update.available) {
-      ls.textContent = `LARP v${S.larp_update.current} installed — v${S.larp_update.latest} is out (updates LARP while keeping your mods, custom radios & saves).`;
+      ls.textContent = `已安装 LARP v${S.larp_update.current} —— 新版本 v${S.larp_update.latest} 已发布（更新 LARP 的同时会保留你的模组、自定义电台和存档）。`;
       ls.className = "state warn";
       ubtn.hidden = false;
-      ubtn.textContent = `Update to v${S.larp_update.latest}`;
+      ubtn.textContent = `更新到 v${S.larp_update.latest}`;
       ubtn.disabled = busy || S.running || !S.larp_update.asset_name;
     } else {
-      ls.textContent = `LARP v${S.larp_update.current} — up to date with larpcity/larp.`;
+      ls.textContent = `LARP v${S.larp_update.current} —— 已与 larpcity/larp 保持最新。`;
       ls.className = "state ok";
       ubtn.hidden = true;
     }
   } else if (S.launcher && S.launcher.family === "VODKA") {
     ls.hidden = false;
     const vv = S.launcher.version ? ` v${S.launcher.version}` : "";
-    ls.textContent = `VODKA${vv} detected — use VODKA Launcher for VODKA updates & launching (your BBC mods stay intact automatically).`;
+    ls.textContent = `已检测到 VODKA${vv} —— 请使用 VODKA Launcher 来更新和启动 VODKA（你的 BBC 模组会自动保持完好）。`;
     ls.className = "state ok";
     ubtn.hidden = true;
   } else {
@@ -946,21 +946,21 @@ function renderInstall() {
   }
   // Step 2
   const st = $("install-state");
-  let btn = "Install";
+  let btn = "安装";
   const blocked = S.launcher && !S.launcher.ok;
   const isVodka = S.launcher && S.launcher.family === "VODKA";
   const modeLabel = S.install_mode === "universal"
-    ? (isVodka ? " (Universal DLL — survives VODKA updates)" : " (Universal DLL — survives LARP updates)")
+    ? (isVodka ? "（通用 DLL —— 不受 VODKA 更新影响）" : "（通用 DLL —— 不受 LARP 更新影响）")
     : "";
-  if (!S.root) { st.textContent = "Pick your launcher folder first."; st.className = "state"; }
+  if (!S.root) { st.textContent = "请先选择你的启动器文件夹。"; st.className = "state"; }
   else if (blocked && !S.installed) { st.textContent = S.launcher.message; st.className = "state bad"; }
-  else if (S.legacy_compiled_exe) { st.textContent = "Older compiled-in modded larp.exe is still in bin\\ — click Install/Update (restores backup) or Install Stock LARP in Step 1 so Custom Radio loads."; st.className = "state warn"; btn = "Update"; }
-  else if (S.installed && S.up_to_date) { st.textContent = `Installed: v${S.installed}${modeLabel}. You're all set.`; st.className = "state ok"; btn = "Reinstall"; }
-  else if (S.installed === "mismatch") { st.textContent = "Installed mod exe does not match this LARP version. Update or install universal mod support."; st.className = "state warn"; btn = "Update"; }
-  else if (S.installed === "outdated" || S.installed === "custom") { st.textContent = `Outdated mod files installed${modeLabel}. Update to v${S.catalog.version} to get all latest mods & fixes.`; st.className = "state warn"; btn = "Update"; }
-  else if (S.installed) { st.textContent = `v${S.installed}${modeLabel} installed. v${S.catalog.version} is out.`; st.className = "state warn"; btn = "Update"; }
-  else if (S.backup) { st.textContent = "Not installed: the launcher exe in place is stock (or changed by a launcher update)."; st.className = "state warn"; }
-  else { st.textContent = "Not installed."; st.className = "state"; }
+  else if (S.legacy_compiled_exe) { st.textContent = "内置旧版模组的 larp.exe 仍在 bin\\ 中 —— 请点击安装/更新（会还原备份），或在步骤 1 中安装原版 LARP，以便自定义电台正常加载。"; st.className = "state warn"; btn = "更新"; }
+  else if (S.installed && S.up_to_date) { st.textContent = `已安装：v${S.installed}${modeLabel}。一切就绪。`; st.className = "state ok"; btn = "重新安装"; }
+  else if (S.installed === "mismatch") { st.textContent = "已安装的模组 exe 与此 LARP 版本不匹配。请更新，或安装通用模组支持。"; st.className = "state warn"; btn = "更新"; }
+  else if (S.installed === "outdated" || S.installed === "custom") { st.textContent = `已安装的模组文件已过期${modeLabel}。请更新到 v${S.catalog.version} 以获取全部最新模组和修复。`; st.className = "state warn"; btn = "更新"; }
+  else if (S.installed) { st.textContent = `已安装 v${S.installed}${modeLabel}。新版本 v${S.catalog.version} 已发布。`; st.className = "state warn"; btn = "更新"; }
+  else if (S.backup) { st.textContent = "未安装：当前的启动器 exe 是原版（或被启动器更新替换过）。"; st.className = "state warn"; }
+  else { st.textContent = "未安装。"; st.className = "state"; }
   $("step2").classList.toggle("done", !!S.installed && !!S.up_to_date);
   $("btn-install").textContent = btn;
   $("btn-install").disabled = !S.root || busy || S.running || blocked;
@@ -970,24 +970,24 @@ function renderInstall() {
   const found = S.launcher && S.launcher.ok ? S.launcher.message + " " : "";
   $("btn-getlarp").hidden = !blocked;
   const baseDesc = !S.root
-    ? "Downloads and installs mod support automatically from github.com/fxceless/bbc-mods."
+    ? "自动从 github.com/fxceless/bbc-mods 下载并安装模组支持。"
     : blocked
       ? ""
       : S.launcher && S.launcher.universal
         ? (isVodka
-            ? "Leaves vodka.exe untouched so future VODKA updates keep your mods working."
-            : "Leaves bin\\larp.exe untouched so future LARP updates keep your mods working.")
-        : "Original files are backed up in bbc-backup first so you can restore anytime.";
+            ? "不会改动 vodka.exe，因此后续 VODKA 更新后模组依然可用。"
+            : "不会改动 bin\\larp.exe，因此后续 LARP 更新后模组依然可用。")
+        : "原始文件会先备份到 bbc-backup，因此你随时可以还原。";
   $("install-hint").textContent = `${found}${baseDesc}`.trim();
   // Step 3/4
   $("step3").classList.toggle("done", !!S.installed && Object.values(S.switches).some(Boolean));
   $("btn-restore").disabled = !S.backup || busy || S.running;
 
   const steps = [
-    { el: $("step1"), btn: ubtn.hidden ? $("btn-pick") : ubtn, help: ubtn.hidden ? "Show the manager the LARP or VODKA folder you play from." : "Updates LARP directly from larpcity/larp while keeping mods, launch.ps1/series-x.cmd/options.ini settings, custom radios, saves and shader cache intact." },
-    { el: $("step2"), btn: $("btn-install"), help: blockedHelp() || "Installs mod support into your LARP or VODKA folder. Universal mode works across LARP and VODKA updates without touching larp.exe or vodka.exe." },
-    { el: $("step3"), btn: $("btn-gomods"), help: "Pick which mods are on." },
-    { el: $("step4"), btn: $("btn-restore"), help: "Removes mod DLLs or restores backed-up original launcher files." },
+    { el: $("step1"), btn: ubtn.hidden ? $("btn-pick") : ubtn, help: ubtn.hidden ? "告诉管理器你运行游戏所用的 LARP 或 VODKA 文件夹。" : "直接从 larpcity/larp 更新 LARP，同时保留模组、launch.ps1/series-x.cmd/options.ini 设置、自定义电台、存档和着色器缓存。" },
+    { el: $("step2"), btn: $("btn-install"), help: blockedHelp() || "将模组支持安装到你的 LARP 或 VODKA 文件夹。通用模式可在 LARP 和 VODKA 更新后继续工作，且不会改动 larp.exe 或 vodka.exe。" },
+    { el: $("step3"), btn: $("btn-gomods"), help: "选择要启用哪些模组。" },
+    { el: $("step4"), btn: $("btn-restore"), help: "移除模组 DLL，或还原备份的原始启动器文件。" },
   ];
   steps.forEach((s, i) => {
     s.el.onmouseenter = () => { n.idx[0] = i; applyFocus(); };
@@ -1000,10 +1000,10 @@ function blockedHelp() {
 }
 
 const SETTINGS_ROWS = [
-  { name: "Start the game with", help: "Which of your start files (or VODKA Launcher) the Play button uses." },
-  { name: "Launcher folder", help: "The LARP or VODKA folder you play from. Mod choices are saved in mods.ini there." },
-  { name: "Updates", help: "Check for newer mod packages and newer upstream LARP releases from github.com/larpcity/larp." },
-  { name: "About", help: "What this program does and doesn't do." },
+  { name: "启动游戏使用", help: "“启动游戏”按钮使用哪个启动文件（或 VODKA Launcher）。" },
+  { name: "启动器文件夹", help: "你运行游戏所用的 LARP 或 VODKA 文件夹。模组选择保存在其中的 mods.ini 里。" },
+  { name: "更新", help: "检查更新的模组包，以及 github.com/larpcity/larp 上更新的 LARP 上游版本。" },
+  { name: "关于", help: "本程序会做什么、不会做什么。" },
 ];
 
 function renderSettings() {
@@ -1034,73 +1034,73 @@ function renderSettings() {
   };
 
   if (n.idx[0] === 0) {
-    if (!S.root) { d.append(el("div", "desc", "Pick your launcher folder first (Install tab).")); return; }
-    if (!S.scripts.length) { d.append(el("div", "desc", "No start files (.cmd, .bat, or vodka-launcher.exe) were found in your launcher folder.")); return; }
-    d.append(el("div", "section-title", "Start files found"));
+    if (!S.root) { d.append(el("div", "desc", "请先选择你的启动器文件夹（安装标签页）。")); return; }
+    if (!S.scripts.length) { d.append(el("div", "desc", "在你的启动器文件夹中没有找到启动文件（.cmd、.bat 或 vodka-launcher.exe）。")); return; }
+    d.append(el("div", "section-title", "找到的启动文件"));
     const box = el("div", "switches");
     S.scripts.forEach((name) => {
       const r = el("div", "row");
       r.append(el("span", "name", name));
       const used = name === S.start;
-      r.append(el("span", "val" + (used ? " on" : ""), used ? "In use" : ""));
+      r.append(el("span", "val" + (used ? " on" : ""), used ? "使用中" : ""));
       const pick = async () => { S = await call("set_start", { name }); render(); };
       r.onclick = pick;
       box.append(r);
-      zones[1].push({ el: r, act: pick, help: `Play runs ${name}.` });
+      zones[1].push({ el: r, act: pick, help: `“启动游戏”会运行 ${name}。` });
     });
     d.append(box);
   } else if (n.idx[0] === 1) {
-    const kv = el("div", "kv"); kv.append(el("b", null, "Folder"), el("code", null, S.root || "Not picked yet"));
-    const kv2 = el("div", "kv"); kv2.append(el("b", null, "Mod choices file"), el("code", null, S.ini || "-"));
-    const kv3 = el("div", "kv"); kv3.append(el("b", null, "Launcher program"), el("code", null, S.exe_name || "-"));
+    const kv = el("div", "kv"); kv.append(el("b", null, "文件夹"), el("code", null, S.root || "尚未选择"));
+    const kv2 = el("div", "kv"); kv2.append(el("b", null, "模组选择文件"), el("code", null, S.ini || "-"));
+    const kv3 = el("div", "kv"); kv3.append(el("b", null, "启动器程序"), el("code", null, S.exe_name || "-"));
     d.append(kv, kv3, kv2);
     const box = el("div", "actions-row");
-    addButton(box, "Open folder", () => call("open_folder"), "Opens the launcher folder in Explorer.", !S.root);
-    addButton(box, S.root ? "Change" : "Browse", pickFolder, "Pick a different launcher folder.");
+    addButton(box, "打开文件夹", () => call("open_folder"), "在资源管理器中打开启动器文件夹。", !S.root);
+    addButton(box, S.root ? "更改" : "浏览", pickFolder, "选择另一个启动器文件夹。");
     d.append(box);
   } else if (n.idx[0] === 2) {
-    const kv = el("div", "kv"); kv.append(el("b", null, "Mod list"), el("span", null, S.catalog_source === "online" ? "Online: newest release (fxceless/bbc-mods)" : "Built in (not checked online yet)"));
-    const kv2 = el("div", "kv"); kv2.append(el("b", null, "Newest mod pack"), el("span", null, "v" + S.catalog.version + (S.catalog.universal ? " (Universal DLL)" : S.catalog.package ? "" : " (no download yet)")));
+    const kv = el("div", "kv"); kv.append(el("b", null, "模组列表"), el("span", null, S.catalog_source === "online" ? "在线：最新发布（fxceless/bbc-mods）" : "内置（尚未在线检查）"));
+    const kv2 = el("div", "kv"); kv2.append(el("b", null, "最新模组包"), el("span", null, "v" + S.catalog.version + (S.catalog.universal ? "（通用 DLL）" : S.catalog.package ? "" : "（暂无可下载文件）")));
     const instText = !S.installed
-      ? "No"
+      ? "否"
       : (S.installed === "outdated" || S.installed === "custom")
-        ? `Outdated (${S.install_mode || "universal"}) → v${S.catalog.version} available`
-        : `v${S.installed} (${S.install_mode || "legacy"})`;
-    const kv3 = el("div", "kv"); kv3.append(el("b", null, "Installed mods"), el("span", null, instText));
+        ? `已过期（${S.install_mode || "universal"}）→ 可更新到 v${S.catalog.version}`
+        : `v${S.installed}（${S.install_mode || "legacy"}）`;
+    const kv3 = el("div", "kv"); kv3.append(el("b", null, "已安装模组"), el("span", null, instText));
     const isVodkaUpd = S.launcher && S.launcher.family === "VODKA";
     const kv4 = el("div", "kv");
     if (isVodkaUpd) {
       const vv = S.launcher.version ? `v${S.launcher.version} — ` : "";
-      kv4.append(el("b", null, "VODKA launcher"), el("span", null, `${vv}update via VODKA Launcher (BBC mods stay intact)`));
+      kv4.append(el("b", null, "VODKA 启动器"), el("span", null, `${vv}请通过 VODKA Launcher 更新（BBC 模组保持不变）`));
     } else {
-      kv4.append(el("b", null, "Upstream LARP"), el("span", null, S.larp_update ? (S.larp_update.available ? `v${S.larp_update.current} → v${S.larp_update.latest} available` : `v${S.larp_update.current} (up to date)`) : "Not checked yet"));
+      kv4.append(el("b", null, "上游 LARP"), el("span", null, S.larp_update ? (S.larp_update.available ? `可更新：v${S.larp_update.current} → v${S.larp_update.latest}` : `v${S.larp_update.current}（已是最新）`) : "尚未检查"));
     }
-    const kv5 = el("div", "kv"); kv5.append(el("b", null, "Manager version"), el("span", null, "v" + (S.manager_version || "0.1.0") + (S.manager_update_available && S.catalog.manager ? ` → v${S.catalog.manager.version} available` : " (up to date)")));
+    const kv5 = el("div", "kv"); kv5.append(el("b", null, "管理器版本"), el("span", null, "v" + (S.manager_version || "0.1.0") + (S.manager_update_available && S.catalog.manager ? ` → 可更新到 v${S.catalog.manager.version}` : "（已是最新）")));
     d.append(kv, kv2, kv3, kv4, kv5);
     const box = el("div", "actions-row");
     addButton(
       box,
-      S.auto_update_mods ? "Auto-update mods: On" : "Auto-update mods: Off",
+      S.auto_update_mods ? "自动更新模组：开" : "自动更新模组：关",
       async () => { S = await call("set_auto_update_mods", { on: !S.auto_update_mods }); render(); },
-      "When on, automatically downloads and installs newer mod packs from fxceless/bbc-mods on launch."
+      "开启后，每次启动都会自动下载并安装 fxceless/bbc-mods 上更新的模组包。"
     );
-    addButton(box, "Check for updates", checkUpdates, "Checks fxceless/bbc-mods and larpcity/larp for newer releases.");
+    addButton(box, "检查更新", checkUpdates, "检查 fxceless/bbc-mods 与 larpcity/larp 是否有更新的发布版本。");
     if (S.installed && !S.up_to_date && !S.running && (!S.launcher || S.launcher.ok)) {
-      addButton(box, `Update Mods to v${S.catalog.version}`, install, "Downloads and installs the newest mod DLLs and packs into your launcher folder.");
+      addButton(box, `将模组更新到 v${S.catalog.version}`, install, "下载最新的模组 DLL 和模组包并安装到你的启动器文件夹。");
     }
     if (S.manager_update_available && S.catalog.manager) {
-      addButton(box, `Update Manager to v${S.catalog.manager.version}`, updateManager, "Downloads and replaces BBC Mod Manager, then restarts.");
+      addButton(box, `将管理器更新到 v${S.catalog.manager.version}`, updateManager, "下载并替换 BBC Mod Manager，然后重启。");
     }
-    addButton(box, "Mod releases", () => call("open_releases"), "Opens the BBC Mods release page in your browser.");
-    addButton(box, "LARP releases", () => call("open_larp_releases"), "Opens github.com/larpcity/larp/releases in your browser.");
-    addButton(box, "VODKA releases", () => call("open_vodka_releases"), "Opens github.com/skuza-oss/vodka/releases in your browser.");
+    addButton(box, "模组发布页", () => call("open_releases"), "在浏览器中打开 BBC Mods 的发布页面。");
+    addButton(box, "LARP 发布页", () => call("open_larp_releases"), "在浏览器中打开 github.com/larpcity/larp/releases。");
+    addButton(box, "VODKA 发布页", () => call("open_vodka_releases"), "在浏览器中打开 github.com/skuza-oss/vodka/releases。");
     d.append(box);
   } else {
     d.append(el("div", "desc",
-      "BBC Mod Manager puts the mods' launcher build in place, keeps a backup of what it replaces, and switches mods on and off. " +
-      "Downloads come only from the mods' own GitHub release page, and every download is checked (sha256) before anything is changed. " +
-      "It needs no administrator rights, changes nothing outside your launcher folder, and runs nothing in the background."));
-    d.append(el("div", "desc", "Free software under the GPL-3.0 licence. Fonts: Anton and Barlow Condensed (SIL Open Font License)."));
+      "BBC Mod Manager 会把模组所用的启动器版本放到合适位置、备份被替换的文件，并开关各个模组。" +
+      "所有下载都只来自模组自己的 GitHub 发布页面，而且每次下载在改动任何东西之前都会校验（sha256）。" +
+      "它不需要管理员权限，不会改动你启动器文件夹之外的任何内容，也不会在后台运行任何程序。"));
+    d.append(el("div", "desc", "基于 GPL-3.0 许可的自由软件。字体：Anton 与 Barlow Condensed（SIL Open Font License）。"));
   }
 }
 
@@ -1131,12 +1131,12 @@ function renderHints() {
     h.append(s);
   };
   const n = nav[tab];
-  hint(["↑", "↓"], "Move");
-  if (tab === "mods" && n.zone === 1) { hint(["←", "→"], "Change"); hint(["Esc"], "Back"); }
-  else if (tab !== "install" && n.zone === 1) { hint(["Enter"], "Select"); hint(["Esc"], "Back"); }
-  else hint(["Enter"], "Select");
-  hint(["Q", "E"], "Tabs");
-  hint(["P"], "Play");
+  hint(["↑", "↓"], "移动");
+  if (tab === "mods" && n.zone === 1) { hint(["←", "→"], "切换"); hint(["Esc"], "返回"); }
+  else if (tab !== "install" && n.zone === 1) { hint(["Enter"], "选择"); hint(["Esc"], "返回"); }
+  else hint(["Enter"], "选择");
+  hint(["Q", "E"], "标签页");
+  hint(["P"], "启动游戏");
 }
 
 function move(d) {
@@ -1224,7 +1224,7 @@ document.addEventListener("keydown", async (e) => {
     }
     const visfKey = domCodeToVisfKey(e);
     if (!visfKey) {
-      toast(`Unsupported key: ${e.code || e.key}`);
+      toast(`不支持的按键：${e.code || e.key}`);
       return;
     }
     const act = capturingKeyAction;
@@ -1314,7 +1314,7 @@ async function commitPadBind(act, val) {
   padCapFirstBtn = null;
   try {
     S = await call("set_visf_padbind", { action: act, value: val });
-    toast(`Controller bound ${act.replace(/^pad_/, "")} → ${val}`, true);
+    toast(`手柄已绑定 ${act.replace(/^pad_/, "")} → ${val}`, true);
   } catch { /* toast shown */ }
   render();
 }
@@ -1407,44 +1407,44 @@ listen("progress", (e) => progress(true, e.payload.stage, e.payload.done, e.payl
 async function pickFolder() {
   try { S = await call("pick_folder"); } catch { return; }
   render();
-  if (S.root) toast("Launcher folder set.", true);
+  if (S.root) toast("已设置启动器文件夹。", true);
 }
 
 async function selectLauncher(path) {
   if (busy) return;
   try { S = await call("select_launcher", { path }); } catch { return; }
   render();
-  const fam = S.launcher && S.launcher.family ? S.launcher.family : "Launcher";
-  toast(`Switched to ${fam}.`, true);
+  const fam = S.launcher && S.launcher.family ? S.launcher.family : "启动器";
+  toast(`已切换到 ${fam}。`, true);
 }
 
 async function pickGameDir() {
   if (busy || (S && S.running)) return;
   try { S = await call("pick_game_dir"); } catch { return; }
   render();
-  if (S.mandy_patch && S.mandy_patch.game_dir) toast("the Xbox title game folder set.", true);
+  if (S.mandy_patch && S.mandy_patch.game_dir) toast("已设置 Xbox 版游戏文件夹。", true);
 }
 
 async function applyMandyPatch() {
   if (busy || !S) return;
-  if (S.running) { toast("Close the Xbox title first before patching the texture file."); return; }
+  if (S.running) { toast("请先关闭 Xbox 版游戏，再给贴图文件打补丁。"); return; }
   const ok = await confirmBox(
-    "Apply Mandy Skin/Areola Patch?",
-    "Backs up data\\ttdb\\peds\\ttdb_peds_1_3.ttpf to ttdb_peds_1_3.ttpf.bbc-orig and patches ONLY Mandy's chest diffuse (#988) with tone-matched rosy-tan areolas (takes ~2 seconds). Lucia, Vicki, and all other textures stay untouched.",
-    "Apply Patch"
+    "应用 Mandy 皮肤/乳晕补丁？",
+    "会把 data\\ttdb\\peds\\ttdb_peds_1_3.ttpf 备份为 ttdb_peds_1_3.ttpf.bbc-orig，并仅修补 Mandy 的胸部漫反射贴图（#988），换上肤色匹配的玫瑰棕色乳晕（约需 2 秒）。Lucia、Vicki 以及所有其它贴图都不会被改动。",
+    "应用补丁"
   );
   if (!ok) return;
   setBusy(true);
-  progress(true, "Preparing Mandy areola patch", 0, 0);
+  progress(true, "正在准备 Mandy 乳晕补丁", 0, 0);
   try {
     S = await call("apply_mandy_patch");
     if (S.mandy_patch && S.mandy_patch.state === "patched") {
-      banner("Mandy Areola Patch Applied", "Original backed up as ttdb_peds_1_3.ttpf.bbc-orig.");
+      banner("Mandy 乳晕补丁已应用", "原始文件已备份为 ttdb_peds_1_3.ttpf.bbc-orig。");
     } else {
-      toast("Patch cancelled — no the Xbox title folder selected.", true);
+      toast("补丁已取消 —— 未选择 Xbox 版游戏文件夹。", true);
     }
   } catch {
-    banner("Mandy Patch Failed", "See the message on the right.", true);
+    banner("Mandy 补丁失败", "请查看右侧的提示信息。", true);
   } finally {
     progress(false);
     setBusy(false);
@@ -1453,20 +1453,20 @@ async function applyMandyPatch() {
 
 async function restoreMandyPatch() {
   if (busy || !S) return;
-  if (S.running) { toast("Close the Xbox title first before restoring the texture file."); return; }
+  if (S.running) { toast("请先关闭 Xbox 版游戏，再还原贴图文件。"); return; }
   const ok = await confirmBox(
-    "Restore Original Texture?",
-    "Restores the untouched stock ttdb_peds_1_3.ttpf from ttdb_peds_1_3.ttpf.bbc-orig.",
-    "Restore"
+    "还原原始贴图？",
+    "从 ttdb_peds_1_3.ttpf.bbc-orig 还原未经修改的原版 ttdb_peds_1_3.ttpf。",
+    "还原"
   );
   if (!ok) return;
   setBusy(true);
-  progress(true, "Restoring original texture", 0, 0);
+  progress(true, "正在还原原始贴图", 0, 0);
   try {
     S = await call("restore_mandy_patch");
-    banner("Original Texture Restored", "Mandy's texture is back to stock.");
+    banner("原始贴图已还原", "Mandy 的贴图已恢复为原版。");
   } catch {
-    banner("Restore Failed", "See the message on the right.", true);
+    banner("还原失败", "请查看右侧的提示信息。", true);
   } finally {
     progress(false);
     setBusy(false);
@@ -1475,28 +1475,28 @@ async function restoreMandyPatch() {
 
 async function applyPesterPatch(skipConfirm) {
   if (busy || !S) return false;
-  if (S.running) { toast("Close the Xbox title first before patching the UI archive."); return false; }
+  if (S.running) { toast("请先关闭 Xbox 版游戏，再给 UI 归档打补丁。"); return false; }
   if (skipConfirm !== true) {
     const ok = await confirmBox(
-      "Apply Pester & Fappages UI Art Patch?",
-      "Backs up data\\ttdb\\ui\\ttdb_ui.ttpf to ttdb_ui.ttpf.bbc-orig and patches ONLY 52 unused slots with 50 AI Pester portraits plus custom Pester (flame) and Fappages (\"FP\") phone app icons (takes ~0.5 seconds). All stock UI and HUD textures stay untouched.",
-      "Apply Patch"
+      "应用 Pester 与 Fappages 界面美术补丁？",
+      "会把 data\\ttdb\\ui\\ttdb_ui.ttpf 备份为 ttdb_ui.ttpf.bbc-orig，并仅修补 52 个未使用的槽位，写入 50 张 Pester AI 头像以及自定义的 Pester（火焰）和 Fappages（\"FP\"）手机应用图标（约需 0.5 秒）。所有原版 UI 和 HUD 贴图都不会被改动。",
+      "应用补丁"
     );
     if (!ok) return false;
   }
   setBusy(true);
-  progress(true, "Applying Pester & Fappages UI art patch", 0, 0);
+  progress(true, "正在应用 Pester 与 Fappages 界面美术补丁", 0, 0);
   try {
     S = await call("apply_pester_patch");
     if (S.pester_patch && S.pester_patch.state === "patched") {
-      banner("Pester & Fappages UI Patch Applied", "Original backed up as ttdb_ui.ttpf.bbc-orig.");
+      banner("Pester 与 Fappages 界面补丁已应用", "原始文件已备份为 ttdb_ui.ttpf.bbc-orig。");
       return true;
     } else {
-      toast("Patch cancelled — no the Xbox title folder selected.", true);
+      toast("补丁已取消 —— 未选择 Xbox 版游戏文件夹。", true);
       return false;
     }
   } catch {
-    banner("Pester UI Patch Failed", "See the message on the right.", true);
+    banner("Pester 界面补丁失败", "请查看右侧的提示信息。", true);
     return false;
   } finally {
     progress(false);
@@ -1506,20 +1506,20 @@ async function applyPesterPatch(skipConfirm) {
 
 async function restorePesterPatch() {
   if (busy || !S) return;
-  if (S.running) { toast("Close the Xbox title first before restoring the UI archive."); return; }
+  if (S.running) { toast("请先关闭 Xbox 版游戏，再还原 UI 归档。"); return; }
   const ok = await confirmBox(
-    "Restore Original UI Archive?",
-    "Restores the untouched stock ttdb_ui.ttpf from ttdb_ui.ttpf.bbc-orig.",
-    "Restore"
+    "还原原始 UI 归档？",
+    "从 ttdb_ui.ttpf.bbc-orig 还原未经修改的原版 ttdb_ui.ttpf。",
+    "还原"
   );
   if (!ok) return;
   setBusy(true);
-  progress(true, "Restoring original UI archive", 0, 0);
+  progress(true, "正在还原原始 UI 归档", 0, 0);
   try {
     S = await call("restore_pester_patch");
-    banner("Original UI Archive Restored", "ttdb_ui.ttpf is back to stock.");
+    banner("原始 UI 归档已还原", "ttdb_ui.ttpf 已恢复为原版。");
   } catch {
-    banner("Restore Failed", "See the message on the right.", true);
+    banner("还原失败", "请查看右侧的提示信息。", true);
   } finally {
     progress(false);
     setBusy(false);
@@ -1530,21 +1530,21 @@ async function updateLarp() {
   if (busy || !S || !S.larp_update) return;
   if (!S.larp_update.available && !S.legacy_compiled_exe) return;
   const title = S.legacy_compiled_exe
-    ? `Install stock LARP v${S.larp_update.latest}?`
-    : `Update LARP to v${S.larp_update.latest}?`;
+    ? `要安装原版 LARP v${S.larp_update.latest} 吗？`
+    : `要将 LARP 更新到 v${S.larp_update.latest} 吗？`;
   const ok = await confirmBox(
     title,
-    `Downloads official stock LARP v${S.larp_update.latest} from github.com/larpcity/larp and updates your folder in place. Your Universal mods, mods.ini, custom radios, saves and shader cache stay untouched.`,
-    S.legacy_compiled_exe ? "Install Stock LARP" : "Update LARP"
+    `会从 github.com/larpcity/larp 下载官方原版 LARP v${S.larp_update.latest} 并就地更新你的文件夹。你的通用模组、mods.ini、自定义电台、存档和着色器缓存都会保持不变。`,
+    S.legacy_compiled_exe ? "安装原版 LARP" : "更新 LARP"
   );
   if (!ok) return;
   setBusy(true);
-  progress(true, "Checking larpcity/larp releases", 0, 0);
+  progress(true, "正在检查 larpcity/larp 的发布版本", 0, 0);
   try {
     S = await call("update_larp");
-    banner(`Stock LARP v${S.larp_update ? S.larp_update.current : ""} ready`, "Your mods, custom radios and saves were kept.");
+    banner(`原版 LARP v${S.larp_update ? S.larp_update.current : ""} 已就绪`, "你的模组、自定义电台和存档均已保留。");
   } catch {
-    banner("LARP update failed", "See the message on the right.", true);
+    banner("LARP 更新失败", "请查看右侧的提示信息。", true);
   } finally {
     progress(false);
     setBusy(false);
@@ -1562,12 +1562,12 @@ async function installStockLarp() {
 async function install() {
   if (busy) return;
   setBusy(true);
-  progress(true, "Starting", 0, 0);
+  progress(true, "正在开始", 0, 0);
   try {
     S = await call("install_online");
-    banner("Mod support installed", "Pick your mods, then hit Play.");
+    banner("模组支持已安装", "选择你的模组，然后点击“启动游戏”。");
   } catch {
-    banner("Install failed", "Nothing was changed. See the message on the right.", true);
+    banner("安装失败", "没有改动任何内容。请查看右侧的提示信息。", true);
   } finally {
     progress(false);
     setBusy(false);
@@ -1581,16 +1581,16 @@ async function installZip() {
     let r = await call("install_file", { path: null, force: false });
     if (r.unknown) {
       setBusy(false);
-      const ok = await confirmBox("Unknown package",
-        "This zip isn't the one the newest release lists, so it can't be checked. Only install it if you trust where it came from. Install anyway?",
-        "Install anyway");
+      const ok = await confirmBox("未知的安装包",
+        "这个 zip 不在最新发布版本列出的清单中，因此无法校验。只有在你信任它的来源时才安装。仍要安装吗？",
+        "仍然安装");
       if (!ok) return;
       setBusy(true);
       r = await call("install_file", { path: r.path, force: true });
     }
-    if (r.status) { S = r.status; banner("Mod support installed", "Pick your mods, then hit Play."); }
+    if (r.status) { S = r.status; banner("模组支持已安装", "选择你的模组，然后点击“启动游戏”。"); }
   } catch {
-    banner("Install failed", "See the message on the right.", true);
+    banner("安装失败", "请查看右侧的提示信息。", true);
   } finally {
     progress(false);
     setBusy(false);
@@ -1599,14 +1599,14 @@ async function installZip() {
 
 async function restore() {
   if (busy) return;
-  const ok = await confirmBox("Restore the original?",
-    "This puts back the launcher files that were there before mod support was installed. Your mod choices stay saved in mods.ini.",
-    "Restore");
+  const ok = await confirmBox("要还原为原始文件吗？",
+    "这会把启动器文件恢复成安装模组支持之前的样子。你在 mods.ini 中的模组选择仍会保留。",
+    "还原");
   if (!ok) return;
   setBusy(true);
   try {
     S = await call("restore");
-    banner("Original restored", "Mod support is off. Install it again any time.");
+    banner("已还原为原始文件", "模组支持已关闭。随时可以重新安装。");
   } catch { /* toast shown */ } finally { setBusy(false); }
 }
 
@@ -1614,10 +1614,10 @@ async function play() {
   if (!S || $("btn-play").disabled) return;
   if (needsPesterPatch()) {
     const applyNow = await confirmBox(
-      "Pester & Fappages UI Art Patch Not Applied",
-      "VISF is enabled, but the Pester & Fappages UI Art Patch isn't applied yet (Pester will show stock placeholder cards and icons).\n\nClick Apply Now to patch in ~0.4 seconds before playing, or Launch Anyway.",
-      "Apply Now",
-      "Launch Anyway"
+      "Pester 与 Fappages 界面美术补丁尚未应用",
+      "VISF 已启用，但 Pester 与 Fappages 界面美术补丁尚未应用（Pester 只会显示原版的占位卡片和图标）。\n\n点击“立即应用”可在约 0.4 秒内完成打补丁后再启动，或选择“仍然启动”。",
+      "立即应用",
+      "仍然启动"
     );
     if (applyNow) {
       const ok = await applyPesterPatch(true);
@@ -1628,10 +1628,10 @@ async function play() {
     const isVodkaGui = S.launcher && S.launcher.family === "VODKA" && S.start && S.start.toLowerCase() === "vodka-launcher.exe";
     S = await call("play");
     banner(
-      "Starting",
+      "正在启动",
       isVodkaGui
-        ? "VODKA Launcher opened — click Play inside VODKA Launcher with your BBC mods active."
-        : "The game opens in its own window."
+        ? "已打开 VODKA Launcher —— 请在 VODKA Launcher 中点击 Play 启动游戏（你的 BBC 模组会生效）。"
+        : "游戏会在独立窗口中打开。"
     );
   } catch { /* toast shown */ }
   render();
@@ -1640,11 +1640,11 @@ async function play() {
 async function updateManager() {
   if (busy) return;
   setBusy(true);
-  progress(true, "Checking manager release", 0, 0);
+  progress(true, "正在检查管理器发布版本", 0, 0);
   try {
     await call("update_manager");
   } catch {
-    banner("Manager update failed", "See the message on the right.", true);
+    banner("管理器更新失败", "请查看右侧的提示信息。", true);
     progress(false);
     setBusy(false);
   }
@@ -1655,12 +1655,12 @@ async function autoUpdateModsIfReady() {
   if (S.catalog_source !== "online") return;
   if (S.launcher && !S.launcher.ok) return;
   setBusy(true);
-  progress(true, `Auto-updating mods to v${S.catalog.version}`, 0, 0);
+  progress(true, `正在自动更新模组到 v${S.catalog.version}`, 0, 0);
   try {
     S = await call("install_online");
-    banner(`Mods auto-updated to v${S.catalog.version}`, "Latest mods from fxceless/bbc-mods are ready.");
+    banner(`模组已自动更新到 v${S.catalog.version}`, "来自 fxceless/bbc-mods 的最新模组已就绪。");
   } catch {
-    toast("Auto-update failed — click Update Mods to retry.");
+    toast("自动更新失败 —— 请点击“更新模组”重试。");
   } finally {
     progress(false);
     setBusy(false);
@@ -1673,9 +1673,9 @@ async function checkUpdates() {
     if (S.installed && !S.up_to_date && S.auto_update_mods && !S.running && (!S.launcher || S.launcher.ok)) {
       await autoUpdateModsIfReady();
     } else if (S.installed && !S.up_to_date) {
-      toast(`v${S.catalog.version} is out — click Update Mods to install the latest DLLs.`, true);
+      toast(`v${S.catalog.version} 已发布 —— 请点击“更新模组”安装最新的 DLL。`, true);
     } else {
-      toast("Mods are up to date.", true);
+      toast("模组已是最新版本。", true);
     }
   } catch { /* toast shown */ }
   render();

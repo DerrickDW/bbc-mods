@@ -217,16 +217,16 @@ pub fn has_entered_gameplay() -> bool {
     GAMEPLAY_READY_SEEN.load(Ordering::Acquire)
 }
 
-pub const HAPTICS_NAMES: &[&str] = &["Off", "Low", "Medium", "High"];
-pub const VOLUME_NAMES: &[&str] = &["Off", "Low", "Medium", "High"];
+pub const HAPTICS_NAMES: &[&str] = &["关", "低", "中", "高"];
+pub const VOLUME_NAMES: &[&str] = &["关", "低", "中", "高"];
 pub const SLOT_NAMES: &[&str] = &[
-    "Standalone (Default)",
-    "Sledgehammer Slot",
-    "Cleaver Slot",
-    "Crowbar Slot",
-    "Knife Slot (Legacy)",
+    "独立槽位（默认）",
+    "大锤槽位",
+    "砍刀槽位",
+    "撬棍槽位",
+    "小刀槽位（旧版）",
 ];
-pub const WEDGE_NAMES: &[&str] = &["Melee Wedge (Default)", "Longarm Wedge"];
+pub const WEDGE_NAMES: &[&str] = &["近战扇区（默认）", "长武器扇区"];
 
 // Verified weapon + UI text label hashes (`weapon_metadata.rpf` & `8756a159d58e61f7.json`)
 const WEAPON_MELEE_KNIFE: u32 = 0xDB21_AC8C;
@@ -503,7 +503,7 @@ pub fn refresh_dynamic_labels() {
     let active_idx = SLOT_CHOICE.load(Ordering::Acquire).min(SLOTS.len() - 1);
     for (idx, s) in SLOTS.iter().enumerate() {
         let text = if enabled && idx == active_idx {
-            Some("Chainsaw")
+            Some("电锯")
         } else {
             None
         };

@@ -367,9 +367,14 @@ unsafe fn serve_player_art(tex_mgr: usize) -> usize {
     let np = crate::radio::active_now_playing();
     let (_, pos_ms, dur_ms) = crate::radio::active_timing_ms();
     let (title, artist, playing) = match &np {
+        // 卡片上的标题/艺人由本模组直接画进图片（不经宿主的动态标签翻译），故先按界面语言翻译。
         Some(np) => (
-            if np.title.is_empty() { np.station.clone() } else { np.title.clone() },
-            if np.artist.is_empty() { np.station.clone() } else { format!("{}  ·  {}", np.artist, np.station) },
+            if np.title.is_empty() { np.station.clone() } else { crate::sdk::tr(&np.title).into_owned() },
+            if np.artist.is_empty() {
+                np.station.clone()
+            } else {
+                format!("{}  ·  {}", crate::sdk::tr(&np.artist), np.station)
+            },
             np.playing,
         ),
         None => (

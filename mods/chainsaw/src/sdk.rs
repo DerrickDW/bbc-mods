@@ -52,6 +52,8 @@ type SdkRegisterChoice = unsafe extern "C" fn(
     set: extern "C" fn(usize),
 );
 type SdkLog = unsafe extern "C" fn(utf8_ptr: *const u8, utf8_len: usize);
+type SdkIsZh = extern "C" fn() -> u8;
+type SdkTr = unsafe extern "C" fn(utf8_ptr: *const u8, utf8_len: usize) -> *const c_char;
 
 struct SdkTable {
     detour: SdkDetour,
@@ -59,6 +61,8 @@ struct SdkTable {
     register_switch: SdkRegisterSwitch,
     register_choice: SdkRegisterChoice,
     log: Option<SdkLog>,
+    is_zh: Option<SdkIsZh>,
+    tr: Option<SdkTr>,
 }
 
 static SDK: OnceLock<SdkTable> = OnceLock::new();
@@ -95,6 +99,8 @@ pub fn init(tls_index: u32) -> bool {
         return false;
     };
     let log = unsafe { sym::<SdkLog>(hmod, c"bbc_sdk_log") };
+    let is_zh = unsafe { sym::<SdkIsZh>(hmod, c"bbc_sdk_is_zh") };
+    let tr = unsafe { sym::<SdkTr>(hmod, c"bbc_sdk_tr") };
 
     let _ = SDK.set(SdkTable {
         detour,
@@ -102,6 +108,8 @@ pub fn init(tls_index: u32) -> bool {
         register_switch,
         register_choice,
         log,
+        is_zh,
+        tr,
     });
     true
 }
@@ -318,4 +326,34 @@ pub fn safe_read<T: Copy>(addr: usize) -> Option<T> {
     } else {
         None
     }
+}
+
+/// 宿主当前界面语言是否为简体中文（宿主未导出该函数时默认中文）。
+pub fn is_zh() -> bool {
+    SDK.get().and_then(|s| s.is_zh).map(|f| f() != 0).unwrap_or(true)
+}
+
+/// 将中文源文本翻译为当前 BBC Mods 界面语言（中文模式原样返回）。
+pub fn tr(s: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    let Some(f) = SDK.get().and_then(|s| s.tr) else {
+        return Cow::Borrowed(s);
+    };
+    let p = unsafe { f(s.as_ptr(), s.len()) };
+    if p.is_null() {
+        return Cow::Borrowed(s);
+    }
+    match unsafe { std::ffi::CStr::from_ptr(p) }.to_str() {
+        Ok(t) => Cow::Borrowed(t),
+        Err(_) => Cow::Borrowed(s),
+    }
+}
+
+/// 与 [`tr`] 相同，但直接给出宿主托管的 NUL 终止 C 字符串（进程生命周期有效）。
+/// 用于把译文写进游戏文本**指针字段**（如 `CLocalizedText` 的 borrowed-static 指针）的场合，
+/// 调用方无法持有 `Cow` 的临时缓冲。
+pub fn tr_cstr(s: &str) -> Option<*const c_char> {
+    let f = SDK.get().and_then(|s| s.tr)?;
+    let p = unsafe { f(s.as_ptr(), s.len()) };
+    if p.is_null() { None } else { Some(p) }
 }

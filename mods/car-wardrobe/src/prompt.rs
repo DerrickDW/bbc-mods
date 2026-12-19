@@ -171,7 +171,9 @@ unsafe fn set_enabled(b: usize, prompt: usize, enabled: bool) {
 }
 
 unsafe fn set_text_cstr(b: usize, prompt: usize, text: &str) {
-    let Ok(cs) = CString::new(text) else { return };
+    // Direct CUiPrompt text bypasses the automatic translation channels, so translate here.
+    let text = crate::sdk::tr(text);
+    let Ok(cs) = CString::new(text.as_ref()) else { return };
     let set_cstr: unsafe extern "win64" fn(usize, *const i8) -> u8 =
         unsafe { core::mem::transmute(b + RVA_UIPROMPT_SET_TEXT_CSTR) };
     let after: unsafe extern "win64" fn(usize, usize) =
@@ -279,7 +281,7 @@ fn ensure_init(st: &mut PromptState, b: usize, initial_pos: Vec3) -> bool {
         set_id(prompt, PROMPT_ID_CAR_WARDROBE);
         set_std_mode(prompt);
         let ctrl_idx = add_ctrl(prompt, input_id, input_flag);
-        set_text_cstr(b, prompt, "Wardrobe");
+        set_text_cstr(b, prompt, "衣柜");
         set_enabled(b, prompt, false);
         let v = AlignedVec4([initial_pos.x, initial_pos.y, initial_pos.z, 0.0]);
         set_pt(prompt + UIPROMPT_ANCHOR_OFF, 0, &v, 0);

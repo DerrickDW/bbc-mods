@@ -132,10 +132,10 @@ pub extern "C" fn bbc_mod_init(game_base: usize, tls_index: u32) -> i32 {
 
     if sdk::init() {
         sdk::register_switch(
-            "Car Trunk Wardrobe",
+            "后备箱衣柜",
             "car_wardrobe.enabled",
-            "Car Trunk Wardrobe",
-            "Show a native 3D Wardrobe prompt at the back of your Personal Vehicle or last-driven car to open the game's Safehouse Wardrobe.",
+            "后备箱衣柜",
+            "在你的个人载具或上一辆驾驶的车辆尾部显示游戏原生的 3D“衣柜”提示，用于打开游戏的安全屋衣柜。",
             get_enabled,
             set_enabled,
         );

@@ -32,12 +32,12 @@ pub const LEADS: usize = 2;
 const LUCIA_AS: &[Character] = &[
     // ELEVEN 12-07: "only switch to lucia mandy and vicki for now so only 3 options" (Bae-Luxe 0x83b2_f7d6_6155_d398,
     // Roxy 0x607d_06da_3e30_8a2c left out for now).
-    Character { id: "lucia", name: "Lucia (herself)", key: 0 },
+    Character { id: "lucia", name: "Lucia (本人)", key: 0 },
     Character { id: "mandy", name: "Mandy", key: 0x9546_0bfd_b390_7738 },
     Character { id: "vicki", name: "Vicki", key: 0x6307_3d1e_e4a0_783a },
 ];
 const JASON_AS: &[Character] = &[
-    Character { id: "jason", name: "Jason (himself)", key: 0 },
+    Character { id: "jason", name: "Jason (本人)", key: 0 },
     Character { id: "cal", name: "Cal", key: 0x78b2_6fde_4636_0cd8 },
     Character { id: "boobie", name: "Boobie Ike", key: 0x1ac3_3233_2a7e_7c3f },
     Character { id: "drequan", name: "Dre'Quan", key: 0x7bec_e054_2858_499b },
@@ -120,15 +120,15 @@ pub fn swap_places() -> bool {
 }
 
 const HEAD: &str = "\
-; Character Swap (pause menu > Mod Settings > Character Swap; engine from the Protagonist Swap mod). Read again while the game runs.
-; The menu sets all of these; its changes are written here.
-; mod: on, or off (both leads as the game has them).
-; lucia: lucia (herself), vicki, mandy, baelux, roxy.   lucia_look: that character's outfit, from 0.
-; wardrobe: off (always the look above) or on (the game's wardrobe, barber and shops on Lucia).
-; jason_wardrobe: off or on, the same for Jason.
-; jason: jason (himself), cal, boobie, drequan, raul, brian.   jason_look: that character's outfit, from 0.
-; swap_places: on, the character a lead plays as is shown as that lead (no doubles in scenes); off, as the game has them.
-; lucia_was_swapped, jason_was_swapped: kept by the mod (yes once that lead has played as someone else: only then is their own look given back).
+; 角色替换（暂停菜单 > 模组设置 > 角色替换；引擎来自 Protagonist Swap 模组）。游戏运行期间会反复重新读取本文件。
+; 以下各项都由菜单写入；菜单里的改动也会写回这里。
+; mod: on 或 off（off 时两个主角都保持游戏原样）。
+; lucia: lucia（本人）, vicki, mandy, baelux, roxy。   lucia_look: 该角色的服装编号，从 0 开始。
+; wardrobe: off（始终使用上面的造型）或 on（Lucia 使用游戏的衣柜、理发店和商店）。
+; jason_wardrobe: off 或 on，对 Jason 同理。
+; jason: jason（本人）, cal, boobie, drequan, raul, brian。   jason_look: 该角色的服装编号，从 0 开始。
+; swap_places: on 时主角扮演的角色会以该主角的身份显示（场景里不会出现重复的人）；off 时保持游戏原样。
+; lucia_was_swapped, jason_was_swapped: 由模组记录（该主角扮演过别人之后为 yes：只有那时才会把其原本的造型还回去）。
 ";
 
 /// `character-swap.ini` beside `mods.ini` (launcher root: parent of `bin\` for LARP, or exe dir for flat VODKA).
@@ -143,8 +143,10 @@ pub fn file() -> Option<PathBuf> {
     Some(root.join("character-swap.ini"))
 }
 
+/// The file's header is player-facing (opened in an editor / BBC Mod Manager), so it follows the
+/// interface language; its keys and values stay as they are.
 fn text_now() -> String {
-    let head: String = HEAD.lines().map(|l| format!("{l}\r\n")).collect();
+    let head: String = bbc_mods::lang::tr(HEAD).lines().map(|l| format!("{l}\r\n")).collect();
     format!(
         "{head}mod = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_look_picked = {}\r\njason_look_picked = {}\r\n",
         if restore() { "off" } else { "on" },

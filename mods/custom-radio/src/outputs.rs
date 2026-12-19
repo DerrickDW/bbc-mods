@@ -64,9 +64,9 @@ impl Outputs {
     }
 
     fn labels(&self) -> Vec<String> {
-        let mut labels = vec!["System default".to_string()];
+        let mut labels = vec!["系统默认".to_string()];
         for (i, (_, label)) in self.devices.iter().enumerate() {
-            let name = label.as_deref().unwrap_or("Offline");
+            let name = label.as_deref().unwrap_or("离线");
             let repeated = self.devices.iter().filter(|(_, s)| s == label).count() > 1;
             labels.push(if repeated { format!("{name} ({})", i + 1) } else { name.to_string() });
         }
@@ -126,7 +126,7 @@ fn catalog(en: &IMMDeviceEnumerator) -> windows_core::Result<Vec<(String, String
         for i in 0..endpoints.GetCount()? {
             let Ok(dev) = endpoints.Item(i) else { continue };
             let Ok(id) = identifier(&dev) else { continue };
-            let name = label(&dev).unwrap_or_else(|_| format!("Audio {}", i + 1));
+            let name = label(&dev).unwrap_or_else(|_| format!("音频设备 {}", i + 1));
             list.push((id, name));
         }
     }
@@ -220,7 +220,7 @@ mod tests {
     fn offline_selection_reconnects_in_the_same_slot() {
         let mut list = Outputs { selected: "id".into(), ..Outputs::default() };
         list.refresh(Vec::new());
-        assert_eq!(list.labels()[list.index()], "Offline");
+        assert_eq!(list.labels()[list.index()], "离线");
         list.refresh(vec![("ID".into(), "Speakers".into())]);
         assert_eq!(list.index(), 1);
         assert_eq!(list.labels().len(), 2);

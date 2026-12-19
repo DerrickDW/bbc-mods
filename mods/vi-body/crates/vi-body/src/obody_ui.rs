@@ -1133,7 +1133,7 @@ fn build_rows_for_session(has_alt_target: bool) -> Vec<RowKind> {
 
 fn preset_display_name_for_slug(rows: &[RowKind], slug: &str) -> String {
     if slug.is_empty() {
-        return "Vanilla Stock".to_owned();
+        return "原版身材".to_owned();
     }
     for r in rows {
         if let RowKind::Preset { slug: s, name } = r {
@@ -1199,19 +1199,19 @@ fn current_obody_naming_display(now_ms: u64) -> Option<(String, String, String, 
             .copied()
             .unwrap_or(b'A') as char;
         let shown = if ch == ' ' { "SPC".to_owned() } else { ch.to_string() };
-        let row_lbl = format!("Name: {}[{shown}] (U/D=Char R=Add X=Del A=Save)", ns.buf);
-        let row_val = "A=SAVE".to_owned();
-        let hdr_lbl = "~y~TYPE PRESET NAME (B=Cancel)~s~".to_owned();
+        let row_lbl = format!("名称：{}[{shown}]（U/D=字符 R=添加 X=删除 A=保存）", ns.buf);
+        let row_val = "A=保存".to_owned();
+        let hdr_lbl = "~y~输入预设名称（B=取消）~s~".to_owned();
         let hdr_val = format!("{}[{shown}]", ns.buf);
         Some((row_lbl, row_val, hdr_lbl, hdr_val))
     } else {
         let row_lbl = if ns.buf.is_empty() {
-            format!("Name: {cursor} (Type or Enter/A=Auto | Esc/B=Cancel)")
+            format!("名称：{cursor}（直接输入 或 Enter/A=自动 | Esc/B=取消）")
         } else {
-            format!("Name: {}{cursor} (Enter/A=Save | Esc/B=Cancel)", ns.buf)
+            format!("名称：{}{cursor}（Enter/A=保存 | Esc/B=取消）", ns.buf)
         };
-        let row_val = "ENTER=SAVE".to_owned();
-        let hdr_lbl = "~y~TYPE PRESET NAME (Esc=Cancel)~s~".to_owned();
+        let row_val = "ENTER=保存".to_owned();
+        let hdr_lbl = "~y~输入预设名称（Esc=取消）~s~".to_owned();
         let hdr_val = format!("{}{cursor}", ns.buf);
         Some((row_lbl, row_val, hdr_lbl, hdr_val))
     }
@@ -1240,7 +1240,7 @@ fn sync_rows_to_datamodel(sess: &mut ObodySession, notify_existing: bool) {
                     (hdr_lbl.clone(), hdr_val.clone(), true, false, true)
                 } else {
                     (
-                        format!("~y~OBODY  -  {}~s~", sess.target.display_name),
+                        format!("~y~OBODY  -  {}~s~", crate::sdk::tr(&sess.target.display_name)),
                         cur_name.clone(),
                         true,
                         false,
@@ -1249,22 +1249,22 @@ fn sync_rows_to_datamodel(sess: &mut ObodySession, notify_existing: bool) {
                 }
             }
             RowKind::RandomPreset => (
-                "Random Installed CBBE Preset".to_owned(),
-                "ROLL".to_owned(),
+                "随机已安装 CBBE 预设".to_owned(),
+                "随机".to_owned(),
                 true,
                 true,
                 true,
             ),
             RowKind::ToggleNaked => {
                 let lbl = if sess.target.is_player {
-                    "Make Naked".to_owned()
+                    "脱光衣服".to_owned()
                 } else {
-                    "Make NPC Naked".to_owned()
+                    "让 NPC 脱光".to_owned()
                 };
                 let tag = if crate::obody_naked::is_ped_naked(sess.target.ped, sess.target.handle) {
-                    "ON".to_owned()
+                    "开".to_owned()
                 } else {
-                    "OFF".to_owned()
+                    "关".to_owned()
                 };
                 (lbl, tag, true, true, true)
             }
@@ -1273,8 +1273,8 @@ fn sync_rows_to_datamodel(sess: &mut ObodySession, notify_existing: bool) {
                     (row_lbl.clone(), row_val.clone(), true, true, true)
                 } else {
                     (
-                        "Save New Preset (Type Name)".to_owned(),
-                        "TYPE".to_owned(),
+                        "保存为新预设（输入名称）".to_owned(),
+                        "输入".to_owned(),
                         true,
                         true,
                         true,
@@ -1286,22 +1286,22 @@ fn sync_rows_to_datamodel(sess: &mut ObodySession, notify_existing: bool) {
                     .alt_target
                     .as_ref()
                     .map(|t| t.display_name.as_str())
-                    .unwrap_or("Player");
-                (format!("Switch Target → {alt_nm}"), "SWAP".to_owned(), true, true, true)
+                    .unwrap_or("玩家");
+                (format!("切换目标 → {alt_nm}"), "切换".to_owned(), true, true, true)
             }
             RowKind::VanillaStock => {
                 let tag = if sess.active_slug.is_empty() {
-                    "ACTIVE".to_owned()
+                    "使用中".to_owned()
                 } else {
-                    "STOCK".to_owned()
+                    "原版".to_owned()
                 };
-                ("Vanilla Stock (Reset)".to_owned(), tag, true, true, true)
+                ("原版身材（重置）".to_owned(), tag, true, true, true)
             }
             RowKind::Preset { slug, name } => {
                 let tag = if slug == &sess.active_slug {
-                    "ACTIVE".to_owned()
+                    "使用中".to_owned()
                 } else if slug == &saved_slug {
-                    "SAVED".to_owned()
+                    "已保存".to_owned()
                 } else {
                     "CBBE".to_owned()
                 };
@@ -1309,8 +1309,10 @@ fn sync_rows_to_datamodel(sess: &mut ObodySession, notify_existing: bool) {
             }
         };
 
-        wardrobe_studio::set_local_label(lbl_h, &lbl);
-        wardrobe_studio::set_local_label(val_h, &val);
+        // These buffers are served by vi_body's own chained CTheText lookup hook (ahead of the
+        // host's), so the host never translates them: translate for display right here.
+        wardrobe_studio::set_local_label(lbl_h, crate::sdk::tr(&lbl).as_ref());
+        wardrobe_studio::set_local_label(val_h, crate::sdk::tr(&val).as_ref());
 
         unsafe {
             let item = &mut (*ROOT_DATA.get()).items[i];
@@ -1360,7 +1362,8 @@ fn open_window_for_target(now_ms: u64) {
             unsafe {
                 rva::post_feed_toast(
                     "VI OBody",
-                    "Look directly at a female NPC (or play as Lucia/Mandy/Vicky) and press O.",
+                    crate::sdk::tr("直视一名女性 NPC（或以 Lucia/Mandy/Vicky 游玩）并按 O。")
+                        .as_ref(),
                     3.0,
                 );
             }
@@ -1473,8 +1476,12 @@ fn apply_and_save_selection(sess: &mut ObodySession, slug: Option<&str>) -> (&'s
         sess.target.model_key
     );
     (
-        "VI OBody Saved",
-        format!("Saved {pname} for {}.", sess.target.display_name),
+        "VI OBody 已保存",
+        format!(
+            "已为 {} 保存 {}。",
+            crate::sdk::tr(&sess.target.display_name),
+            crate::sdk::tr(&pname)
+        ),
     )
 }
 
@@ -1590,18 +1597,27 @@ fn handle_gdl_action(action: GdlAction, now_ms: u64) {
                                         sync_rows_to_datamodel(sess, true);
                                         toast = Some((
                                             "VI OBody",
-                                            format!("Stripped {}.", sess.target.display_name),
+                                            format!(
+                                                "已脱光 {} 的衣服。",
+                                                crate::sdk::tr(&sess.target.display_name)
+                                            ),
                                         ));
                                     }
                                     Ok(false) => {
                                         sync_rows_to_datamodel(sess, true);
                                         toast = Some((
                                             "VI OBody",
-                                            format!("Restored clothes on {}.", sess.target.display_name),
+                                            format!(
+                                                "已为 {} 穿回衣服。",
+                                                crate::sdk::tr(&sess.target.display_name)
+                                            ),
                                         ));
                                     }
                                     Err(e) => {
-                                        toast = Some(("VI OBody", format!("Naked toggle failed: {e}")));
+                                        toast = Some((
+                                            "VI OBody",
+                                            format!("裸体切换失败：{}", crate::sdk::tr(e)),
+                                        ));
                                     }
                                 }
                             }
@@ -1648,7 +1664,11 @@ fn handle_gdl_action(action: GdlAction, now_ms: u64) {
 
             if let Some((title, body)) = toast {
                 unsafe {
-                    rva::post_feed_toast(title, &body, 2.5);
+                    rva::post_feed_toast(
+                        crate::sdk::tr(title).as_ref(),
+                        crate::sdk::tr(&body).as_ref(),
+                        2.5,
+                    );
                 }
             }
         }
@@ -1715,14 +1735,18 @@ fn confirm_save_as_new_preset(typed: &str) {
                         sess.target.model_key
                     );
                     toast_msg = Some((
-                        "VI OBody Saved",
-                        format!("Saved '{new_name}' for {}.", sess.target.display_name),
+                        "VI OBody 已保存",
+                        format!(
+                            "已为 {} 保存“{}”。",
+                            crate::sdk::tr(&sess.target.display_name),
+                            crate::sdk::tr(&new_name)
+                        ),
                     ));
                 }
                 Err(e) => {
                     tracing::warn!("vi_body [obody]: save_named_new_preset_for_target failed: {e}");
                     sync_rows_to_datamodel(sess, true);
-                    toast_msg = Some(("VI OBody", format!("Save failed: {e}")));
+                    toast_msg = Some(("VI OBody", format!("保存失败：{}", crate::sdk::tr(&e))));
                 }
             }
         }
@@ -1736,7 +1760,11 @@ fn confirm_save_as_new_preset(typed: &str) {
     }
     if let Some((title, body)) = toast_msg {
         unsafe {
-            rva::post_feed_toast(title, &body, 2.5);
+            rva::post_feed_toast(
+                crate::sdk::tr(title).as_ref(),
+                crate::sdk::tr(&body).as_ref(),
+                2.5,
+            );
         }
     }
 }

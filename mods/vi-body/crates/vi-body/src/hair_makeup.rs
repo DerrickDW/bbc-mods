@@ -318,15 +318,15 @@ pub const fn is_tattoo_category(cat: GroomCategory) -> bool {
 #[inline]
 const fn tattoo_fallback_prefix(cat: GroomCategory) -> &'static str {
     match cat {
-        GroomCategory::TattooHead => "Head Tattoo",
-        GroomCategory::TattooLeftArm => "Left Arm Tattoo",
-        GroomCategory::TattooRightArm => "Right Arm Tattoo",
-        GroomCategory::TattooHands => "Hand Tattoo",
-        GroomCategory::TattooChest => "Chest Tattoo",
-        GroomCategory::TattooBack => "Back Tattoo",
-        GroomCategory::TattooLeftLeg => "Left Leg Tattoo",
-        GroomCategory::TattooRightLeg => "Right Leg Tattoo",
-        _ => "Tattoo",
+        GroomCategory::TattooHead => "头部纹身",
+        GroomCategory::TattooLeftArm => "左臂纹身",
+        GroomCategory::TattooRightArm => "右臂纹身",
+        GroomCategory::TattooHands => "手部纹身",
+        GroomCategory::TattooChest => "胸部纹身",
+        GroomCategory::TattooBack => "背部纹身",
+        GroomCategory::TattooLeftLeg => "左腿纹身",
+        GroomCategory::TattooRightLeg => "右腿纹身",
+        _ => "纹身",
     }
 }
 
@@ -2299,34 +2299,40 @@ fn item_def_skin_tone_hash(mut item: u32) -> Option<u32> {
 fn classify_skin_tone_label(chromo: [f32; 3], idx_num: usize) -> String {
     let [mel, blend, hemo] = chromo;
     let tier = if mel < 0.045 {
-        "Porcelain Fair"
+        "瓷白"
     } else if mel < 0.100 {
-        "Fair"
+        "白皙"
     } else if mel < 0.160 {
-        "Light"
+        "浅色"
     } else if mel < 0.220 {
-        "Medium"
+        "中等"
     } else if mel < 0.285 {
-        "Tan"
+        "小麦色"
     } else if mel < 0.345 {
-        "Bronze"
+        "古铜色"
     } else if mel < 0.405 {
-        "Brown"
+        "棕色"
     } else {
-        "Deep Ebony"
+        "乌木黑"
     };
     let undertone = if hemo >= 0.17 {
-        "Rosy"
+        "红润"
     } else if blend >= 0.65 {
-        if mel >= 0.34 { "Rich" } else { "Cool" }
+        if mel >= 0.34 { "浓郁" } else { "冷调" }
     } else if blend >= 0.30 && hemo < 0.11 {
-        "Olive"
+        "橄榄"
     } else if blend < 0.20 && mel >= 0.16 && mel < 0.34 {
-        "Golden"
+        "金调"
     } else {
-        "Warm"
+        "暖调"
     };
-    format!("{tier} {undertone} #{idx_num}")
+    // Display-only: translate the two descriptive words, keep the numeric suffix as-is.
+    format!(
+        "{} {} #{}",
+        crate::sdk::tr(tier),
+        crate::sdk::tr(undertone),
+        idx_num
+    )
 }
 
 /// Reads the Xbox title's global disabled-item table (`[base + 0x0AB5_68FC]` count, `[base + 0x0AB5_6900]`
@@ -2658,7 +2664,7 @@ fn resolve_item_label(w: &[u32; 6], subcat_label: Option<&str>, fallback_prefix:
     if let Some(sub) = subcat_label {
         format!("{sub} #{idx}")
     } else {
-        format!("{fallback_prefix} #{idx}")
+        format!("{} #{idx}", crate::sdk::tr(fallback_prefix))
     }
 }
 
@@ -2673,9 +2679,9 @@ fn resolve_id_label(item: u32, fallback_prefix: &str, idx: usize) -> String {
         }
     }
     if let Some(s) = piercing_style_label(item) {
-        return s.to_string();
+        return crate::sdk::tr(s).into_owned();
     }
-    format!("{fallback_prefix} #{idx}")
+    format!("{} #{idx}", crate::sdk::tr(fallback_prefix))
 }
 
 fn find_grooming_nodes(node_ptr: usize, depth: usize, out: &mut Vec<(u32, usize)>) {
@@ -2736,73 +2742,73 @@ fn collect_refs(node_ptr: usize, depth: usize, sub_hash: u32, out: &mut Vec<(u32
 fn piercing_style_label(item: u32) -> Option<&'static str> {
     Some(match item {
         // Female Clothing Shop Earrings (`0x1B2A_E76C`)
-        0x4F4A_1246 => "Hoop A",
-        0x6692_140D => "Hoop B",
-        0x70C2_D513 => "Hoop C",
-        0xCB14_B8D5 => "Hoop D",
-        0x199D_5509 => "Large Hoop A",
-        0x6851_E279 => "Large Hoop B",
-        0x02D1_35CB => "Double Hoop A",
-        0xCD71_CB0D => "Double Hoop B",
-        0x93E4_4DEA => "Double Hoop C",
-        0x2F4F_04C1 => "Thick Hoop A",
-        0xFF72_B62F => "Thick Hoop B",
-        0x1D51_92CC => "Drop A",
-        0x8BCC_6FC8 => "Drop B",
-        0xC15C_17A3 => "Drop C",
-        0x1016_725B => "Long Drop A",
-        0x2B39_3269 => "Long Drop B",
-        0x206E_A7CB => "Dangle A",
-        0x8553_65A0 => "Dangle B",
-        0xF2B7_3A8D => "Dangle C",
-        0x4639_19C2 => "Stud A",
-        0xEA7C_2020 => "Stud B",
-        0x5D17_1207 => "Gold Stud",
+        0x4F4A_1246 => "圆环 A",
+        0x6692_140D => "圆环 B",
+        0x70C2_D513 => "圆环 C",
+        0xCB14_B8D5 => "圆环 D",
+        0x199D_5509 => "大圆环 A",
+        0x6851_E279 => "大圆环 B",
+        0x02D1_35CB => "双层圆环 A",
+        0xCD71_CB0D => "双层圆环 B",
+        0x93E4_4DEA => "双层圆环 C",
+        0x2F4F_04C1 => "粗圆环 A",
+        0xFF72_B62F => "粗圆环 B",
+        0x1D51_92CC => "垂坠 A",
+        0x8BCC_6FC8 => "垂坠 B",
+        0xC15C_17A3 => "垂坠 C",
+        0x1016_725B => "长垂坠 A",
+        0x2B39_3269 => "长垂坠 B",
+        0x206E_A7CB => "吊坠 A",
+        0x8553_65A0 => "吊坠 B",
+        0xF2B7_3A8D => "吊坠 C",
+        0x4639_19C2 => "耳钉 A",
+        0xEA7C_2020 => "耳钉 B",
+        0x5D17_1207 => "金耳钉",
         // Female Parlor Earrings (`0xCC22_98F7`)
-        0x5A71_FA8B => "Parlor Hoop",
-        0x8FD3_FCC7 => "Multi Ear A",
-        0xC972_3BD6 => "Multi Ear B",
-        0x4936_04D5 => "Multi Ear C",
-        0xD83C_8DE7 => "Multi Ear D",
-        0x5FFF_B2A2 => "Multi Ear E",
-        0x0DCF_C490 => "Multi Ear F",
+        0x5A71_FA8B => "沙龙圆环",
+        0x8FD3_FCC7 => "多环耳饰 A",
+        0xC972_3BD6 => "多环耳饰 B",
+        0x4936_04D5 => "多环耳饰 C",
+        0xD83C_8DE7 => "多环耳饰 D",
+        0x5FFF_B2A2 => "多环耳饰 E",
+        0x0DCF_C490 => "多环耳饰 F",
         // Male Earrings (`0xCC22_98F7`)
-        0xC6AA_C15F => "Hoop A",
-        0x1106_EF81 => "Hoop B",
-        0x37BD_560C => "Hoop C",
-        0x64DA_1894 => "Hoop D",
-        0x1C69_E1D1 => "Stud A",
-        0x0DFB_4885 => "Stud B",
+        0xC6AA_C15F => "圆环 A",
+        0x1106_EF81 => "圆环 B",
+        0x37BD_560C => "圆环 C",
+        0x64DA_1894 => "圆环 D",
+        0x1C69_E1D1 => "耳钉 A",
+        0x0DFB_4885 => "耳钉 B",
         // Nose Piercings (`0xDF1E_409B`)
-        0xB31E_F9E1 => "Nose Hoop A",
-        0x514D_4B1A => "Nose Hoop B",
-        0x1AF0_7B93 => "Nose Hoop C",
-        0xD3AE_FC5E => "Nose Hoop D",
-        0x0E31_CC9F => "Nose Multi A",
-        0xF7EB_8CB6 => "Nose Multi B",
-        0xCC65_BA0E => "Nose Stud",
-        0x01C2_6B79 => "Nose Hoop",
-        0x76B9_075C => "Nose Multi",
-        0x2BED_3F5A => "Nose Stud",
+        0xB31E_F9E1 => "鼻环 A",
+        0x514D_4B1A => "鼻环 B",
+        0x1AF0_7B93 => "鼻环 C",
+        0xD3AE_FC5E => "鼻环 D",
+        0x0E31_CC9F => "鼻部多环 A",
+        0xF7EB_8CB6 => "鼻部多环 B",
+        0xCC65_BA0E => "鼻钉",
+        0x01C2_6B79 => "鼻环",
+        0x76B9_075C => "鼻部多环",
+        0x2BED_3F5A => "鼻钉",
         // Lip Piercings (`0x0F32_7CC6`)
-        0x1A6C_4856 => "Lip Hoop",
-        0x81A6_3180 => "Lip Multi A",
-        0xC92F_F404 => "Lip Multi B",
-        0xBF4F_47CE => "Lip Hoop",
+        0x1A6C_4856 => "唇环",
+        0x81A6_3180 => "唇部多环 A",
+        0xC92F_F404 => "唇部多环 B",
+        0xBF4F_47CE => "唇环",
         // Eyebrow Piercings (`0xC003_799B` / `0x5C24_26FA`)
-        0xF710_E223 | 0x906A_3109 | 0x1A21_2810 | 0x1CFB_2342 => "Brow Bar",
-        0x1F6E_891F | 0xDBF3_62AB => "Brow Hoop",
+        0xF710_E223 | 0x906A_3109 | 0x1A21_2810 | 0x1CFB_2342 => "眉杆",
+        0x1F6E_891F | 0xDBF3_62AB => "眉环",
         // Upper Ear / Helix (`0x3F69_BB8E` / `0x93D0_787E`)
-        0x3F90_0803 => "Helix Multi A",
-        0x51B4_0FB6 => "Helix Multi B",
-        0xCB61_5D5F => "Helix Multi C",
-        0x6954_65D5 => "Helix Stud A",
-        0xEB67_89E5 => "Helix Stud B",
-        0xF10F_3F43 => "Helix Hoop",
-        0x8875_E24C => "Helix Multi A",
-        0x2FED_94F6 => "Helix Multi B",
-        0xD9A9_9157 | 0x86C2_D59B => "Helix Stud",
-        0xC057_2A5D => "Helix Bar",
+        0x3F90_0803 => "耳骨多环 A",
+        0x51B4_0FB6 => "耳骨多环 B",
+        0xCB61_5D5F => "耳骨多环 C",
+        0x6954_65D5 => "耳骨钉 A",
+        0xEB67_89E5 => "耳骨钉 B",
+        0xF10F_3F43 => "耳骨环",
+        0x8875_E24C => "耳骨多环 A",
+        0x2FED_94F6 => "耳骨多环 B",
+        0xD9A9_9157 | 0x86C2_D59B => "耳骨钉",
+        0xC057_2A5D => "耳骨杆",
         _ => return None,
     })
 }
@@ -2811,14 +2817,14 @@ fn piercing_style_label(item: u32) -> Option<&'static str> {
 #[inline]
 fn piercing_or_grill_category(slot: u32) -> Option<(GroomCategory, &'static str)> {
     match slot {
-        SLOT_PIERCING_COMBO | SLOT_PIERCING_EARLOBES => Some((GroomCategory::Earrings, "Earring")),
-        SLOT_PIERCING_UPPER_EAR_L => Some((GroomCategory::PiercingsUpperEarL, "Upper Ear L")),
-        SLOT_PIERCING_UPPER_EAR_R => Some((GroomCategory::PiercingsUpperEarR, "Upper Ear R")),
-        SLOT_PIERCING_NOSE => Some((GroomCategory::PiercingsNose, "Nose")),
-        SLOT_PIERCING_LIP => Some((GroomCategory::PiercingsLip, "Lip")),
-        SLOT_PIERCING_BROW_L => Some((GroomCategory::PiercingsBrowL, "Brow L")),
-        SLOT_PIERCING_BROW_R => Some((GroomCategory::PiercingsBrowR, "Brow R")),
-        SLOT_TEETH_GRILLS => Some((GroomCategory::TeethGrills, "Grills")),
+        SLOT_PIERCING_COMBO | SLOT_PIERCING_EARLOBES => Some((GroomCategory::Earrings, "耳饰")),
+        SLOT_PIERCING_UPPER_EAR_L => Some((GroomCategory::PiercingsUpperEarL, "上耳 L")),
+        SLOT_PIERCING_UPPER_EAR_R => Some((GroomCategory::PiercingsUpperEarR, "上耳 R")),
+        SLOT_PIERCING_NOSE => Some((GroomCategory::PiercingsNose, "鼻部")),
+        SLOT_PIERCING_LIP => Some((GroomCategory::PiercingsLip, "唇部")),
+        SLOT_PIERCING_BROW_L => Some((GroomCategory::PiercingsBrowL, "眉 L")),
+        SLOT_PIERCING_BROW_R => Some((GroomCategory::PiercingsBrowR, "眉 R")),
+        SLOT_TEETH_GRILLS => Some((GroomCategory::TeethGrills, "牙饰")),
         _ => None,
     }
 }
@@ -2872,7 +2878,8 @@ fn classify_salon(gnodes: &[(u32, usize)]) -> SalonGender {
 
 fn none_option(label: &str) -> StyleOption {
     StyleOption {
-        label: label.to_string(),
+        // Display-only translation (`无` -> `None`, `默认` -> `Default`, ...).
+        label: crate::sdk::tr(label).into_owned(),
         item: 0,
         variant: 0,
         leaf_pieces: Vec::new(),
@@ -3004,8 +3011,11 @@ fn populate_from_item_store(
         let idx_num = v.len(); // index 0 is "None", so first real item is #1
         let mut label = resolve_id_label(item, prefix, idx_num);
         if let Some(ex) = extra_label {
-            if !label.contains(ex) {
-                label = format!("{label} {ex}");
+            // Display-only translation; also avoids re-appending when the prefix was already
+            // translated into the same wording.
+            let ex_tr = crate::sdk::tr(ex);
+            if !label.contains(ex) && !label.contains(ex_tr.as_ref()) {
+                label = format!("{label} {ex_tr}");
             }
         }
         v.push(StyleOption {
@@ -3020,11 +3030,11 @@ fn populate_from_item_store(
     //    Available on BOTH Female (Lucia/Mandy/Vicky) and Male (Jason — e.g. alt/goth looks);
     //    skip any female-only 3D mesh items on Male so Jason's head mesh is never deformed.
     for &(sl, cat, prefix) in &[
-        (SLOT_MAKEUP_EYESHADOW, GroomCategory::Eyeshadow, "Shadow"),
-        (SLOT_MAKEUP_EYELINER, GroomCategory::Eyeliner, "Liner"),
-        (SLOT_MAKEUP_FACEFULL, GroomCategory::FaceMakeup, "Face"),
-        (SLOT_MAKEUP_BLUSH, GroomCategory::Blush, "Blush"),
-        (SLOT_MAKEUP_LIP_LINER, GroomCategory::LipLiner, "Lip Liner"),
+        (SLOT_MAKEUP_EYESHADOW, GroomCategory::Eyeshadow, "眼影"),
+        (SLOT_MAKEUP_EYELINER, GroomCategory::Eyeliner, "眼线"),
+        (SLOT_MAKEUP_FACEFULL, GroomCategory::FaceMakeup, "面妆"),
+        (SLOT_MAKEUP_BLUSH, GroomCategory::Blush, "腮红"),
+        (SLOT_MAKEUP_LIP_LINER, GroomCategory::LipLiner, "唇线笔"),
     ] {
         if let Some(ids) = bucket.get(&sl) {
             for &id in ids {
@@ -3051,7 +3061,7 @@ fn populate_from_item_store(
 
     // 2. Lip Gloss / Finish (`0xA9B1_6C2E`, unisex shader/overlay finish — expand all 5 variants!)
     if let Some(ids) = bucket.get(&SLOT_MAKEUP_LIP_FINISH) {
-        let finish_names = ["Matte", "Satin", "Sheen", "Gloss", "High Gloss"];
+        let finish_names = ["哑光", "缎面", "丝光", "亮面", "高亮"];
         for (i_idx, &id) in ids.iter().enumerate() {
             let vars = item_def_variants(id);
             for (v_idx, var) in vars.into_iter().enumerate() {
@@ -3059,8 +3069,9 @@ fn populate_from_item_store(
                     filt_excl += 1;
                     continue;
                 }
-                let tag = finish_names.get(v_idx).copied().unwrap_or("Finish");
-                let lbl = format!("Style {} - {tag}", i_idx + 1);
+                let tag = crate::sdk::tr(finish_names.get(v_idx).copied().unwrap_or("质感"));
+                let raw_lbl = format!("样式 {} - {tag}", i_idx + 1);
+                let lbl = crate::sdk::tr(&raw_lbl).into_owned();
                 if seen.insert((false, GroomCategory::LipGloss, id, var)) {
                     fem.list_mut(GroomCategory::LipGloss).push(StyleOption {
                         label: lbl.clone(),
@@ -3103,7 +3114,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_MAKEUP_LIPSTICK,
-                    "Male Lips",
+                    "男性唇妆",
                     None,
                 );
             }
@@ -3116,7 +3127,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_MAKEUP_LIPSTICK,
-                    "Lip Shade",
+                    "唇色",
                     None,
                 );
             }
@@ -3143,7 +3154,7 @@ fn populate_from_item_store(
                 id,
                 var,
                 SLOT_MAKEUP_LIPSTICK,
-                "Lip Shade",
+                "唇色",
                 None,
             );
         }
@@ -3165,7 +3176,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_MAKEUP_BROWS,
-                    "Makeup Brow",
+                    "妆容眉",
                     None,
                 );
             }
@@ -3190,7 +3201,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_BROWS,
-                    "Brow",
+                    "眉毛",
                     None,
                 );
             } else if hm && !hf {
@@ -3202,7 +3213,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_BROWS,
-                    "Brow",
+                    "眉毛",
                     None,
                 );
             }
@@ -3225,7 +3236,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_BROWS_COLOR,
-                    "Brow Tone",
+                    "眉色",
                     None,
                 );
                 push_opt(
@@ -3236,7 +3247,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_BROWS_COLOR,
-                    "Brow Tone",
+                    "眉色",
                     None,
                 );
             }
@@ -3259,7 +3270,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_MAKEUP_LASHES,
-                    "Makeup Lash",
+                    "妆容睫毛",
                     None,
                 );
             }
@@ -3284,7 +3295,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_LASHES,
-                    "Lashes",
+                    "睫毛",
                     None,
                 );
             } else if hm && !hf {
@@ -3296,7 +3307,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_LASHES,
-                    "Lashes",
+                    "睫毛",
                     None,
                 );
             }
@@ -3320,7 +3331,7 @@ fn populate_from_item_store(
                         id,
                         var,
                         sl,
-                        "Lash Tone",
+                        "睫毛色",
                         None,
                     );
                     push_opt(
@@ -3331,7 +3342,7 @@ fn populate_from_item_store(
                         id,
                         var,
                         sl,
-                        "Lash Tone",
+                        "睫毛色",
                         None,
                     );
                 }
@@ -3366,7 +3377,7 @@ fn populate_from_item_store(
                         id,
                         var,
                         SLOT_FINGERNAILS,
-                        "Nails",
+                        "指甲",
                         None,
                     );
                 }
@@ -3379,7 +3390,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_FINGERNAILS,
-                    "Nails",
+                    "指甲",
                     None,
                 );
             }
@@ -3406,7 +3417,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_TOENAILS,
-                    "Toenails",
+                    "趾甲",
                     None,
                 );
             } else if hm && !hf {
@@ -3418,7 +3429,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_TOENAILS,
-                    "Toenails",
+                    "趾甲",
                     None,
                 );
             }
@@ -3430,10 +3441,10 @@ fn populate_from_item_store(
     //     no-drawable entries). Official shop/parlor items are populated directly from the Xbox title's
     //     live `CatalogTree` roots in `ensure_catalog_loaded` above.
     for &(is_m, cat, want_slot, prefix, ids) in &[
-        (false, GroomCategory::Earrings, SLOT_PIERCING_COMBO, "Earring", EXTRA_FEMALE_EARRINGS),
-        (false, GroomCategory::PiercingsNose, SLOT_PIERCING_NOSE, "Nose", EXTRA_FEMALE_NOSE),
-        (true, GroomCategory::Earrings, SLOT_PIERCING_EARLOBES, "Earring", EXTRA_MALE_EARRINGS),
-        (true, GroomCategory::PiercingsLip, SLOT_PIERCING_LIP, "Lip", EXTRA_MALE_LIP),
+        (false, GroomCategory::Earrings, SLOT_PIERCING_COMBO, "耳饰", EXTRA_FEMALE_EARRINGS),
+        (false, GroomCategory::PiercingsNose, SLOT_PIERCING_NOSE, "鼻部", EXTRA_FEMALE_NOSE),
+        (true, GroomCategory::Earrings, SLOT_PIERCING_EARLOBES, "耳饰", EXTRA_MALE_EARRINGS),
+        (true, GroomCategory::PiercingsLip, SLOT_PIERCING_LIP, "唇部", EXTRA_MALE_LIP),
     ] {
         for &id in ids {
             let Some(sl) = item_def_slot(id) else {
@@ -3461,9 +3472,9 @@ fn populate_from_item_store(
     //     Lucia's pubic hair `0xA228_CC57` stays completely untouched! Skips abstract parent
     //     templates like `0xE1E7_FB6D` that fail `req_add`!).
     for &(sl, cat, prefix) in &[
-        (SLOT_CHEST_HAIR, GroomCategory::ChestHair, "Chest Hair"),
-        (SLOT_LEG_HAIR, GroomCategory::LegHair, "Leg Hair"),
-        (SLOT_FULL_BODY_HAIR, GroomCategory::FullBodyHair, "Body Hair"),
+        (SLOT_CHEST_HAIR, GroomCategory::ChestHair, "胸毛"),
+        (SLOT_LEG_HAIR, GroomCategory::LegHair, "腿毛"),
+        (SLOT_FULL_BODY_HAIR, GroomCategory::FullBodyHair, "全身毛发"),
     ] {
         if let Some(ids) = bucket.get(&sl) {
             let mut slot_parents: HashSet<u32> = HashSet::new();
@@ -3628,7 +3639,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_HAIR,
-                    "NPC Hair",
+                    "NPC 发型",
                     None,
                 );
                 npc_f_added += 1;
@@ -3645,7 +3656,7 @@ fn populate_from_item_store(
                     id,
                     var,
                     SLOT_HAIR,
-                    "NPC Hair",
+                    "NPC 发型",
                     None,
                 );
                 npc_m_added += 1;
@@ -3725,75 +3736,75 @@ fn ensure_catalog_loaded(st: &mut HairMakeupState) {
     // Prepend "None" / "Default" on every optional/mix-and-match layer so players can clear any
     // single layer independently!
     for &(cat, lbl) in &[
-        (GroomCategory::SkinTone, "Default"),
-        (GroomCategory::MakeupPreset, "None (Clear All)"),
-        (GroomCategory::Eyeshadow, "None"),
-        (GroomCategory::Eyeliner, "None"),
-        (GroomCategory::FaceMakeup, "None"),
-        (GroomCategory::Blush, "None"),
-        (GroomCategory::Lips, "None"),
-        (GroomCategory::LipGloss, "None"),
-        (GroomCategory::LipLiner, "None"),
-        (GroomCategory::Eyebrows, "Default"),
-        (GroomCategory::EyebrowColor, "Default"),
-        (GroomCategory::Eyelashes, "Default"),
-        (GroomCategory::EyelashColor, "Default"),
-        (GroomCategory::Fingernails, "Natural"),
-        (GroomCategory::Toenails, "Natural"),
-        (GroomCategory::Earrings, "None"),
-        (GroomCategory::PiercingsUpperEarL, "None"),
-        (GroomCategory::PiercingsUpperEarR, "None"),
-        (GroomCategory::PiercingsNose, "None"),
-        (GroomCategory::PiercingsLip, "None"),
-        (GroomCategory::PiercingsBrowL, "None"),
-        (GroomCategory::PiercingsBrowR, "None"),
-        (GroomCategory::TeethGrills, "None"),
-        (GroomCategory::TattooHead, "None"),
-        (GroomCategory::TattooLeftArm, "None"),
-        (GroomCategory::TattooRightArm, "None"),
-        (GroomCategory::TattooHands, "None"),
-        (GroomCategory::TattooChest, "None"),
-        (GroomCategory::TattooBack, "None"),
-        (GroomCategory::TattooLeftLeg, "None"),
-        (GroomCategory::TattooRightLeg, "None"),
+        (GroomCategory::SkinTone, "默认"),
+        (GroomCategory::MakeupPreset, "无（清除全部）"),
+        (GroomCategory::Eyeshadow, "无"),
+        (GroomCategory::Eyeliner, "无"),
+        (GroomCategory::FaceMakeup, "无"),
+        (GroomCategory::Blush, "无"),
+        (GroomCategory::Lips, "无"),
+        (GroomCategory::LipGloss, "无"),
+        (GroomCategory::LipLiner, "无"),
+        (GroomCategory::Eyebrows, "默认"),
+        (GroomCategory::EyebrowColor, "默认"),
+        (GroomCategory::Eyelashes, "默认"),
+        (GroomCategory::EyelashColor, "默认"),
+        (GroomCategory::Fingernails, "自然"),
+        (GroomCategory::Toenails, "自然"),
+        (GroomCategory::Earrings, "无"),
+        (GroomCategory::PiercingsUpperEarL, "无"),
+        (GroomCategory::PiercingsUpperEarR, "无"),
+        (GroomCategory::PiercingsNose, "无"),
+        (GroomCategory::PiercingsLip, "无"),
+        (GroomCategory::PiercingsBrowL, "无"),
+        (GroomCategory::PiercingsBrowR, "无"),
+        (GroomCategory::TeethGrills, "无"),
+        (GroomCategory::TattooHead, "无"),
+        (GroomCategory::TattooLeftArm, "无"),
+        (GroomCategory::TattooRightArm, "无"),
+        (GroomCategory::TattooHands, "无"),
+        (GroomCategory::TattooChest, "无"),
+        (GroomCategory::TattooBack, "无"),
+        (GroomCategory::TattooLeftLeg, "无"),
+        (GroomCategory::TattooRightLeg, "无"),
     ] {
         fem.list_mut(cat).push(none_option(lbl));
     }
     for &(cat, lbl) in &[
-        (GroomCategory::SkinTone, "Default"),
-        (GroomCategory::FacialHair, "Clean Shaven"),
-        (GroomCategory::MakeupPreset, "None (Clear All)"),
-        (GroomCategory::Eyeshadow, "None"),
-        (GroomCategory::Eyeliner, "None"),
-        (GroomCategory::FaceMakeup, "None"),
-        (GroomCategory::Blush, "None"),
-        (GroomCategory::Lips, "None"),
-        (GroomCategory::LipGloss, "None"),
-        (GroomCategory::LipLiner, "None"),
-        (GroomCategory::Eyebrows, "Default"),
-        (GroomCategory::EyebrowColor, "Default"),
-        (GroomCategory::Eyelashes, "Default"),
-        (GroomCategory::EyelashColor, "Default"),
-        (GroomCategory::Fingernails, "Natural"),
-        (GroomCategory::Toenails, "Natural"),
-        (GroomCategory::Earrings, "None"),
-        (GroomCategory::PiercingsUpperEarR, "None"),
-        (GroomCategory::PiercingsNose, "None"),
-        (GroomCategory::PiercingsLip, "None"),
-        (GroomCategory::PiercingsBrowL, "None"),
-        (GroomCategory::PiercingsBrowR, "None"),
-        (GroomCategory::TeethGrills, "None"),
-        (GroomCategory::ChestHair, "None"),
-        (GroomCategory::LegHair, "None"),
-        (GroomCategory::FullBodyHair, "None"),
-        (GroomCategory::TattooHead, "None"),
-        (GroomCategory::TattooLeftArm, "None"),
-        (GroomCategory::TattooRightArm, "None"),
-        (GroomCategory::TattooHands, "None"),
-        (GroomCategory::TattooChest, "None"),
-        (GroomCategory::TattooBack, "None"),
-        (GroomCategory::TattooLeftLeg, "None"),
-        (GroomCategory::TattooRightLeg, "None"),
+        (GroomCategory::SkinTone, "默认"),
+        (GroomCategory::FacialHair, "剃净胡须"),
+        (GroomCategory::MakeupPreset, "无（清除全部）"),
+        (GroomCategory::Eyeshadow, "无"),
+        (GroomCategory::Eyeliner, "无"),
+        (GroomCategory::FaceMakeup, "无"),
+        (GroomCategory::Blush, "无"),
+        (GroomCategory::Lips, "无"),
+        (GroomCategory::LipGloss, "无"),
+        (GroomCategory::LipLiner, "无"),
+        (GroomCategory::Eyebrows, "默认"),
+        (GroomCategory::EyebrowColor, "默认"),
+        (GroomCategory::Eyelashes, "默认"),
+        (GroomCategory::EyelashColor, "默认"),
+        (GroomCategory::Fingernails, "自然"),
+        (GroomCategory::Toenails, "自然"),
+        (GroomCategory::Earrings, "无"),
+        (GroomCategory::PiercingsUpperEarR, "无"),
+        (GroomCategory::PiercingsNose, "无"),
+        (GroomCategory::PiercingsLip, "无"),
+        (GroomCategory::PiercingsBrowL, "无"),
+        (GroomCategory::PiercingsBrowR, "无"),
+        (GroomCategory::TeethGrills, "无"),
+        (GroomCategory::ChestHair, "无"),
+        (GroomCategory::LegHair, "无"),
+        (GroomCategory::FullBodyHair, "无"),
+        (GroomCategory::TattooHead, "无"),
+        (GroomCategory::TattooLeftArm, "无"),
+        (GroomCategory::TattooRightArm, "无"),
+        (GroomCategory::TattooHands, "无"),
+        (GroomCategory::TattooChest, "无"),
+        (GroomCategory::TattooBack, "无"),
+        (GroomCategory::TattooLeftLeg, "无"),
+        (GroomCategory::TattooRightLeg, "无"),
     ] {
         mal.list_mut(cat).push(none_option(lbl));
     }
@@ -3907,7 +3918,7 @@ fn ensure_catalog_loaded(st: &mut HairMakeupState) {
                         .or_else(|| {
                             piercing_style_label(item)
                                 .or_else(|| piercing_style_label(leaves[0].0))
-                                .map(str::to_string)
+                                .map(|s| crate::sdk::tr(s).into_owned())
                         })
                         .unwrap_or_else(|| resolve_item_label(&w, sub_opt, prefix, idx_num));
                     target_vec.push(StyleOption {
@@ -4005,7 +4016,9 @@ fn ensure_catalog_loaded(st: &mut HairMakeupState) {
                             let target_vec = if is_m { mal.list_mut(cat) } else { fem.list_mut(cat) };
                             let idx_num = target_vec.len();
                             let label = lookup_shop_meta_label(item)
-                                .or_else(|| piercing_style_label(item).map(str::to_string))
+                                .or_else(|| {
+                                    piercing_style_label(item).map(|s| crate::sdk::tr(s).into_owned())
+                                })
                                 .unwrap_or_else(|| resolve_item_label(&w, sub_opt, prefix, idx_num));
                             target_vec.push(StyleOption {
                                 label,
@@ -4203,13 +4216,13 @@ fn ensure_catalog_loaded(st: &mut HairMakeupState) {
                         fem.list_mut(cat)
                     };
                     let prefix = match cat {
-                        GroomCategory::Hairstyle => "Style",
-                        GroomCategory::HairColor => "Color",
-                        GroomCategory::MakeupPreset => "Makeup",
-                        GroomCategory::Fingernails => "Manicure",
-                        GroomCategory::FacialHair => "Beard",
-                        GroomCategory::FacialHairColor => "Tone",
-                        _ => "Option",
+                        GroomCategory::Hairstyle => "发型",
+                        GroomCategory::HairColor => "发色",
+                        GroomCategory::MakeupPreset => "妆容",
+                        GroomCategory::Fingernails => "美甲",
+                        GroomCategory::FacialHair => "胡须",
+                        GroomCategory::FacialHairColor => "色调",
+                        _ => "选项",
                     };
                     let idx_num = target_vec.len() + 1;
                     let label = resolve_item_label(&w, sub_opt, prefix, idx_num);
@@ -4385,7 +4398,7 @@ fn sync_single_slot(st: &mut HairMakeupState, cat: GroomCategory, worn: &[WornPi
             let lbl = wardrobe_studio::lookup_game_text(p.item)
                 .map(|s| sanitize_scaleform_label(&s))
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "Current".to_string());
+                .unwrap_or_else(|| crate::sdk::tr("当前").into_owned());
             st.prepends.insert(
                 cat,
                 StyleOption {
@@ -4515,7 +4528,7 @@ fn sync_all_from_worn(st: &mut HairMakeupState, worn: &[WornPiece], allow_prepen
         st.prepends.insert(
             GroomCategory::MakeupPreset,
             StyleOption {
-                label: "Custom".to_string(),
+                label: crate::sdk::tr("自定义").into_owned(),
                 item: worn_makeup[0].0,
                 variant: worn_makeup[0].1,
                 leaf_pieces: worn_makeup,
@@ -4575,56 +4588,71 @@ pub fn on_enter_body_tab(slot: CharacterSlot) {
 }
 
 pub fn format_label(cat: GroomCategory) -> String {
-    let prefix = match cat {
-        GroomCategory::Hairstyle => "Hairstyle",
-        GroomCategory::HairColor => "Hair Color",
-        GroomCategory::SkinTone => "Skin Tone",
-        GroomCategory::MakeupPreset => "Makeup Preset",
-        GroomCategory::Eyeshadow => "Eyeshadow",
-        GroomCategory::Eyeliner => "Eyeliner",
-        GroomCategory::FaceMakeup => "Face Makeup",
-        GroomCategory::Blush => "Blush",
-        GroomCategory::Lips => "Lips",
-        GroomCategory::LipGloss => "Lip Gloss",
-        GroomCategory::LipLiner => "Lip Liner",
-        GroomCategory::Eyebrows => "Eyebrows",
-        GroomCategory::EyebrowColor => "Eyebrow Color",
-        GroomCategory::Eyelashes => "Eyelashes",
-        GroomCategory::EyelashColor => "Eyelash Color",
-        GroomCategory::Fingernails => "Fingernails",
-        GroomCategory::Toenails => "Toenails",
-        GroomCategory::FacialHair => "Facial Hair",
-        GroomCategory::FacialHairColor => "Facial Hair Color",
-        GroomCategory::Earrings => "Earrings",
-        GroomCategory::PiercingsUpperEarL => "Upper Ear (Left)",
-        GroomCategory::PiercingsUpperEarR => "Upper Ear (Right)",
-        GroomCategory::PiercingsNose => "Nose Piercing",
-        GroomCategory::PiercingsLip => "Lip Piercing",
-        GroomCategory::PiercingsBrowL => "Eyebrow Piercing (L)",
-        GroomCategory::PiercingsBrowR => "Eyebrow Piercing (R)",
-        GroomCategory::TeethGrills => "Teeth / Grills",
-        GroomCategory::ChestHair => "Chest Hair",
-        GroomCategory::LegHair => "Leg Hair",
-        GroomCategory::FullBodyHair => "Full Body Hair",
-        GroomCategory::TattooHead => "Head / Neck Tattoo",
-        GroomCategory::TattooLeftArm => "Left Arm Tattoo",
-        GroomCategory::TattooRightArm => "Right Arm Tattoo",
-        GroomCategory::TattooHands => "Hand / Finger Tattoo",
-        GroomCategory::TattooChest => "Chest / Stomach Tattoo",
-        GroomCategory::TattooBack => "Back Tattoo",
-        GroomCategory::TattooLeftLeg => "Left Leg Tattoo",
-        GroomCategory::TattooRightLeg => "Right Leg Tattoo",
+    // Display-only: this row label reaches the player verbatim (Wardrobe row text), so it is
+    // translated here; the option labels were already translated where they were built.
+    // The whole Chinese line is offered to the host table first (it may hold a `{}` template for
+    // `{prefix}：{name}（{}/{}）`), then falls back to translating the pieces individually.
+    let zh_prefix = match cat {
+        GroomCategory::Hairstyle => "发型",
+        GroomCategory::HairColor => "发色",
+        GroomCategory::SkinTone => "肤色",
+        GroomCategory::MakeupPreset => "妆容预设",
+        GroomCategory::Eyeshadow => "眼影",
+        GroomCategory::Eyeliner => "眼线",
+        GroomCategory::FaceMakeup => "面妆",
+        GroomCategory::Blush => "腮红",
+        GroomCategory::Lips => "唇妆",
+        GroomCategory::LipGloss => "唇彩",
+        GroomCategory::LipLiner => "唇线笔",
+        GroomCategory::Eyebrows => "眉毛",
+        GroomCategory::EyebrowColor => "眉色",
+        GroomCategory::Eyelashes => "睫毛",
+        GroomCategory::EyelashColor => "睫毛颜色",
+        GroomCategory::Fingernails => "手指甲",
+        GroomCategory::Toenails => "脚趾甲",
+        GroomCategory::FacialHair => "胡须",
+        GroomCategory::FacialHairColor => "胡须颜色",
+        GroomCategory::Earrings => "耳饰",
+        GroomCategory::PiercingsUpperEarL => "上耳（左）",
+        GroomCategory::PiercingsUpperEarR => "上耳（右）",
+        GroomCategory::PiercingsNose => "鼻部穿孔",
+        GroomCategory::PiercingsLip => "唇部穿孔",
+        GroomCategory::PiercingsBrowL => "眉部穿孔（左）",
+        GroomCategory::PiercingsBrowR => "眉部穿孔（右）",
+        GroomCategory::TeethGrills => "牙齿 / 牙套",
+        GroomCategory::ChestHair => "胸毛",
+        GroomCategory::LegHair => "腿毛",
+        GroomCategory::FullBodyHair => "全身毛发",
+        GroomCategory::TattooHead => "头部 / 颈部纹身",
+        GroomCategory::TattooLeftArm => "左臂纹身",
+        GroomCategory::TattooRightArm => "右臂纹身",
+        GroomCategory::TattooHands => "手部 / 手指纹身",
+        GroomCategory::TattooChest => "胸部 / 腹部纹身",
+        GroomCategory::TattooBack => "背部纹身",
+        GroomCategory::TattooLeftLeg => "左腿纹身",
+        GroomCategory::TattooRightLeg => "右腿纹身",
     };
     with_state(|st| {
         let count = total_options(st, cat);
         if count == 0 {
-            return format!("{prefix}: Loading...");
+            let loading = format!("{zh_prefix}：加载中...");
+            return crate::sdk::tr(&loading).into_owned();
         }
         let idx = idx_val(st, cat).min(count - 1);
         let name = get_option(st, cat, idx)
             .map(|o| o.label.as_str())
-            .unwrap_or("Default");
-        format!("{prefix}: {name} ({}/{count})", idx + 1)
+            .unwrap_or("默认");
+        let name = crate::sdk::tr(name);
+        let raw = format!("{zh_prefix}：{name}（{}/{count}）", idx + 1);
+        let whole = crate::sdk::tr(&raw);
+        if whole.as_ref() != raw {
+            return whole.into_owned();
+        }
+        format!(
+            "{}：{name}（{}/{count}）",
+            crate::sdk::tr(zh_prefix),
+            idx + 1
+        )
     })
 }
 

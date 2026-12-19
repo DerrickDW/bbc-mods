@@ -233,97 +233,97 @@ pub const STORY_MALE_CONTACTS: [StoryMaleContact; STORY_MALE_COUNT] = [
     StoryMaleContact {
         display_name: "Raul",
         display_name_cstr: c"Raul Bautista",
-        preview_cstr: c"No job tonight, Lucia. Come unwind with me.",
+        preview_cstr: c"今晚没活儿，Lucia。来陪我放松一下。",
         model_key: 0x0520_920F_DF95_1443,
         avatar_tex_id: TEX_CONTACT_RAUL,
         pickup_pos: POS_RAULS_HOUSEBOAT,
-        pickup_area_name: "his houseboat on the bay",
+        pickup_area_name: "他在海湾上的船屋",
         male_nude_profile: MaleNudeProfile::tan_latino(),
-        chat_opening_cstr: c"Lucia. Everything's quiet on the bay tonight — text me if you want to forget the score for a while.",
-        chat_resp_cstr: c"Come over to my place, Raul.",
-        chat_lucia_msg_cstr: c"Forget business tonight — want to come over to my place?",
-        chat_reply_crib_cstr: c"Say no more, chica. Heading straight to your place now.",
-        chat_reply_spot_cstr: c"Swing by my houseboat on the bay — I'll be out front.",
+        chat_opening_cstr: c"Lucia，今晚海湾这边很安静 —— 想暂时忘掉恩怨的话就给我发短信。",
+        chat_resp_cstr: c"来我家吧，Raul。",
+        chat_lucia_msg_cstr: c"今晚别谈生意了 —— 想来我家吗？",
+        chat_reply_crib_cstr: c"不用多说，美女。我这就直奔你家。",
+        chat_reply_spot_cstr: c"来海湾上的船屋接我 —— 我在门口等。",
     },
     // [1] Boobie Ike (`cs_boobie_ike`, `mr1_afr`, 18 outfits, built-in `0x557E_EA34` genitals)
     StoryMaleContact {
         display_name: "Boobie",
         display_name_cstr: c"Boobie Ike",
-        preview_cstr: c"VIP room's open whenever you wanna slide through ;)",
+        preview_cstr: c"贵宾房随时开放，想过来就过来 ;)",
         model_key: 0x1AC3_3233_2A7E_7C3F,
         avatar_tex_id: TEX_CONTACT_BOOBIE,
         pickup_pos: crate::fappages::CLUB_JACK_OF_HEARTS_POS,
-        pickup_area_name: "The Jack of Hearts in Crosstown",
+        pickup_area_name: "Crosstown 的 Jack of Hearts",
         male_nude_profile: MaleNudeProfile::deep_brown(),
-        chat_opening_cstr: c"Lucia! Boobie got the club handled tonight — hit me up if you want some real Vice City company.",
-        chat_resp_cstr: c"Slide through to my place, Boobie.",
-        chat_lucia_msg_cstr: c"Got the night free — wanna come spend it at my place?",
-        chat_reply_crib_cstr: c"Say less mama — on my way to your door right now.",
-        chat_reply_spot_cstr: c"Pull up outside Jack of Hearts Crosstown — I'll step straight out.",
+        chat_opening_cstr: c"Lucia！今晚俱乐部这边 Boobie 都安排好了 —— 想找个地道的 Vice City 伴儿就联系我。",
+        chat_resp_cstr: c"来我家吧，Boobie。",
+        chat_lucia_msg_cstr: c"今晚有空 —— 想来我家一起过吗？",
+        chat_reply_crib_cstr: c"不用多说，宝贝 —— 我这就往你门口去。",
+        chat_reply_spot_cstr: c"开到 Crosstown 的 Jack of Hearts 外面，我马上出来。",
     },
     // [2] Dre'Quan Priest (`cs_drequan`, `mr1_afr`, 36 outfits)
     StoryMaleContact {
         display_name: "Dre'Quan",
         display_name_cstr: c"Dre'Quan Priest",
-        preview_cstr: c"Studio's wrapped — hit me if you're up late.",
+        preview_cstr: c"录音棚收工了 —— 你熬夜的话就找我。",
         model_key: 0x7BEC_E054_2858_499B,
         avatar_tex_id: TEX_CONTACT_DREQUAN,
         pickup_pos: crate::fappages::CLUB_JACK_OF_HEARTS_POS,
-        pickup_area_name: "The Jack of Hearts in Crosstown",
+        pickup_area_name: "Crosstown 的 Jack of Hearts",
         male_nude_profile: MaleNudeProfile::deep_brown(),
-        chat_opening_cstr: c"Yo Lucia, just wrapped at the studio. If you need a break from the madness, text me.",
-        chat_resp_cstr: c"Come hang at my place, Dre'Quan.",
-        chat_lucia_msg_cstr: c"Definitely need a break — want to come over to mine?",
-        chat_reply_crib_cstr: c"Bet. Heading straight over to your crib now ;)",
-        chat_reply_spot_cstr: c"Come scoop me outside Jack of Hearts Crosstown.",
+        chat_opening_cstr: c"哟 Lucia，刚在录音棚收工。想从这堆烂事里歇口气就给我发短信。",
+        chat_resp_cstr: c"来我家玩吧，Dre'Quan。",
+        chat_lucia_msg_cstr: c"确实需要歇一歇 —— 想来我家吗？",
+        chat_reply_crib_cstr: c"行。我这就直奔你的住所 ;)",
+        chat_reply_spot_cstr: c"来 Crosstown 的 Jack of Hearts 外面接我。",
     },
     // [3] Brian Heder (`cs_brian_heder`, `mr1_cau`, 20 outfits)
     StoryMaleContact {
         display_name: "Brian",
         display_name_cstr: c"Brian Heder",
-        preview_cstr: c"Keys are quiet tonight. Let's have a drink.",
+        preview_cstr: c"Keys 今晚很安静。来喝一杯吧。",
         model_key: 0xB691_2A80_ED6C_91A8,
         avatar_tex_id: TEX_CONTACT_BRIAN,
         pickup_pos: POS_BRIANS_BOATWORKS,
-        pickup_area_name: "Brian's Boatworks in Key Lento",
+        pickup_area_name: "Key Lento 的 Brian's Boatworks",
         male_nude_profile: MaleNudeProfile::caucasian(),
-        chat_opening_cstr: c"Hey Lucia. Lori's out of town and the boatyard's locked up — text me if you want some company.",
-        chat_resp_cstr: c"Come over to my place, Brian.",
-        chat_lucia_msg_cstr: c"Sounds good to me — want to come over to my place?",
-        chat_reply_crib_cstr: c"Grabbing a bottle and heading right up to your place.",
-        chat_reply_spot_cstr: c"Swing by Brian's Boatworks in Key Lento — I'll be out front.",
+        chat_opening_cstr: c"嘿 Lucia。Lori 出城了，船厂也锁门了 —— 想找人陪就给我发短信。",
+        chat_resp_cstr: c"来我家吧，Brian。",
+        chat_lucia_msg_cstr: c"我觉得不错 —— 想来我家吗？",
+        chat_reply_crib_cstr: c"我拿瓶酒就上你家去。",
+        chat_reply_spot_cstr: c"来 Key Lento 的 Brian's Boatworks 接我 —— 我在门口。",
     },
     // [4] Cal Hampton (`cs_cal`, `mr1_cau`, 45 outfits)
     StoryMaleContact {
         display_name: "Cal",
         display_name_cstr: c"Cal Hampton",
-        preview_cstr: c"Off the scanners for once... wanna hang?",
+        preview_cstr: c"难得离开监听台……想聚聚吗？",
         model_key: 0x78B2_6FDE_4636_0CD8,
         avatar_tex_id: TEX_CONTACT_DEFAULT,
         pickup_pos: POS_RUSTY_ANCHOR,
-        pickup_area_name: "The Rusty Anchor in Key Lento",
+        pickup_area_name: "Key Lento 的 The Rusty Anchor",
         male_nude_profile: MaleNudeProfile::caucasian(),
-        chat_opening_cstr: c"Hey Lucia, finally stepped away from the radios. If you're bored, hit me up.",
-        chat_resp_cstr: c"Come over to my place, Cal.",
-        chat_lucia_msg_cstr: c"I could use the company — wanna come over to my place?",
-        chat_reply_crib_cstr: c"Whoa, seriously? I'm already on my way over!",
-        chat_reply_spot_cstr: c"I'm outside The Rusty Anchor in Key Lento — pick me up!",
+        chat_opening_cstr: c"嘿 Lucia，终于从电台边上走开了。无聊的话就找我。",
+        chat_resp_cstr: c"来我家吧，Cal。",
+        chat_lucia_msg_cstr: c"我也想有人陪 —— 想来我家吗？",
+        chat_reply_crib_cstr: c"哇，真的吗？我已经在路上了！",
+        chat_reply_spot_cstr: c"我在 Key Lento 的 The Rusty Anchor 外面 —— 来接我！",
     },
     // [5] Jason Duval (`player_story000_01`, `mr1_cau`, native `0x7D49_E472` genitals)
     StoryMaleContact {
         display_name: "Jason",
         display_name_cstr: c"Jason",
-        preview_cstr: c"Miss you already babe. Text me when you're free ;)",
+        preview_cstr: c"已经想你了宝贝。有空就给我发短信 ;)",
         model_key: JASON_MODEL_KEY,
         avatar_tex_id: TEX_CONTACT_JASON_AVATAR,
         pickup_pos: POS_RUSTY_ANCHOR,
-        pickup_area_name: "The Rusty Anchor in Key Lento",
+        pickup_area_name: "Key Lento 的 The Rusty Anchor",
         male_nude_profile: MaleNudeProfile::jason_native(),
-        chat_opening_cstr: c"Hey babe, been thinking about you all day. Text me whenever you want me all to yourself ;)",
-        chat_resp_cstr: c"Get over here, Jason ;)",
-        chat_lucia_msg_cstr: c"Stop talking and get over to my place right now ;)",
-        chat_reply_crib_cstr: c"Heading straight to your door right now babe ;)",
-        chat_reply_spot_cstr: c"Come pick me up outside The Rusty Anchor — I'm waiting.",
+        chat_opening_cstr: c"嘿宝贝，一整天都在想你。想独占我的时候就发短信给我 ;)",
+        chat_resp_cstr: c"快过来，Jason ;)",
+        chat_lucia_msg_cstr: c"别废话了，现在就来我家 ;)",
+        chat_reply_crib_cstr: c"这就直奔你家门口，宝贝 ;)",
+        chat_reply_spot_cstr: c"来 The Rusty Anchor 外面接我 —— 我等着。",
     },
 ];
 
@@ -391,21 +391,21 @@ const TXT_ESCORT_RESP: u32 = 0xBEBE_5361;
 const TXT_ESCORT_JASON_MSG: u32 = 0xBEBE_5362;
 const TXT_ESCORT_REPLY: u32 = 0xBEBE_5363;
 const TXT_ESCORT_RESP_AGAIN: u32 = 0xBEBE_5364;
-const RAW_ESCORT_JASON_MSG: &CStr = c"Saw your Fappages ad — I'm ready to book tonight.";
-const RAW_ESCORT_RESP_AGAIN: &CStr = c"Book again / head over?";
-const RAW_PESTER_JASON_MSG: &CStr = c"Hey! Saw we matched on Pester — let's link up!";
-const RAW_PESTER_RESP_AGAIN: &CStr = c"Still down to hang out?";
+const RAW_ESCORT_JASON_MSG: &CStr = c"看到你的 Fappages 广告了 —— 我今晚就想预约。";
+const RAW_ESCORT_RESP_AGAIN: &CStr = c"再预约一次 / 直接过去？";
+const RAW_PESTER_JASON_MSG: &CStr = c"嘿！看到我们在 Pester 上配对成功了 —— 见个面吧！";
+const RAW_PESTER_RESP_AGAIN: &CStr = c"还想出来玩吗？";
 const PESTER_CHAT_OFFSET: i32 = 1000;
 const STORY_MALE_CHAT_OFFSET: i32 = 2000;
 const JASON_LUCIA_CHAT_IDX: i32 = 3000;
 
 const RAW_LUCIA_NAME: &CStr = c"Lucia";
-const RAW_LUCIA_PREVIEW: &CStr = c"Where you at babe? Come spend some time with me ;)";
-const RAW_LUCIA_OPENING: &CStr = c"Hey babe ;) Done running around Leonida yet? Text me whenever you want me all to yourself.";
-const RAW_LUCIA_RESP: &CStr = c"Get over here, Lucia ;)";
-const RAW_LUCIA_JASON_MSG: &CStr = c"Drop what you're doing — want to spend some alone time together?";
-const RAW_LUCIA_REPLY_CRIB: &CStr = c"Say less babe ;) Heading straight over to you right now!";
-const RAW_LUCIA_REPLY_SPOT: &CStr = c"Come scoop me outside The Rusty Anchor — I'll be waiting ;)";
+const RAW_LUCIA_PREVIEW: &CStr = c"你在哪儿呢宝贝？来陪我待一会儿 ;)";
+const RAW_LUCIA_OPENING: &CStr = c"嘿宝贝 ;) 在 Leonida 跑完了吗？想独占我的时候就发短信给我。";
+const RAW_LUCIA_RESP: &CStr = c"快过来，Lucia ;)";
+const RAW_LUCIA_JASON_MSG: &CStr = c"放下手里的事 —— 想一起单独待会儿吗？";
+const RAW_LUCIA_REPLY_CRIB: &CStr = c"不用多说，宝贝 ;) 我这就过去找你！";
+const RAW_LUCIA_REPLY_SPOT: &CStr = c"来 The Rusty Anchor 外面接我 —— 我等着你 ;)";
 
 fn jason_lucia_companion_spec() -> crate::bootycall::CompanionSpec {
     crate::bootycall::CompanionSpec {
@@ -414,7 +414,7 @@ fn jason_lucia_companion_spec() -> crate::bootycall::CompanionSpec {
         outfit_id: None,
         prompt_name_hash: TXT_JASON_LUCIA_NAME,
         pickup_pos: POS_RUSTY_ANCHOR,
-        pickup_area_name: "The Rusty Anchor in Key Lento",
+        pickup_area_name: "Key Lento 的 The Rusty Anchor",
         requires_pipework: false,
         is_mandy_bootycall: false,
         rate_usd: 0,
@@ -527,16 +527,101 @@ const PAR_STR_SUBTYPE_HASH64: u8 = 0x0E;
 const PAR_STRUCT_SUBTYPE_EMBEDDED: u8 = 0x00;
 
 const RAW_NAME_MANDY: &CStr = c"Mandy";
-const RAW_PREVIEW_IDLE: &CStr = c"Text me anytime you want some company ;)";
-const RAW_PREVIEW_INVITED: &CStr = c"Hell yes. Come pick me up ;)";
-const RAW_MSG_OPENING: &CStr = c"Hey Jason, thanks again for fixing my sink. Text me anytime you want some company ;)";
-const RAW_RESP_INVITE: &CStr = c"Want to come over to my place?";
-const RAW_MSG_JASON_INVITE: &CStr = c"Want to come over to my place?";
-const RAW_MSG_MANDY_REPLY: &CStr = c"Hell yes. Come pick me up, or I'll head right over ;)";
-const RAW_MSG_TYPING: &CStr = c"Mandy is typing...";
-const RAW_RESP_INVITE_AGAIN: &CStr = c"Still down to come over?";
-const RAW_PREVIEW_FOLLOWUP: &CStr = c"That was amazing... text me anytime for round two ;)";
-const RAW_MSG_FOLLOWUP: &CStr = c"That was amazing, Jason... text me anytime you want round two ;)";
+const RAW_PREVIEW_IDLE: &CStr = c"想找人陪就随时给我发短信 ;)";
+const RAW_PREVIEW_INVITED: &CStr = c"当然！来接我吧 ;)";
+const RAW_MSG_OPENING: &CStr = c"嘿 Jason，再次谢谢你帮我修水槽。想找人陪就随时给我发短信 ;)";
+const RAW_RESP_INVITE: &CStr = c"想来我家吗？";
+const RAW_MSG_JASON_INVITE: &CStr = c"想来我家吗？";
+const RAW_MSG_MANDY_REPLY: &CStr = c"当然！来接我吧，或者我直接过去 ;)";
+const RAW_MSG_TYPING: &CStr = c"Mandy 正在输入...";
+const RAW_RESP_INVITE_AGAIN: &CStr = c"还想过来吗？";
+const RAW_PREVIEW_FOLLOWUP: &CStr = c"太棒了……想来第二轮随时给我发短信 ;)";
+const RAW_MSG_FOLLOWUP: &CStr = c"太棒了，Jason……想来第二轮随时给我发短信 ;)";
+
+// =================================================================================================
+// Runtime UI language (`bbc_mods::lang`): the DataModel `*RawText` fields below are handed straight
+// to the phone UI and never pass through the title's text-lookup hook (which the host already
+// translates), so their text is translated here, right before it is stored for display.
+// =================================================================================================
+
+/// Current-language pointer for a raw C string shown by the phone UI.
+#[inline]
+fn tr_raw(p: *const i8) -> *const i8 {
+    bbc_mods::lang::translate_ptr(p as *const core::ffi::c_char) as *const i8
+}
+
+/// Current-language pointer for one of the `RAW_*` / profile chat constants.
+#[inline]
+fn tr_cs(s: &'static CStr) -> *const i8 {
+    tr_raw(s.as_ptr())
+}
+
+/// The Chinese raw text a `TXT_*` label hash stands for, mirroring what `populate_mandy_chatroom`
+/// wrote into the model (used to re-apply the language after an in-game language switch).
+fn raw_text_for_label(label: u32, partner: Option<&ActivePartnerInfo>, near_crib: bool) -> Option<*const i8> {
+    let raw = match label {
+        TXT_PREVIEW_IDLE => RAW_PREVIEW_IDLE,
+        TXT_PREVIEW_INVITED => RAW_PREVIEW_INVITED,
+        TXT_PREVIEW_FOLLOWUP => RAW_PREVIEW_FOLLOWUP,
+        TXT_MSG_OPENING => RAW_MSG_OPENING,
+        TXT_MSG_FOLLOWUP => RAW_MSG_FOLLOWUP,
+        TXT_MSG_JASON_INVITE => RAW_MSG_JASON_INVITE,
+        TXT_MSG_MANDY_REPLY => RAW_MSG_MANDY_REPLY,
+        TXT_MSG_TYPING_STATUS => RAW_MSG_TYPING,
+        TXT_RESP_INVITE => RAW_RESP_INVITE,
+        TXT_RESP_INVITE_AGAIN => RAW_RESP_INVITE_AGAIN,
+        TXT_ESCORT_OPENING => partner?.chat_opening_cstr,
+        TXT_ESCORT_RESP => partner?.chat_resp_cstr,
+        TXT_ESCORT_JASON_MSG => partner?.chat_jason_cstr,
+        TXT_ESCORT_RESP_AGAIN => partner?.chat_resp_again_cstr,
+        TXT_ESCORT_REPLY => {
+            if near_crib { partner?.chat_reply_crib_cstr } else { partner?.chat_reply_spot_cstr }
+        }
+        _ => return None,
+    };
+    Some(tr_cs(raw))
+}
+
+/// Re-applies the current UI language to the DataModel raw-text fields that were filled at compile
+/// time (contact rows, WhatUp! conversation rows and chat bubbles).
+fn relocalize_raw_texts() {
+    let partner = active_partner_info(ACTIVE_ESCORT_IDX.load(Ordering::Acquire));
+    let near_crib = local_player_ped()
+        .and_then(crate::rva::entity_world_pos)
+        .is_some_and(|pos| crate::bootycall::select_spawn_mode_live(pos) == crate::bootycall::SpawnMode::WalkUpAtJasonsCrib);
+    unsafe {
+        let root = &mut *ROOT_DATA.get();
+        root.conv.header_raw_text = tr_cs(RAW_NAME_MANDY);
+        if let Some(raw) = raw_text_for_label(root.conv.body_label, partner.as_ref(), near_crib) {
+            root.conv.body_raw_text = raw;
+        }
+        for i in 0..STORY_MALE_COUNT {
+            root.story_convs[i].header_raw_text = tr_cs(STORY_MALE_CONTACTS[i].display_name_cstr);
+            root.story_convs[i].body_raw_text = tr_cs(STORY_MALE_CONTACTS[i].preview_cstr);
+        }
+        root.jason_lucia_conv.header_raw_text = tr_cs(RAW_LUCIA_NAME);
+        root.jason_lucia_conv.body_raw_text = tr_cs(RAW_LUCIA_PREVIEW);
+        for i in 0..root.bodies.len() {
+            if let Some(raw) = raw_text_for_label(root.bodies[i].primary_text, partner.as_ref(), near_crib) {
+                root.bodies[i].primary_raw_text = raw;
+            }
+        }
+        if let Some(raw) = raw_text_for_label(root.resp0.response_text, partner.as_ref(), near_crib) {
+            root.resp0.response_raw_text = raw;
+        }
+    }
+}
+
+static LOCALIZED_LANG_ZH: AtomicU8 = AtomicU8::new(0xFF);
+
+/// Re-translates the phone's raw-text fields when the selected UI language has changed.
+fn relocalize_raw_texts_on_lang_change() {
+    let zh = u8::from(bbc_mods::lang::is_zh());
+    if LOCALIZED_LANG_ZH.swap(zh, Ordering::AcqRel) == zh {
+        return;
+    }
+    relocalize_raw_texts();
+}
 
 /// Conversation progression state for Mandy's WhatUp! thread.
 #[repr(u8)]
@@ -1009,14 +1094,14 @@ pub fn on_hangout_completed() {
     unsafe {
         let root = &mut *ROOT_DATA.get();
         root.conv.body_label = TXT_PREVIEW_FOLLOWUP;
-        root.conv.body_raw_text = RAW_PREVIEW_FOLLOWUP.as_ptr();
+        root.conv.body_raw_text = tr_cs(RAW_PREVIEW_FOLLOWUP);
         root.conv.has_unread = 1;
         root.bodies[0].primary_text = TXT_MSG_FOLLOWUP;
-        root.bodies[0].primary_raw_text = RAW_MSG_FOLLOWUP.as_ptr();
+        root.bodies[0].primary_raw_text = tr_cs(RAW_MSG_FOLLOWUP);
         root.bodies[2].primary_text = TXT_MSG_TYPING_STATUS;
-        root.bodies[2].primary_raw_text = RAW_MSG_TYPING.as_ptr();
+        root.bodies[2].primary_raw_text = tr_cs(RAW_MSG_TYPING);
         root.resp0.response_text = TXT_RESP_INVITE;
-        root.resp0.response_raw_text = RAW_RESP_INVITE.as_ptr();
+        root.resp0.response_raw_text = tr_cs(RAW_RESP_INVITE);
     }
     play_text_alert_sound();
     notify_datamodel_property(&[HASH_ROOT_MANDY, HASH_FIELD_CONV, HASH_BODY_LABEL]);
@@ -1040,14 +1125,14 @@ fn reset_chat_for_save_switch() {
     unsafe {
         let root = &mut *ROOT_DATA.get();
         root.conv.body_label = TXT_PREVIEW_IDLE;
-        root.conv.body_raw_text = RAW_PREVIEW_IDLE.as_ptr();
+        root.conv.body_raw_text = tr_cs(RAW_PREVIEW_IDLE);
         root.conv.has_unread = 0;
         root.bodies[0].primary_text = TXT_MSG_OPENING;
-        root.bodies[0].primary_raw_text = RAW_MSG_OPENING.as_ptr();
+        root.bodies[0].primary_raw_text = tr_cs(RAW_MSG_OPENING);
         root.bodies[2].primary_text = TXT_MSG_TYPING_STATUS;
-        root.bodies[2].primary_raw_text = RAW_MSG_TYPING.as_ptr();
+        root.bodies[2].primary_raw_text = tr_cs(RAW_MSG_TYPING);
         root.resp0.response_text = TXT_RESP_INVITE;
-        root.resp0.response_raw_text = RAW_RESP_INVITE.as_ptr();
+        root.resp0.response_raw_text = tr_cs(RAW_RESP_INVITE);
     }
 }
 
@@ -1068,8 +1153,8 @@ fn should_expose_lucia_contacts() -> bool {
 
 /// Registers all native WhatUp! / Contacts text labels via `bbc_mods::pause_entries::set_label`.
 pub fn register_labels() {
-    bbc_mods::pause_entries::set_label(TXT_PREVIEW_IDLE, Some(c"Text me anytime you want some company ;)"));
-    bbc_mods::pause_entries::set_label(TXT_PREVIEW_INVITED, Some(c"Hell yes. Come pick me up ;)"));
+    bbc_mods::pause_entries::set_label(TXT_PREVIEW_IDLE, Some(c"想找人陪就随时给我发短信 ;)"));
+    bbc_mods::pause_entries::set_label(TXT_PREVIEW_INVITED, Some(c"当然！来接我吧 ;)"));
     bbc_mods::pause_entries::set_label(TXT_MSG_OPENING, Some(RAW_MSG_OPENING));
     bbc_mods::pause_entries::set_label(TXT_RESP_INVITE, Some(RAW_RESP_INVITE));
     bbc_mods::pause_entries::set_label(TXT_MSG_JASON_INVITE, Some(RAW_MSG_JASON_INVITE));
@@ -1078,8 +1163,8 @@ pub fn register_labels() {
     bbc_mods::pause_entries::set_label(TXT_RESP_INVITE_AGAIN, Some(RAW_RESP_INVITE_AGAIN));
     bbc_mods::pause_entries::set_label(TXT_PREVIEW_FOLLOWUP, Some(RAW_PREVIEW_FOLLOWUP));
     bbc_mods::pause_entries::set_label(TXT_MSG_FOLLOWUP, Some(RAW_MSG_FOLLOWUP));
-    bbc_mods::pause_entries::set_label(TXT_PROMPT_SEND, Some(c"Send"));
-    bbc_mods::pause_entries::set_label(TXT_PROMPT_BACK, Some(c"Back"));
+    bbc_mods::pause_entries::set_label(TXT_PROMPT_SEND, Some(c"发送"));
+    bbc_mods::pause_entries::set_label(TXT_PROMPT_BACK, Some(c"返回"));
     for (i, sm) in STORY_MALE_CONTACTS.iter().enumerate() {
         bbc_mods::pause_entries::set_label(TXT_STORY_MALE_NAME_BASE + i as u32, Some(sm.display_name_cstr));
         bbc_mods::pause_entries::set_label(TXT_STORY_MALE_PREVIEW_BASE + i as u32, Some(sm.preview_cstr));
@@ -2565,28 +2650,28 @@ unsafe fn populate_mandy_chatroom(b: usize, creator: usize, container: usize) {
             let reply_cstr = if near_crib { p.chat_reply_crib_cstr } else { p.chat_reply_spot_cstr };
             (
                 TXT_ESCORT_OPENING,
-                p.chat_opening_cstr.as_ptr(),
+                tr_cs(p.chat_opening_cstr),
                 TXT_ESCORT_RESP,
-                p.chat_resp_cstr.as_ptr(),
+                tr_cs(p.chat_resp_cstr),
                 TXT_ESCORT_JASON_MSG,
-                p.chat_jason_cstr.as_ptr(),
+                tr_cs(p.chat_jason_cstr),
                 TXT_ESCORT_REPLY,
-                reply_cstr.as_ptr(),
+                tr_cs(reply_cstr),
                 TXT_ESCORT_RESP_AGAIN,
-                p.chat_resp_again_cstr.as_ptr(),
+                tr_cs(p.chat_resp_again_cstr),
             )
         } else {
             (
                 TXT_MSG_OPENING,
-                RAW_MSG_OPENING.as_ptr(),
+                tr_cs(RAW_MSG_OPENING),
                 TXT_RESP_INVITE,
-                RAW_RESP_INVITE.as_ptr(),
+                tr_cs(RAW_RESP_INVITE),
                 TXT_MSG_JASON_INVITE,
-                RAW_MSG_JASON_INVITE.as_ptr(),
+                tr_cs(RAW_MSG_JASON_INVITE),
                 TXT_MSG_MANDY_REPLY,
-                RAW_MSG_MANDY_REPLY.as_ptr(),
+                tr_cs(RAW_MSG_MANDY_REPLY),
                 TXT_RESP_INVITE_AGAIN,
-                RAW_RESP_INVITE_AGAIN.as_ptr(),
+                tr_cs(RAW_RESP_INVITE_AGAIN),
             )
         };
     let mut idx = 0u32;
@@ -2778,6 +2863,7 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
     if (!expose_mandy && !expose_jason_lucia && !expose_lucia) || !ensure_registered_ui_thread() {
         return ret;
     }
+    relocalize_raw_texts_on_lang_change();
 
     // Append Lucia + Mandy (Jason) or 6 Story Males (Lucia) at the end of `UiContactsApp._contactsDataList`
     if root_hash == HASH_UI_CONTACTS_APP && prop_hash == HASH_CONTACTS_DATA_LIST {
@@ -3415,7 +3501,7 @@ pub fn tick() {
                 unsafe {
                     let root = &mut *ROOT_DATA.get();
                     root.bodies[2].primary_text = TXT_ESCORT_REPLY;
-                    root.bodies[2].primary_raw_text = reply_cstr.as_ptr();
+                    root.bodies[2].primary_raw_text = tr_cs(reply_cstr);
                 }
                 play_text_alert_sound();
                 sync_chat_header_props(false, true);
@@ -3439,10 +3525,10 @@ pub fn tick() {
                 unsafe {
                     let root = &mut *ROOT_DATA.get();
                     root.conv.body_label = TXT_PREVIEW_INVITED;
-                    root.conv.body_raw_text = RAW_PREVIEW_INVITED.as_ptr();
+                    root.conv.body_raw_text = tr_cs(RAW_PREVIEW_INVITED);
                     root.conv.has_unread = u8::from(!MANDY_CHAT_OPEN.load(Ordering::Acquire));
                     root.bodies[2].primary_text = TXT_MSG_MANDY_REPLY;
-                    root.bodies[2].primary_raw_text = RAW_MSG_MANDY_REPLY.as_ptr();
+                    root.bodies[2].primary_raw_text = tr_cs(RAW_MSG_MANDY_REPLY);
                 }
                 play_text_alert_sound();
                 sync_chat_header_props(false, true);

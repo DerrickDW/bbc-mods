@@ -157,6 +157,8 @@ fn set_local_text(hash: u32, text: &str) {
     if hash < TXT_BASE || (hash - TXT_BASE) as usize >= TXT_SLOT_COUNT {
         return;
     }
+    // Display point: every string in this table is served straight to the wheel UI.
+    let text = sdk::tr(text);
     let idx = (hash - TXT_BASE) as usize;
     if let Ok(mut tbl) = TEXT_TABLE.lock() {
         let mut n = 0usize;
@@ -522,15 +524,18 @@ fn ensure_center_labels(slot: usize) -> (u32, u32) {
     let def = WHEEL_SLOTS[s];
     let v_lbl = catalog::variant_label(s, v_idx);
     let n = catalog::variant_count(s);
+    // Display point: the host `{}` templates echo captured text verbatim, so translate the
+    // interpolated category here; `set_local_text` translates the final line.
+    let cat = sdk::tr(def.category);
     let cat_line = if n > 1 {
-        format!("EMOTES - {}  (LT/RT Variant)", def.category)
+        format!("表情 - {}  (LT/RT 切换)", cat.as_ref())
     } else {
-        format!("EMOTES - {}", def.category)
+        format!("表情 - {}", cat.as_ref())
     };
     let action_txt = match def.kind {
-        SlotKind::StopEmote => "Stop Emote",
-        SlotKind::CycleMood => "Set Mood",
-        _ => "Perform Emote",
+        SlotKind::StopEmote => "停止表情",
+        SlotKind::CycleMood => "设置神情",
+        _ => "播放表情",
     };
     let flip = u32::from(LABEL_PING_PONG.fetch_xor(true, Ordering::AcqRel));
     let cat_h = TXT_SLOT_BASE + (s as u32) * 4 + flip * 2;
@@ -955,10 +960,16 @@ pub unsafe fn call_orig_uitext_refresh(widget: usize) -> u8 {
 
 unsafe extern "win64" fn hook_text_lookup(mgr: usize, hash: u32, flag: u32) -> *const c_char {
     if hash == tab_pill::TXT_TAB_EMOTES {
-        if TEXT_LOOKUP_LOG_COUNT.fetch_add(1, Ordering::Relaxed) < 12 {
-            sdk::log("lucia_emotes[wheel]: TextLookup served TXT_TAB_EMOTES -> 'EMOTES'");
+        // Display point: re-translated on every lookup so a live language switch is picked up
+        // (this table slot is only used by the cloned `EMOTES` tab label).
+        set_local_text(tab_pill::TXT_TAB_EMOTES, "表情");
+        if let Some(p) = ptr_local_text(tab_pill::TXT_TAB_EMOTES) {
+            if TEXT_LOOKUP_LOG_COUNT.fetch_add(1, Ordering::Relaxed) < 12 {
+                sdk::log("lucia_emotes[wheel]: TextLookup served TXT_TAB_EMOTES -> 'EMOTES'");
+            }
+            return p;
         }
-        return c"EMOTES".as_ptr();
+        return c"表情".as_ptr();
     }
     if hash >= TXT_BASE && hash < TXT_BASE + TXT_SLOT_COUNT as u32 {
         if let Some(p) = ptr_local_text(hash) {
@@ -1233,7 +1244,7 @@ fn resolve_raw_trampoline(orig: usize, name: &str) -> usize {
 }
 
 pub fn install(b: usize) -> usize {
-    set_local_text(TXT_PROMPT_ACTION, "Perform Emote");
+    set_local_text(TXT_PROMPT_ACTION, "播放表情");
 
     let mut placed = 0usize;
     let hooks: &[(&str, usize, &[u8], usize, &AtomicUsize)] = &[

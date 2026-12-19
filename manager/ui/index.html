@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <title>BBC Mod Manager</title>
@@ -41,16 +41,16 @@
       <span class="title" data-tauri-drag-region>MOD MANAGER</span>
     </div>
     <div class="win">
-      <button id="win-min" title="Minimize" tabindex="-1">&#x2015;</button>
-      <button id="win-close" title="Close" tabindex="-1">&#x2715;</button>
+      <button id="win-min" title="最小化" tabindex="-1">&#x2015;</button>
+      <button id="win-close" title="关闭" tabindex="-1">&#x2715;</button>
     </div>
   </header>
 
   <nav class="tabs" id="tabs">
     <span class="bumper">Q</span>
-    <button data-tab="mods">Mods</button>
-    <button data-tab="install">Install</button>
-    <button data-tab="settings">Settings</button>
+    <button data-tab="mods">模组</button>
+    <button data-tab="install">安装</button>
+    <button data-tab="settings">设置</button>
     <span class="bumper">E</span>
     <div class="chip" id="chip"></div>
   </nav>
@@ -72,48 +72,48 @@
         <div class="step" id="step1">
           <div class="num">1</div>
           <div class="body">
-            <h2>Your launcher folder</h2>
+            <h2>你的启动器文件夹</h2>
             <div class="launcher-switch" id="launcher-switch">
               <button class="pill-btn" id="btn-use-larp">LARP</button>
               <button class="pill-btn" id="btn-use-vodka">VODKA</button>
             </div>
-            <p class="path" id="root-path">Not picked yet</p>
+            <p class="path" id="root-path">尚未选择</p>
             <div class="launcher-detected" id="launcher-detected" hidden></div>
             <p class="state" id="larp-state" hidden></p>
-            <p class="hint">Pick either a <b>LARP</b> (<b>bin\larp.exe</b>) or <b>VODKA</b> (<b>vodka.exe</b>) folder. No launcher yet? <button class="link" id="btn-getlarp2">Get LARP</button> &middot; <button class="link" id="btn-getvodka">Get VODKA</button></p>
+            <p class="hint">选择 <b>LARP</b>（<b>bin\larp.exe</b>）或 <b>VODKA</b>（<b>vodka.exe</b>）文件夹。还没有启动器？<button class="link" id="btn-getlarp2">获取 LARP</button> &middot; <button class="link" id="btn-getvodka">获取 VODKA</button></p>
           </div>
           <div class="step-btns">
-            <button class="btn row-btn" id="btn-update-larp" hidden>Update LARP</button>
-            <button class="btn row-btn" id="btn-pick">Browse</button>
+            <button class="btn row-btn" id="btn-update-larp" hidden>更新 LARP</button>
+            <button class="btn row-btn" id="btn-pick">浏览</button>
           </div>
         </div>
         <div class="step" id="step2">
           <div class="num">2</div>
           <div class="body">
-            <h2>Mod support</h2>
+            <h2>模组支持</h2>
             <p class="state" id="install-state"></p>
             <div class="progress" id="progress" hidden><div class="bar" id="bar"></div><span id="progress-text"></span></div>
             <p class="hint" id="install-hint"></p>
-            <button class="btn" id="btn-getlarp" hidden>Get LARP</button>
-            <button class="link" id="btn-zip" hidden>Manual install (.zip)</button>
+            <button class="btn" id="btn-getlarp" hidden>获取 LARP</button>
+            <button class="link" id="btn-zip" hidden>手动安装（.zip）</button>
           </div>
-          <button class="btn big row-btn" id="btn-install">Install</button>
+          <button class="btn big row-btn" id="btn-install">安装</button>
         </div>
         <div class="step" id="step3">
           <div class="num">3</div>
           <div class="body">
-            <h2>Pick your mods</h2>
-            <p class="hint">Switch mods on and off here, or in game: pause menu &rsaquo; <b>Mod Settings</b>.</p>
+            <h2>选择你的模组</h2>
+            <p class="hint">在此处或游戏内开关模组：暂停菜单 &rsaquo; <b>模组设置</b>。</p>
           </div>
-          <button class="btn row-btn" id="btn-gomods">Go to mods</button>
+          <button class="btn row-btn" id="btn-gomods">前往模组</button>
         </div>
         <div class="step danger" id="step4">
           <div class="num">&#x21ba;</div>
           <div class="body">
-            <h2>Remove mod support</h2>
-            <p class="hint">Removes installed mod DLLs (or restores backed-up launcher files). Your mod choices in mods.ini and custom-radios stay untouched.</p>
+            <h2>移除模组支持</h2>
+            <p class="hint">移除已安装的模组 DLL（或还原备份的启动器文件）。你在 mods.ini 中的模组选择和 custom-radios 保持不受影响。</p>
           </div>
-          <button class="btn row-btn" id="btn-restore">Restore</button>
+          <button class="btn row-btn" id="btn-restore">还原</button>
         </div>
       </div>
     </section>
@@ -131,7 +131,7 @@
 
   <footer>
     <div class="hints" id="hints"></div>
-    <button class="play" id="btn-play"><span>Play</span></button>
+    <button class="play" id="btn-play"><span>启动游戏</span></button>
   </footer>
 
   <div class="banner" id="banner" hidden>
@@ -146,8 +146,8 @@
       <h3 id="modal-title"></h3>
       <p id="modal-text"></p>
       <div class="actions">
-        <button class="btn" id="modal-no">Cancel</button>
-        <button class="btn primary" id="modal-yes">OK</button>
+        <button class="btn" id="modal-no">取消</button>
+        <button class="btn primary" id="modal-yes">确定</button>
       </div>
     </div>
   </div>

@@ -333,8 +333,29 @@ pub fn language_hash() -> u32 {
     LANGUAGE.load(Ordering::Acquire)
 }
 
-/// Reads the game's language now (two memory reads) and selects its table.
+/// The BBC Mods interface language (Pause Menu > Mod Settings > Language), when the host has one:
+/// `Some(true)` = 简体中文 → the `zh-hans` table, `Some(false)` = English → the `en` table.
+fn host_language() -> Option<u32> {
+    crate::sdk::host_is_zh().map(|zh| if zh { joaat(b"zh-hans") } else { joaat(b"en") })
+}
+
+/// Shows the table of the language whose code hashes to `lang` (English when it is not known).
+fn select(lang: u32) {
+    if LANGUAGE.swap(lang, Ordering::AcqRel) == lang {
+        return;
+    }
+    let idx = LANGUAGES.iter().position(|(code, _)| joaat(code.as_bytes()) == lang);
+    CURRENT.store(idx.unwrap_or(0), Ordering::Release);
+    tracing::info!("custom-radio: game language = {lang:#010x}, mod texts in {}", LANGUAGES[idx.unwrap_or(0)].0);
+}
+
+/// Reads the game's language now (two memory reads) and selects its table. The BBC Mods interface
+/// language wins over the game's when the host offers one.
 fn refresh() {
+    if let Some(lang) = host_language() {
+        select(lang);
+        return;
+    }
     let base = BASE.load(Ordering::Acquire);
     if base == 0 || STATE.load(Ordering::Acquire) == 2 {
         return;
@@ -350,12 +371,7 @@ fn refresh() {
     }
     let set = read::<u32>(base + RVA_LANG_SET).unwrap_or(0);
     let lang = if set != 0 { set } else { read::<u32>(base + RVA_LANG_SYSTEM).filter(|&h| h != 0).unwrap_or(LANG_EN) };
-    if LANGUAGE.swap(lang, Ordering::AcqRel) == lang {
-        return;
-    }
-    let idx = LANGUAGES.iter().position(|(code, _)| joaat(code.as_bytes()) == lang);
-    CURRENT.store(idx.unwrap_or(0), Ordering::Release);
-    tracing::info!("custom-radio: game language = {lang:#010x}, mod texts in {}", LANGUAGES[idx.unwrap_or(0)].0);
+    select(lang);
 }
 
 /// The game's language hash, read now (to tell when texts already shown are in another one).

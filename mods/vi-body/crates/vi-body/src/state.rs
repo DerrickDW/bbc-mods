@@ -221,7 +221,7 @@ fn merge_slot_preset(st: &RuntimeState, slot: CharacterSlot, is_male: bool) -> O
         (Some(b), None) => Some(b),
         (None, Some(f)) => {
             let mut b = BodyPreset::stock(
-                "Vanilla Stock",
+                "原版身材",
                 if is_male {
                     BodyGender::Male
                 } else {
@@ -260,7 +260,7 @@ pub fn effective_preset(slot: CharacterSlot) -> Option<BodyPreset> {
 /// - `Jason` (male): strictly Male presets (never Female presets).
 /// - `Lucia` / `Mandy` / `Vicky` (female): strictly Female presets (never Male presets).
 pub fn preset_list_for_slot(slot: CharacterSlot) -> Vec<(String, String)> {
-    let mut out = vec![(String::new(), "Vanilla Stock (Off)".to_owned())];
+    let mut out = vec![(String::new(), "原版身材（关闭）".to_owned())];
     if let Some(m) = STATE.get() {
         let st = m.lock().unwrap_or_else(|e| e.into_inner());
         for (slug, p) in &st.presets {
@@ -353,7 +353,7 @@ pub fn is_starter_slug(slug: &str) -> bool {
 /// (e.g. `"Lucia Preset 1"`, `"Lucia Preset 2"`, ...).
 #[allow(dead_code)]
 pub fn next_new_preset_name(slot: CharacterSlot) -> String {
-    let prefix = format!("{} Preset", slot.display_name());
+    let prefix = format!("{} 预设", slot.display_name());
     if let Some(m) = STATE.get() {
         let st = m.lock().unwrap_or_else(|e| e.into_inner());
         for n in 1..=999u32 {
@@ -370,7 +370,7 @@ pub fn next_new_preset_name(slot: CharacterSlot) -> String {
 /// Saves `preset` under `<slug>.json`, assigns it to `slot` as its auto-load preset,
 /// and clears any temporary draft override.
 pub fn save_and_assign_preset(slot: CharacterSlot, preset: &BodyPreset) -> Result<String, String> {
-    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let m = STATE.get().ok_or_else(|| "状态尚未初始化".to_owned())?;
     let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
     let mut to_save = preset.clone();
     to_save.gender = if slot.is_male() {
@@ -410,12 +410,12 @@ pub fn save_named_new_preset_and_assign(
     requested_name: &str,
     preset: &BodyPreset,
 ) -> Result<(String, String), String> {
-    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let m = STATE.get().ok_or_else(|| "状态尚未初始化".to_owned())?;
     let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
 
     let clean = sanitize_preset_name(requested_name);
     let base_name = if clean.is_empty() || body_core::slugify(&clean).is_empty() {
-        let prefix = format!("{} Preset", slot.display_name());
+        let prefix = format!("{} 预设", slot.display_name());
         let mut fallback = format!("{prefix} 1");
         for n in 1..=999u32 {
             let cand = format!("{prefix} {n}");
@@ -446,7 +446,7 @@ pub fn save_named_new_preset_and_assign(
 
     let mut to_save = preset.clone();
     to_save.name = new_name.clone();
-    to_save.author = "Custom (In-Game)".to_owned();
+    to_save.author = "自定义（游戏内）".to_owned();
     to_save.gender = if slot.is_male() {
         BodyGender::Male
     } else {
@@ -454,8 +454,9 @@ pub fn save_named_new_preset_and_assign(
     };
     if to_save.description.trim().is_empty()
         || to_save.description.starts_with("Neutral baseline")
+        || to_save.description.starts_with("中性基线")
     {
-        to_save.description = format!("Custom body preset created in-game for {}.", slot.display_name());
+        to_save.description = format!("为 {} 在游戏内创建的自定义身材预设。", slot.display_name());
     }
     st.store.save_preset(&slug, &to_save)?;
     st.presets.insert(slug.clone(), to_save);
@@ -486,19 +487,19 @@ pub fn save_named_new_preset_for_target(
     requested_name: &str,
     preset: &BodyPreset,
 ) -> Result<(String, String), String> {
-    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let m = STATE.get().ok_or_else(|| "状态尚未初始化".to_owned())?;
     let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
 
     let clean = sanitize_preset_name(requested_name);
     let base_name = if clean.is_empty() || body_core::slugify(&clean).is_empty() {
         let raw_prefix = story_slot
             .map(|s| s.display_name().to_owned())
-            .unwrap_or_else(|| target_label.replace(" (You)", ""));
+            .unwrap_or_else(|| target_label.replace("（你）", ""));
         let prefix_clean = sanitize_preset_name(&raw_prefix);
         let prefix = if prefix_clean.is_empty() {
-            "OBody Preset".to_owned()
+            "OBody 预设".to_owned()
         } else {
-            format!("{prefix_clean} Preset")
+            format!("{prefix_clean} 预设")
         };
         let mut fallback = format!("{prefix} 1");
         for n in 1..=999u32 {
@@ -531,7 +532,7 @@ pub fn save_named_new_preset_for_target(
     let is_male = story_slot.is_some_and(|s| s.is_male());
     let mut to_save = preset.clone();
     to_save.name = new_name.clone();
-    to_save.author = "Custom (OBody)".to_owned();
+    to_save.author = "自定义（OBody）".to_owned();
     to_save.gender = if is_male {
         BodyGender::Male
     } else {
@@ -539,8 +540,9 @@ pub fn save_named_new_preset_for_target(
     };
     if to_save.description.trim().is_empty()
         || to_save.description.starts_with("Neutral baseline")
+        || to_save.description.starts_with("中性基线")
     {
-        to_save.description = format!("Custom body preset saved in-game via VI OBody for {target_label}.");
+        to_save.description = format!("在游戏内通过 VI OBody 为 {target_label} 保存的自定义身材预设。");
     }
 
     st.store.save_preset(&slug, &to_save)?;
@@ -572,18 +574,18 @@ pub fn rename_custom_preset(
     updated_preset: Option<&BodyPreset>,
 ) -> Result<(String, String), String> {
     if old_slug.is_empty() || is_starter_slug(old_slug) {
-        return Err("built-in starter presets cannot be renamed".to_owned());
+        return Err("内置起始预设不能重命名".to_owned());
     }
     let clean = sanitize_preset_name(requested_name);
     if clean.is_empty() || body_core::slugify(&clean).is_empty() {
-        return Err("preset name cannot be empty".to_owned());
+        return Err("预设名称不能为空".to_owned());
     }
-    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let m = STATE.get().ok_or_else(|| "状态尚未初始化".to_owned())?;
     let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
     let mut preset = updated_preset
         .cloned()
         .or_else(|| st.presets.get(old_slug).cloned())
-        .ok_or_else(|| format!("preset {old_slug:?} not found"))?;
+        .ok_or_else(|| format!("未找到预设 {old_slug:?}"))?;
 
     let mut new_name = clean.clone();
     let mut new_slug = body_core::slugify(&new_name);
@@ -643,7 +645,7 @@ pub fn delete_custom_preset(slug: &str) -> Result<bool, String> {
     if slug.is_empty() || is_starter_slug(slug) {
         return Ok(false);
     }
-    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let m = STATE.get().ok_or_else(|| "状态尚未初始化".to_owned())?;
     let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
     if !st.presets.contains_key(slug) {
         return Ok(false);
@@ -679,7 +681,7 @@ pub fn delete_custom_preset(slug: &str) -> Result<bool, String> {
 
 /// Returns `[("", "None (Keep Current)")]` plus ONLY Face Presets compatible with `slot`'s gender.
 pub fn face_preset_list_for_slot(slot: CharacterSlot) -> Vec<(String, String)> {
-    let mut out = vec![(String::new(), "None (Keep Current)".to_owned())];
+    let mut out = vec![(String::new(), "无（保持当前）".to_owned())];
     if let Some(m) = STATE.get() {
         let st = m.lock().unwrap_or_else(|e| e.into_inner());
         for (slug, fp) in &st.face_presets {
@@ -794,7 +796,7 @@ pub fn assign_face_preset_slug(slot: CharacterSlot, slug: String) {
 
 /// Saves `face` under `face_presets/<slug>.json` and assigns it to `slot` as its auto-load Face Preset.
 pub fn save_and_assign_face_preset(slot: CharacterSlot, face: &FacePreset) -> Result<String, String> {
-    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let m = STATE.get().ok_or_else(|| "状态尚未初始化".to_owned())?;
     let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
     let mut to_save = face.clone();
     to_save.gender = if slot.is_male() {
@@ -820,12 +822,12 @@ pub fn save_named_new_face_preset_and_assign(
     requested_name: &str,
     face: &FacePreset,
 ) -> Result<(String, String), String> {
-    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let m = STATE.get().ok_or_else(|| "状态尚未初始化".to_owned())?;
     let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
 
     let clean = sanitize_preset_name(requested_name);
     let base_name = if clean.is_empty() || body_core::slugify(&clean).is_empty() {
-        let prefix = format!("{} Face", slot.display_name());
+        let prefix = format!("{} 面部", slot.display_name());
         let mut fallback = format!("{prefix} 1");
         for n in 1..=999u32 {
             let cand = format!("{prefix} {n}");
@@ -856,14 +858,14 @@ pub fn save_named_new_face_preset_and_assign(
 
     let mut to_save = face.clone();
     to_save.name = new_name.clone();
-    to_save.author = "Custom (In-Game)".to_owned();
+    to_save.author = "自定义（游戏内）".to_owned();
     to_save.gender = if slot.is_male() {
         BodyGender::Male
     } else {
         BodyGender::Female
     };
     if to_save.description.trim().is_empty() {
-        to_save.description = format!("Custom face preset created in-game for {}.", slot.display_name());
+        to_save.description = format!("为 {} 在游戏内创建的自定义面部预设。", slot.display_name());
     }
     st.store.save_face_preset(&slug, &to_save)?;
     st.face_presets.insert(slug.clone(), to_save);
@@ -883,18 +885,18 @@ pub fn rename_face_preset(
     updated_face: Option<&FacePreset>,
 ) -> Result<(String, String), String> {
     if old_slug.is_empty() {
-        return Err("no face preset selected".to_owned());
+        return Err("未选择面部预设".to_owned());
     }
     let clean = sanitize_preset_name(requested_name);
     if clean.is_empty() || body_core::slugify(&clean).is_empty() {
-        return Err("face preset name cannot be empty".to_owned());
+        return Err("面部预设名称不能为空".to_owned());
     }
-    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let m = STATE.get().ok_or_else(|| "状态尚未初始化".to_owned())?;
     let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
     let mut face = updated_face
         .cloned()
         .or_else(|| st.face_presets.get(old_slug).cloned())
-        .ok_or_else(|| format!("face preset {old_slug:?} not found"))?;
+        .ok_or_else(|| format!("未找到面部预设 {old_slug:?}"))?;
 
     let mut new_name = clean.clone();
     let mut new_slug = body_core::slugify(&new_name);
@@ -941,7 +943,7 @@ pub fn delete_face_preset(slug: &str) -> Result<bool, String> {
     if slug.is_empty() {
         return Ok(false);
     }
-    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let m = STATE.get().ok_or_else(|| "状态尚未初始化".to_owned())?;
     let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
     if !st.face_presets.contains_key(slug) {
         return Ok(false);
