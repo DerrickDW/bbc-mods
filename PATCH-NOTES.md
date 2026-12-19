@@ -1,3 +1,24 @@
+## BBC Mods v0.7.60 + BBC Mod Manager v0.3.60 — Patch Notes
+
+### VISF — VI Sex Framework (WIP) v0.1.23 (Standalone `v0.1.21-wip`)
+- **NEW — Dedicated SFM First-Person POV Pack (`sfm_pov_pack` — 7 First-Person Positions, 15 Packs / 142 Total Positions):**
+  - Added a standalone 7-stage First-Person POV animation pack (`mods/intimacy/packs/sfm_pov_pack/`: *SFM Doggy POV*, *SFM Kneeling Blowjob POV*, *SFM Mating Press POV*, *SFM Cowgirl Ride POV*, *SFM Reverse Cowgirl POV*, *SFM Prone Bone POV*, *SFM Standing Rear POV*) on top of all **14 existing 3rd-person packs** (which stay 100% untouched).
+  - **Scoped Auto-POV Camera & Automatic Torso/Chest-Hair Hiding (`"first_person_pack": true`):**
+    - Entering `sfm_pov_pack` saves your active 3rd-person camera mode, automatically activates the pose-aware **SFM First-Person POV** camera (with C1-continuous clearance guards, subtle thrust-impact lunge nod, and temporary hiding of `BODYUPPERS` + verified upper body/chest-hair slots while keeping `BODYLOWERS` and `MALE_GENITALS` 100% visible), and stays active smoothly while swiping through all 7 POV stages.
+    - Leaving `sfm_pov_pack` (skipping packs, swiping past Stage 7 or back past Stage 1, cycling camera manually via `F6` / `LB + RB`, or exiting the scene) immediately restores your saved 3rd-person camera (`Orbit`, etc.) and restores Actor 0's upper body and chest hair atomically.
+    - All **14 existing 3rd-person packs** keep their exact default 3rd-person `Orbit` camera and never auto-switch into POV or hide upper-body meshes.
+- **NEW — Whole-Pack Skipping Hotkeys (Keyboard + Controller + Pause Menu Mod Settings + BBC Mod Manager):**
+  - Jump directly between whole animation packs mid-scene without swiping through every stage:
+    - **Keyboard:** **`\` (Backslash) / `Insert`** for **Next Pack** (`Insert` on TKL/60%) and **`Delete`** for **Previous Pack** (rebindable in `intimacy-keys.ini`, Pause Menu → Mod Settings → Intimacy, and BBC Mod Manager).
+    - **Controller:** **`LB + X` / `L1 + Square`** for **Next Pack** and **`LB + A` / `L1 + Cross`** for **Previous Pack** (`RB + X` / `RB + A` when swapped).
+  - Scene notifications now show the full pack name and index (`Pack X/Y: <Pack Name>`).
+- **Verification:** Live-verified in-game on **VODKA** across all 15 packs, camera transitions, whole-pack skipping, and chest-hair/upper-body hide & restore (`133/133` VISF unit tests passing).
+
+### BBC Mod Manager v0.3.60
+- Updated built-in catalog (`v0.7.60`), universal DLL bundle, and VISF Keybind Editor presets/controls with **Next Pack (`\` / `Insert`, `LB+X`)** & **Previous Pack (`Delete`, `LB+A`)** for **VISF v0.1.23** (`v0.1.21-wip`).
+
+---
+
 ## BBC Mods v0.7.59 + BBC Mod Manager v0.3.59 — Patch Notes (HUGE WIP Update)
 
 ### VISF — VI Sex Framework (WIP) v0.1.22 (Standalone `v0.1.20-wip`)

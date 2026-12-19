@@ -787,7 +787,28 @@ struct DressState {
     hidden_objects: Vec<usize>,
     toasts: VecDeque<ToastMsg>,
     modal_cmds: VecDeque<ModalCmd>,
+    /// Temporarily hidden upper-body pieces (`BODYUPPERS`, nipples, upper body hair) on actor0
+    /// ONLY while inside a first-person POV pack (`sfm_pov_pack`) in `Actor0Pov`, always restored
+    /// immediately on leaving the pack, switching cameras, or exiting the scene.
+    pov_hidden_upper: Option<(usize, Vec<Piece>)>,
 }
+
+/// Verified native GTA 6 upper-body & chest/arm hair slots temporarily hidden on actor0 ONLY
+/// during first-person POV pack playback (never touches `BODYLOWERS` `0x44925BFD`,
+/// `MALE_GENITALS` `0x2A7A13A4`, or `GENITALHAIR` `0x8C8F5410`).
+const POV_UPPER_HIDE_SLOTS: &[u32] = &[
+    0x3817_131D, // bodyuppers (`hand_mr1_000_nude_cull`)
+    0x560B_FB65, // bodynipples
+    0x0458_B227, // areolas
+    0xAAC3_C8C0, // joaat("areolas")
+    0x13CF_4B00, // armpithair
+    0xA228_CC57, // bodyhair (Jason's torso/chest/arm hair!)
+    0x7751_84B7, // chesthair
+    0xFF24_3619, // bodyhairchest
+    0x1598_1F15, // bodyhairtorso
+    0x84A0_A61B, // bodyhairarms
+    0x781E_392C, // bodyhairback
+];
 
 static STATE: Mutex<DressState> = Mutex::new(DressState {
     atomic_batches: VecDeque::new(),
@@ -801,6 +822,7 @@ static STATE: Mutex<DressState> = Mutex::new(DressState {
     hidden_objects: Vec::new(),
     toasts: VecDeque::new(),
     modal_cmds: VecDeque::new(),
+    pov_hidden_upper: None,
 });
 
 /// Reads all worn clothing/body pieces on `ped` (works for both player and NPC peds).
@@ -1055,7 +1077,7 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
 
     let Ok(mut st) = STATE.lock() else { return };
     let st = &mut *st;
-    st.atomic_batches.retain(|b| b.ped != ped);
+    st.atomic_batches.retain(|b| b.ped != ped || b.label == "pov_restore_upper");
     if let Some(t) = st.targets.iter_mut().find(|t| t.ped == ped) {
         t.level = level;
         t.is_female = is_female;
@@ -1411,6 +1433,109 @@ pub fn request_dismiss_modal(handle: u32) {
     HAS_WORK.store(true, Ordering::Release);
 }
 
+static LAST_POV_HIDE_CHECK_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Temporarily hides or restores actor0's `BODYUPPERS` + upper body-hair pieces ONLY while inside
+/// a first-person POV pack (`sfm_pov_pack`) in `Actor0Pov`, keeping his hips (`BODYLOWERS`) and
+/// entire erect penis (`MALE_GENITALS`) 100% visible while preventing chest/arm mesh blocking.
+///
+/// Race-proof against initial `strip`: waits until any queued batch on `ped` finishes AND until
+/// `strip`'s async callback commits, and re-verifies every 350 ms while active so a late `strip`
+/// callback can never leave chest hair on screen. Restores immediately when `hide == false`.
+pub fn sync_pov_hide_upper(ped: usize, hide: bool) {
+    if ped == 0 {
+        return;
+    }
+    if hide {
+        if !is_ped_live(ped) {
+            return;
+        }
+        let now = crate::now_ms();
+        let already_hidden = {
+            let Ok(st) = STATE.lock() else { return };
+            if st.atomic_batches.iter().any(|b| b.ped == ped) {
+                return;
+            }
+            st.pov_hidden_upper.as_ref().is_some_and(|(p, _)| *p == ped)
+        };
+        if already_hidden {
+            let prev = LAST_POV_HIDE_CHECK_MS.load(Ordering::Relaxed);
+            if now.saturating_sub(prev) < 350 {
+                return;
+            }
+            LAST_POV_HIDE_CHECK_MS.store(now, Ordering::Relaxed);
+        }
+        let worn = worn_pieces(ped);
+        if !already_hidden && worn.iter().any(|&p| piece_should_strip(p, StripLevel::Full)) {
+            return;
+        }
+        let to_hide: Vec<Piece> = worn
+            .into_iter()
+            .filter(|p| POV_UPPER_HIDE_SLOTS.contains(&p.slot))
+            .collect();
+        if to_hide.is_empty() {
+            return;
+        }
+        LAST_POV_HIDE_CHECK_MS.store(now, Ordering::Relaxed);
+        let desc: Vec<String> = to_hide
+            .iter()
+            .map(|p| format!("{:#x}:{:#x}", p.slot, p.item))
+            .collect();
+        tracing::info!(
+            "intimacy/pov: {} {} upper-body piece(s) on ped={ped:#x} [{}]",
+            if already_hidden { "re-hiding" } else { "hiding" },
+            to_hide.len(),
+            desc.join(", ")
+        );
+        let steps: Vec<(u32, u32, bool)> = to_hide.iter().map(|p| (p.item, p.variant, false)).collect();
+        if let Ok(mut st) = STATE.lock() {
+            match st.pov_hidden_upper.as_mut() {
+                Some((p, saved_list)) if *p == ped => {
+                    for pc in to_hide {
+                        if !saved_list.contains(&pc) {
+                            saved_list.push(pc);
+                        }
+                    }
+                }
+                _ => {
+                    st.pov_hidden_upper = Some((ped, to_hide));
+                }
+            }
+            st.atomic_batches.push_back(AtomicClothBatch {
+                ped,
+                steps,
+                retries: 0,
+                label: "pov_hide_upper",
+            });
+            HAS_WORK.store(true, Ordering::Release);
+        }
+    } else if let Ok(mut st) = STATE.lock() {
+        LAST_POV_HIDE_CHECK_MS.store(0, Ordering::Relaxed);
+        if let Some((saved_ped, pieces)) = st.pov_hidden_upper.take() {
+            if !pieces.is_empty() && is_ped_live(saved_ped) {
+                tracing::info!(
+                    "intimacy/pov: restoring {} upper-body piece(s) on ped={saved_ped:#x}",
+                    pieces.len()
+                );
+                let steps: Vec<(u32, u32, bool)> = pieces
+                    .iter()
+                    .map(|p| {
+                        let var = if p.variant == 0 { BASE_VARIANT } else { p.variant };
+                        (p.item, var, true)
+                    })
+                    .collect();
+                st.atomic_batches.push_back(AtomicClothBatch {
+                    ped: saved_ped,
+                    steps,
+                    retries: 0,
+                    label: "pov_restore_upper",
+                });
+                HAS_WORK.store(true, Ordering::Release);
+            }
+        }
+    }
+}
+
 /// Queues restoring only one actor's stripped pieces & removing any injected nude pieces on them
 /// via ONE atomic clothing request (`put_pieces_atomic_locked`).
 #[allow(dead_code)]
@@ -1420,6 +1545,16 @@ pub fn request_restore_ped(ped: usize) {
     st.atomic_batches.retain(|b| b.ped != ped);
     st.targets.retain(|t| t.ped != ped);
     let mut steps: Vec<(u32, u32, bool)> = Vec::new();
+    if let Some((hp, pieces)) = st.pov_hidden_upper.take() {
+        if hp == ped {
+            for p in pieces {
+                let var = if p.variant == 0 { BASE_VARIANT } else { p.variant };
+                steps.push((p.item, var, true));
+            }
+        } else {
+            st.pov_hidden_upper = Some((hp, pieces));
+        }
+    }
     if let Some(pos) = st.added_nude.iter().position(|(p, _)| *p == ped) {
         let (_, pieces) = st.added_nude.remove(pos);
         for p in pieces {
@@ -1449,7 +1584,19 @@ pub fn request_restore_all() {
     st.atomic_batches.clear();
     st.targets.clear();
     let added = std::mem::take(&mut st.added_nude);
-    let saved = std::mem::take(&mut st.saved);
+    let mut saved = std::mem::take(&mut st.saved);
+    LAST_POV_HIDE_CHECK_MS.store(0, Ordering::Relaxed);
+    if let Some((hp, upper_pieces)) = st.pov_hidden_upper.take() {
+        if let Some((_, list)) = saved.iter_mut().find(|(p, _)| *p == hp) {
+            for up in upper_pieces {
+                if !list.contains(&up) {
+                    list.push(up);
+                }
+            }
+        } else {
+            saved.push((hp, upper_pieces));
+        }
+    }
 
     // Collect distinct peds in order (Jason + Mandy) and build one atomic batch per ped:
     // all injected-nude removals first, then all saved original clothing additions.
@@ -2798,5 +2945,32 @@ mod tests {
             assert!(!piece_should_strip_for(p, StripLevel::StageLingerie, true));
             assert!(piece_should_strip_for(p, StripLevel::Full, true));
         }
+    }
+
+    #[test]
+    fn pov_upper_hide_slots_match_verified_joaat32() {
+        use crate::math::joaat32;
+        for name in [
+            "bodyuppers",
+            "bodynipples",
+            "areolas",
+            "armpithair",
+            "bodyhair",
+            "chesthair",
+            "bodyhairchest",
+            "bodyhairtorso",
+            "bodyhairarms",
+            "bodyhairback",
+        ] {
+            let h = joaat32(name);
+            assert!(
+                POV_UPPER_HIDE_SLOTS.contains(&h),
+                "POV_UPPER_HIDE_SLOTS missing joaat32({name:?}) = {h:#010x}"
+            );
+        }
+        // Must NEVER touch lower body or male genitals!
+        assert!(!POV_UPPER_HIDE_SLOTS.contains(&joaat32("bodylowers")));
+        assert!(!POV_UPPER_HIDE_SLOTS.contains(&joaat32("male_genitals")));
+        assert!(!POV_UPPER_HIDE_SLOTS.contains(&joaat32("genitalhair")));
     }
 }

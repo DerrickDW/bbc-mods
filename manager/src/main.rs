@@ -854,6 +854,7 @@ const VISF_PAD_KEYS: &[&str] = &[
     "pad_next_stage",
     "pad_prev_stage",
     "pad_next_pack",
+    "pad_prev_pack",
     "pad_speed_up",
     "pad_speed_down",
     "pad_cycle_camera",
@@ -876,6 +877,7 @@ fn visf_pad_defaults(swapped: bool) -> BTreeMap<String, String> {
         ("pad_next_stage", format!("{act}+DpadRight")),
         ("pad_prev_stage", format!("{act}+DpadLeft")),
         ("pad_next_pack", format!("{act}+X")),
+        ("pad_prev_pack", format!("{act}+A")),
         ("pad_speed_up", format!("{act}+DpadUp")),
         ("pad_speed_down", format!("{act}+DpadDown")),
         ("pad_cycle_camera", format!("{act}+{mv}")),
@@ -913,6 +915,7 @@ const VISF_ACTION_KEYS: &[&str] = &[
     "next_stage",
     "prev_stage",
     "next_pack",
+    "prev_pack",
     "speed_up",
     "speed_down",
     "cycle_camera",
@@ -947,7 +950,8 @@ fn visf_preset_keys(preset: &str) -> BTreeMap<String, String> {
         ("send_home", "None"),
         ("next_stage", "RightBracket, PageUp"),
         ("prev_stage", "LeftBracket, PageDown"),
-        ("next_pack", "None"),
+        ("next_pack", "Backslash, Insert"),
+        ("prev_pack", "Delete"),
         ("speed_up", "Plus, NumpadAdd"),
         ("speed_down", "Minus, NumpadSub"),
         ("cycle_camera", "F6"),
@@ -983,6 +987,7 @@ fn visf_preset_keys(preset: &str) -> BTreeMap<String, String> {
     }
     if matches!(norm.as_str(), "tkl" | "60" | "no_numpad" | "vodka_tkl" | "vodka-tkl") {
         for (k, v) in [
+            ("next_pack", "Insert"),
             ("speed_up", "Plus"),
             ("speed_down", "Minus"),
             ("erect_down", "Semicolon"),

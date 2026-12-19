@@ -693,6 +693,7 @@ fn start_scene(
     let (
         pack_idx,
         pack_name,
+        first_person_pack,
         stage_id,
         stage_label,
         stage_total,
@@ -744,6 +745,7 @@ fn start_scene(
         (
             resolved_idx,
             p.name.clone(),
+            p.first_person_pack,
             stage.id.clone(),
             stage.label.clone(),
             p.stages.len(),
@@ -845,6 +847,7 @@ fn start_scene(
         camera::set_pov_labels("Jason POV", &fem_pov);
     }
     camera::set_scene(true, anchor, anchor_yaw, actor0, actor1);
+    camera::on_pack_stage_changed(first_person_pack, contact_mode, oral_role);
     native_ui::dismiss_kitchen_choice_modal();
     if from_mandy_sink {
         mandy_sink::set_mission_paused(true);
@@ -880,6 +883,7 @@ fn start_scene(
             (false, lvl)
         }
     };
+    undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
 
     SELECTED_STAGE.store(0, Ordering::Relaxed);
     NUDGE_MODE.store(2, Ordering::Relaxed);
@@ -948,13 +952,13 @@ fn start_scene(
         })
         .unwrap_or((1, 1));
     let pack_tag = if pack_total > 1 {
-        format!("Pack {pack_pos}/{pack_total} | ")
+        format!("Pack {pack_pos}/{pack_total}: {pack_name} | ")
     } else {
         String::new()
     };
     scene_toast(
         "INTIMACY",
-        &format!("{anchor_tag}{pack_tag}{stage_label}{outfit_tag} [1/{stage_total}] | L1/LB+D-Pad: stage/pack | R1/RB+Stick: move | L1/LB+Circle/B: exit"),
+        &format!("{anchor_tag}{pack_tag}{stage_label}{outfit_tag} [1/{stage_total}] | [/]: stage | \\/Ins (L1/LB+X/A): pack | L1/LB+Circle/B: exit"),
         6.0,
     );
     tracing::info!(
@@ -971,7 +975,7 @@ fn start_scene(
     true
 }
 
-fn switch_pack() {
+fn switch_pack_delta(delta: isize) {
     let (
         actor0,
         actor1,
@@ -1010,13 +1014,14 @@ fn switch_pack() {
         let matching: Vec<usize> = guard
             .iter()
             .enumerate()
-            .filter_map(|(i, p)| pack_matches_anchor(p, anchor_filter).then_some(i))
+            .filter_map(|(i, p)| (pack_matches_anchor(p, anchor_filter) && !p.stages.is_empty()).then_some(i))
             .collect();
         if matching.len() <= 1 {
             return;
         }
         let pos = matching.iter().position(|&i| i == cur_pack).unwrap_or(0);
-        matching[(pos + 1) % matching.len()]
+        let idx = (pos as isize + delta).rem_euclid(matching.len() as isize) as usize;
+        matching[idx]
     };
     PACK_MANUALLY_SELECTED.store(true, Ordering::Relaxed);
     SELECTED_PACK.store(next, Ordering::Relaxed);
@@ -1073,6 +1078,7 @@ fn switch_stage(delta: isize) {
         pack_pos,
         pack_total,
         pack_name,
+        first_person_pack,
         new_idx,
         stage_total,
         stage_id,
@@ -1102,6 +1108,7 @@ fn switch_stage(delta: isize) {
             p_pos,
             p_total,
             p.name.clone(),
+            p.first_person_pack,
             next_stage,
             p.stages.len(),
             st.id.clone(),
@@ -1157,6 +1164,8 @@ fn switch_stage(delta: isize) {
             undress::request_strip(actor0, effective_strip, false);
             undress::request_strip(actor1, effective_strip, true);
         }
+        camera::on_pack_stage_changed(first_person_pack, contact_mode, oral_role);
+        undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
         if let Ok(mut s) = SESSION.lock() {
             s.pack_idx = new_pack_idx;
             s.stage_idx = new_idx;
@@ -1358,6 +1367,7 @@ fn tick_frame() {
         }
         skeleton::advance_clock(dt, speed);
         camera::update_collision_probe();
+        undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
         if skeleton::take_cabin_auto_dirty() {
             if let Some((ped0, pos0, yaw0)) = skeleton::actor_world_transform(0) {
                 undress::update_locked_target(ped0, pos0, yaw0);
@@ -1870,7 +1880,11 @@ fn tick_frame() {
     if check_kb_scene(keybinds::Action::NextPack, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::NextPack, scene_mods)
     {
-        switch_pack();
+        switch_pack_delta(1);
+    } else if check_kb_scene(keybinds::Action::PrevPack, &mut wheel_consumed)
+        || pad_act_ex(keybinds::PadAction::PrevPack, scene_mods)
+    {
+        switch_pack_delta(-1);
     }
     if check_kb_scene(keybinds::Action::SpeedUp, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::SpeedUp, scene_mods)
@@ -2599,11 +2613,20 @@ fn register_switches() {
     register_choice(Choice {
         group: "Intimacy",
         key: "intimacy.pad_next_pack",
-        label: "Pad: Switch Pack",
-        help: "Controller combo to switch animation packs mid-scene.",
+        label: "Pad: Next Pack",
+        help: "Controller combo to jump to the next animation pack mid-scene.",
         values: || keybinds::pad_choice_values(keybinds::PadAction::NextPack),
         get: || keybinds::pad_choice_get(keybinds::PadAction::NextPack),
         set: |i| keybinds::pad_choice_set(keybinds::PadAction::NextPack, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.pad_prev_pack",
+        label: "Pad: Previous Pack",
+        help: "Controller combo to jump to the previous animation pack mid-scene.",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::PrevPack),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::PrevPack),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::PrevPack, i),
     });
     register_choice(Choice {
         group: "Intimacy",
@@ -2716,11 +2739,20 @@ fn register_switches() {
     register_choice(Choice {
         group: "Intimacy",
         key: "intimacy.key_next_pack",
-        label: "KB+M: Switch Pack",
-        help: "KB+M key, combo, or mouse button to switch animation packs mid-scene.",
+        label: "KB+M: Next Pack",
+        help: "KB+M key, combo, or mouse button to jump to the next animation pack mid-scene.",
         values: || keybinds::choice_values(keybinds::Action::NextPack),
         get: || keybinds::choice_get(keybinds::Action::NextPack),
         set: |i| keybinds::choice_set(keybinds::Action::NextPack, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.key_prev_pack",
+        label: "KB+M: Previous Pack",
+        help: "KB+M key, combo, or mouse button to jump to the previous animation pack mid-scene.",
+        values: || keybinds::choice_values(keybinds::Action::PrevPack),
+        get: || keybinds::choice_get(keybinds::Action::PrevPack),
+        set: |i| keybinds::choice_set(keybinds::Action::PrevPack, i),
     });
     register_choice(Choice {
         group: "Intimacy",
@@ -3160,6 +3192,7 @@ mod anchor_filter_tests {
             id: id.into(),
             name: id.into(),
             anchor_type: anchor_type.into(),
+            first_person_pack: false,
             stages: Vec::new(),
         }
     }

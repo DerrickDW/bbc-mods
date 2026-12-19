@@ -2208,6 +2208,14 @@ static ACTOR_PELVIS_WORLD: [[AtomicU32; 3]; 2] = [
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
 ];
 
+/// Returns the timestamp (`now_ms`) and normalized strength (`0.0..1.0`) of the latest
+/// thrust-impact peak (used by `camera.rs` for subtle SFM POV handheld lunge on hip-to-glute slam).
+pub fn last_thrust_impact() -> (u64, f32) {
+    let ms = LAST_THRUST_IMPACT_MS.load(Ordering::Acquire);
+    let strength = f32::from_bits(LAST_THRUST_IMPACT_STRENGTH_BITS.load(Ordering::Relaxed));
+    (ms, if strength.is_finite() { strength } else { 0.0 })
+}
+
 /// Returns jitter-free sampled `.panim` pelvis world position for actor `0` or `1`.
 pub fn actor_pelvis_world(idx: usize) -> Option<Vec3> {
     if idx >= 2 || !ACTOR_PELVIS_VALID[idx].load(Ordering::Acquire) {

@@ -28,7 +28,8 @@ const VISF_KEYBIND_GROUPS = [
     items: [
       ["next_stage", "Next Stage"],
       ["prev_stage", "Previous Stage"],
-      ["next_pack", "Switch Animation Pack"],
+      ["next_pack", "Next Animation Pack"],
+      ["prev_pack", "Previous Animation Pack"],
       ["speed_up", "Speed Up"],
       ["speed_down", "Speed Down"],
       ["cycle_camera", "Cycle Camera"],
@@ -82,7 +83,8 @@ const VISF_PADBIND_GROUPS = [
     items: [
       ["pad_next_stage", "Next Stage"],
       ["pad_prev_stage", "Previous Stage"],
-      ["pad_next_pack", "Switch Animation Pack"],
+      ["pad_next_pack", "Next Animation Pack"],
+      ["pad_prev_pack", "Previous Animation Pack"],
       ["pad_speed_up", "Speed Up"],
       ["pad_speed_down", "Speed Down"],
       ["pad_cycle_camera", "Cycle Camera"],

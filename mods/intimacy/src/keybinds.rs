@@ -43,6 +43,7 @@ pub enum Action {
     NextStage,
     PrevStage,
     NextPack,
+    PrevPack,
     SpeedUp,
     SpeedDown,
     CycleCamera,
@@ -78,6 +79,7 @@ impl Action {
         Action::NextStage,
         Action::PrevStage,
         Action::NextPack,
+        Action::PrevPack,
         Action::SpeedUp,
         Action::SpeedDown,
         Action::CycleCamera,
@@ -113,6 +115,7 @@ impl Action {
             Self::NextStage => "next_stage",
             Self::PrevStage => "prev_stage",
             Self::NextPack => "next_pack",
+            Self::PrevPack => "prev_pack",
             Self::SpeedUp => "speed_up",
             Self::SpeedDown => "speed_down",
             Self::CycleCamera => "cycle_camera",
@@ -380,6 +383,7 @@ pub enum PadAction {
     NextStage,
     PrevStage,
     NextPack,
+    PrevPack,
     SpeedUp,
     SpeedDown,
     CycleCamera,
@@ -400,6 +404,7 @@ impl PadAction {
         PadAction::NextStage,
         PadAction::PrevStage,
         PadAction::NextPack,
+        PadAction::PrevPack,
         PadAction::SpeedUp,
         PadAction::SpeedDown,
         PadAction::CycleCamera,
@@ -420,6 +425,7 @@ impl PadAction {
             Self::NextStage => "pad_next_stage",
             Self::PrevStage => "pad_prev_stage",
             Self::NextPack => "pad_next_pack",
+            Self::PrevPack => "pad_prev_pack",
             Self::SpeedUp => "pad_speed_up",
             Self::SpeedDown => "pad_speed_down",
             Self::CycleCamera => "pad_cycle_camera",
@@ -520,7 +526,8 @@ impl Bindings {
         keys[Action::SendHome.idx()] = KeyPair::NONE;
         keys[Action::NextStage.idx()] = KeyPair::dual(0xDD, 0x21); // ], PageUp
         keys[Action::PrevStage.idx()] = KeyPair::dual(0xDB, 0x22); // [, PageDown
-        keys[Action::NextPack.idx()] = KeyPair::NONE;
+        keys[Action::NextPack.idx()] = KeyPair::dual(0xDC, 0x2D); // Backslash (\), Insert
+        keys[Action::PrevPack.idx()] = KeyPair::single(0x2E); // Delete
         keys[Action::SpeedUp.idx()] = KeyPair::dual(0xBB, 0x6B); // Plus (=), NumpadAdd
         keys[Action::SpeedDown.idx()] = KeyPair::dual(0xBD, 0x6D); // Minus (-), NumpadSub
         keys[Action::CycleCamera.idx()] = KeyPair::single(0x75); // F6
@@ -556,6 +563,7 @@ impl Bindings {
 
         // Apply TKL / 60% overrides (zero Numpad keys required)
         if matches!(preset, Preset::Tkl | Preset::VodkaTkl) {
+            keys[Action::NextPack.idx()] = KeyPair::single(0x2D); // Insert (Backslash is NudgeTarget on TKL)
             keys[Action::SpeedUp.idx()] = KeyPair::single(0xBB); // Plus (=)
             keys[Action::SpeedDown.idx()] = KeyPair::single(0xBD); // Minus (-)
             keys[Action::ErectDown.idx()] = KeyPair::single(0xBA); // Semicolon (;)
@@ -593,6 +601,7 @@ impl Bindings {
         pad[PadAction::NextStage.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_RIGHT);
         pad[PadAction::PrevStage.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_LEFT);
         pad[PadAction::NextPack.idx()] = PadBind::combo(act, gamepad::BTN_X);
+        pad[PadAction::PrevPack.idx()] = PadBind::combo(act, gamepad::BTN_A);
         pad[PadAction::SpeedUp.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_UP);
         pad[PadAction::SpeedDown.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_DOWN);
         pad[PadAction::CycleCamera.idx()] = PadBind::combo(act, mv);
@@ -655,6 +664,7 @@ impl Bindings {
             PadAction::NextStage,
             PadAction::PrevStage,
             PadAction::NextPack,
+            PadAction::PrevPack,
             PadAction::SpeedUp,
             PadAction::SpeedDown,
             PadAction::CycleCamera,
@@ -705,6 +715,7 @@ impl Bindings {
             Action::NextStage,
             Action::PrevStage,
             Action::NextPack,
+            Action::PrevPack,
             Action::SpeedUp,
             Action::SpeedDown,
             Action::CycleCamera,
@@ -1391,14 +1402,22 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         KeyPair::NONE,
     ];
     const NEXT_PACK: &[KeyPair] = &[
-        KeyPair::NONE,
+        KeyPair::dual(0xDC, 0x2D),                // Backslash (\), Insert
+        KeyPair::single(0xDC),                    // Backslash (\)
+        KeyPair::single(0x2D),                    // Insert
         KeyPair::single(0x09),                    // Tab
         KeyPair::combo(VK_MENU, b'P' as i32),     // Alt+P
         KeyPair::combo(VK_CONTROL, b'P' as i32),  // Ctrl+P
         KeyPair::single(VK_MBUTTON),              // MMB
-        KeyPair::single(0xDC),                    // Backslash
         KeyPair::single(0x7A),                    // F11
-        KeyPair::single(0x2D),                    // Insert
+        KeyPair::NONE,
+    ];
+    const PREV_PACK: &[KeyPair] = &[
+        KeyPair::single(0x2E),                    // Delete
+        KeyPair::combo(VK_MENU, b'O' as i32),     // Alt+O
+        KeyPair::combo(VK_CONTROL, b'O' as i32),  // Ctrl+O
+        KeyPair::single(0x7B),                    // F12
+        KeyPair::NONE,
     ];
     const SPEED_UP: &[KeyPair] = &[
         KeyPair::dual(0xBB, 0x6B),                // Plus, NumpadAdd
@@ -1485,6 +1504,7 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         Action::NextStage => NEXT_STAGE,
         Action::PrevStage => PREV_STAGE,
         Action::NextPack => NEXT_PACK,
+        Action::PrevPack => PREV_PACK,
         Action::SpeedUp => SPEED_UP,
         Action::SpeedDown => SPEED_DOWN,
         Action::CycleCamera => CYCLE_CAMERA,
@@ -1605,6 +1625,13 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
         PadBind::combo(BTN_RB, BTN_LTHUMB),
         PadBind::NONE,
     ];
+    const PREV_PACK: &[PadBind] = &[
+        PadBind::combo(BTN_LB, BTN_A),
+        PadBind::combo(BTN_RB, BTN_A),
+        PadBind::combo(BTN_LB, BTN_BACK),
+        PadBind::combo(BTN_RB, BTN_BACK),
+        PadBind::NONE,
+    ];
     const MOVE_MOD: &[PadBind] = &[
         PadBind::single(BTN_RB),
         PadBind::single(BTN_LB),
@@ -1659,6 +1686,7 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
         PadAction::CycleCamera => CYCLE_CAMERA,
         PadAction::CycleOutfit => CYCLE_OUTFIT,
         PadAction::NextPack => NEXT_PACK,
+        PadAction::PrevPack => PREV_PACK,
         PadAction::MoveMod => MOVE_MOD,
         _ => NONE_ONLY,
     }

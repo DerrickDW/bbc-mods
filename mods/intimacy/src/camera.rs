@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 use crate::math::{Vec3, joaat32, pack_world_pos};
+use crate::pack::{ContactMode, OralRole};
 use crate::rva::{
     WORLD_PROBE_FLAGS_MAP_AND_PROPS, entity_bone_world_pos, is_ped_live, is_valid_ptr, probe_world_ray,
 };
@@ -20,7 +21,8 @@ const F_POS: usize = 0x30;
 const F_FOV: usize = 0x50;
 const F_NEAR: usize = 0x54;
 
-const SKEL_HEAD: u32 = 0x34C5_3E77;
+const SKEL_HEAD: u32 = 0x34C5_3E77; // joaat("SKEL_Head")
+const SKEL_SPINE3: u32 = 0x2B3F_A955; // joaat("SKEL_Spine3") — verified against joaat32!
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -89,6 +91,17 @@ pub static ORIG_PROPAGATE: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static MODE: AtomicU8 = AtomicU8::new(CamMode::Orbit as u8);
+/// True ONLY while playing a pack flagged `"first_person_pack": true` (e.g. `sfm_pov_pack`).
+/// All 14 existing 3rd-person packs keep this `false` and run `origin/main`'s untouched camera.
+static IN_FIRST_PERSON_PACK: AtomicBool = AtomicBool::new(false);
+/// Player's previous 3rd-person `CamMode` saved upon entering a first-person pack, restored
+/// immediately upon swiping/switching back out into any normal 3rd-person pack or ending the scene.
+static SAVED_NON_FP_MODE: AtomicU8 = AtomicU8::new(CamMode::Orbit as u8);
+static POV_HIDE_UPPER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static STAGE_CONTACT_MODE: AtomicU8 = AtomicU8::new(ContactMode::Vaginal as u8);
+static STAGE_ORAL_ROLE: AtomicU8 = AtomicU8::new(OralRole::None as u8);
+static POV_SMOOTH_POS: Mutex<Option<(Vec3, Vec3)>> = Mutex::new(None);
+static LAST_LOGGED_POV_ARCH: AtomicU8 = AtomicU8::new(255);
 
 static ANCHOR_X: AtomicU32 = AtomicU32::new(0);
 static ANCHOR_Y: AtomicU32 = AtomicU32::new(0);
@@ -158,16 +171,411 @@ pub fn mode() -> CamMode {
 
 #[inline]
 pub fn is_actor0_pov_active() -> bool {
-    ACTIVE.load(Ordering::Relaxed)
+    ACTIVE.load(Ordering::Acquire)
         && ENABLED.load(Ordering::Relaxed)
         && mode() == CamMode::Actor0Pov
 }
 
 #[inline]
 pub fn is_actor1_pov_active() -> bool {
-    ACTIVE.load(Ordering::Relaxed)
+    ACTIVE.load(Ordering::Acquire)
         && ENABLED.load(Ordering::Relaxed)
         && mode() == CamMode::Actor1Pov
+}
+
+/// Returns true ONLY when inside a `"first_person_pack": true` pack in `CamMode::Actor0Pov`
+/// and the live archetype benefits from temporarily hiding Actor0's `BODYUPPERS` + chest hair
+/// (never touches any of the 14 existing 3rd-person packs, and restores immediately on exit/switch).
+#[inline]
+pub fn should_hide_actor0_upper_for_pov() -> bool {
+    is_actor0_pov_active()
+        && IN_FIRST_PERSON_PACK.load(Ordering::Acquire)
+        && POV_HIDE_UPPER_ACTIVE.load(Ordering::Acquire)
+}
+
+#[inline]
+fn contact_mode_from_u8(v: u8) -> ContactMode {
+    match v {
+        0 => ContactMode::None,
+        1 => ContactMode::Foreplay,
+        2 => ContactMode::Oral,
+        4 => ContactMode::Anal,
+        _ => ContactMode::Vaginal,
+    }
+}
+
+/// Pose-aware first-person POV archetypes used ONLY during `"first_person_pack": true` packs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PovArchetype {
+    RearDoggy,
+    Cowgirl,
+    ReverseCowgirl,
+    Oral,
+    SixtyNine,
+    Facesitting,
+    Cunnilingus,
+    Spooning,
+    Missionary,
+}
+
+/// Computes Actor 1's unit chest-front normal in world space from verified RAGE9 skeleton bones
+/// (`SKEL_Pelvis -> SKEL_Spine3` crossed with `SKEL_L_UpperArm -> SKEL_R_UpperArm`).
+pub fn compute_chest_fwd(pelv: Vec3, spine3: Vec3, l_arm: Vec3, r_arm: Vec3) -> Vec3 {
+    let up = spine3.sub(pelv);
+    let lr = r_arm.sub(l_arm);
+    let c = up.cross(lr);
+    let len2 = c.len_sq();
+    if len2 > 1e-6 {
+        c.scale(1.0 / len2.sqrt())
+    } else {
+        Vec3::new(0.0, -1.0, 0.0)
+    }
+}
+
+/// Context-aware 3D POV archetype classifier combining `pack.json` `contact_mode`/`oral_role`
+/// with live 3D bone geometry (`SKEL_Head`, `SKEL_Pelvis`, `SKEL_Spine3`, `chest_fwd1`).
+pub fn classify_pov_archetype_ctx(
+    head0: Vec3,
+    pelv0: Vec3,
+    head1: Vec3,
+    pelv1: Vec3,
+    spine3_1: Vec3,
+    chest_fwd1: Vec3,
+    contact_mode: ContactMode,
+    oral_role: OralRole,
+) -> PovArchetype {
+    let d_h1_p0 = head1.sub(pelv0).len_sq().sqrt();
+    let d_p1_p0 = pelv1.sub(pelv0).len_sq().sqrt();
+    let d_p1_h0 = pelv1.sub(head0).len_sq().sqrt();
+    let d_p1_h0_xy = ((pelv1.x - head0.x).powi(2) + (pelv1.y - head0.y).powi(2)).sqrt();
+
+    // 1) Explicit or geometric 69 & Oral
+    if oral_role == OralRole::Mutual69 {
+        return PovArchetype::SixtyNine;
+    }
+    if oral_role == OralRole::FemaleToMale
+        || (contact_mode == ContactMode::Oral && oral_role != OralRole::MaleToFemale)
+        || (d_h1_p0 < 0.48 && d_h1_p0 < d_p1_p0 * 0.90)
+    {
+        if (pelv1.z - head0.z) > 0.04 && d_p1_h0 < 0.72 {
+            return PovArchetype::SixtyNine;
+        }
+        return PovArchetype::Oral;
+    }
+
+    // 2) Explicit or geometric Facesitting & Cunnilingus
+    if oral_role == OralRole::MaleToFemale
+        || (d_p1_p0 > 0.45 && d_p1_h0 < 0.48 && (pelv1.z - head0.z) > 0.06)
+    {
+        if (pelv1.z - head0.z) > 0.06 && d_p1_h0_xy < 0.40 {
+            return PovArchetype::Facesitting;
+        }
+        return PovArchetype::Cunnilingus;
+    }
+
+    // 3) Facing helper (`+1` = she faces toward Actor0, `-1` = she faces away)
+    let to_a0 = head0.sub(spine3_1);
+    let to_len = to_a0.len_sq().sqrt();
+    let facing_me = if to_len > 1e-4 {
+        (chest_fwd1.x * to_a0.x + chest_fwd1.y * to_a0.y + chest_fwd1.z * to_a0.z) / to_len
+    } else {
+        1.0
+    };
+
+    if matches!(contact_mode, ContactMode::Foreplay | ContactMode::None) && d_p1_p0 < 0.55 {
+        return PovArchetype::Missionary;
+    }
+
+    // 4) Cowgirl & Reverse Cowgirl
+    let p_dir = pelv1.sub(pelv0);
+    let p_hlen = (p_dir.x * p_dir.x + p_dir.y * p_dir.y).sqrt();
+    let p_fwd = if p_hlen > 1e-4 {
+        Vec3::new(p_dir.x / p_hlen, p_dir.y / p_hlen, 0.0)
+    } else {
+        Vec3::new(0.0, 1.0, 0.0)
+    };
+    let a0_recline = (head0.x - pelv0.x) * p_fwd.x + (head0.y - pelv0.y) * p_fwd.y;
+    let a0_lying_or_reclined = (head0.z - pelv0.z) < 0.42
+        || (a0_recline < -0.02 && (head0.z - pelv0.z) < 0.62)
+        || (a0_recline < 0.04 && (head0.z - pelv0.z) < 0.56);
+    if (pelv1.z - pelv0.z) > 0.05 && a0_lying_or_reclined && p_hlen < 0.42 {
+        if facing_me >= -0.08 {
+            return PovArchetype::Cowgirl;
+        }
+        return PovArchetype::ReverseCowgirl;
+    }
+
+    // 5) Prone / Spooning when both actors are lying nearly horizontal
+    let d_h0_s3 = head0.sub(spine3_1).len_sq().sqrt();
+    if (head0.z - pelv0.z).abs() < 0.30 && (head1.z - pelv1.z).abs() < 0.30 {
+        if chest_fwd1.z < -0.35 {
+            return PovArchetype::RearDoggy;
+        }
+        let s0 = Vec3::new(head0.x - pelv0.x, head0.y - pelv0.y, 0.0);
+        let s1 = Vec3::new(head1.x - pelv1.x, head1.y - pelv1.y, 0.0);
+        let l0 = (s0.x * s0.x + s0.y * s0.y).sqrt();
+        let l1 = (s1.x * s1.x + s1.y * s1.y).sqrt();
+        let parallel_spines = l0 > 0.20 && l1 > 0.20 && ((s0.x * s1.x + s0.y * s1.y) / (l0 * l1)) > 0.55;
+        if chest_fwd1.z.abs() < 0.42 && (parallel_spines || d_h0_s3 < 0.58) {
+            return PovArchetype::Spooning;
+        }
+    }
+
+    // 6) Rear Doggy / Prone / Standing Rear: she faces DOWN or AWAY from Actor0 (never face-up Missionary)
+    let her_chest_away = chest_fwd1.x * p_fwd.x + chest_fwd1.y * p_fwd.y;
+    let d_h1_h0_sq = head1.sub(head0).len_sq();
+    let d_p1_h0_sq = pelv1.sub(head0).len_sq();
+    if (head0.z - pelv1.z) > 0.20 && chest_fwd1.z < 0.30 && d_h1_h0_sq > d_p1_h0_sq * 1.05 {
+        return PovArchetype::RearDoggy;
+    }
+    if (head0.z - pelv0.z) > 0.35 && her_chest_away > 0.35 && chest_fwd1.z < 0.40 {
+        return PovArchetype::RearDoggy;
+    }
+
+    // 7) Missionary / Mating Press / Standing Face-to-Face
+    PovArchetype::Missionary
+}
+
+/// Pure SFM POV camera pose solver `(pos, target, fov_deg, fwd_xy)` with C1-continuous clearance guards.
+pub fn compute_pov_pose(
+    arch: PovArchetype,
+    head0: Vec3,
+    pelv0: Vec3,
+    head1: Vec3,
+    pelv1: Vec3,
+    spine3_1: Vec3,
+    chest_fwd1: Vec3,
+) -> (Vec3, Vec3, f32, Vec3) {
+    let is_lying_missionary = chest_fwd1.z > 0.30 || (head1.z - pelv1.z).abs() < 0.30;
+    let dir_ref = match arch {
+        PovArchetype::RearDoggy => pelv1.sub(pelv0),
+        PovArchetype::Spooning => head1.sub(pelv1),
+        PovArchetype::Oral => head1.sub(pelv0),
+        PovArchetype::SixtyNine => pelv1.sub(head0),
+        PovArchetype::Facesitting => head0.sub(pelv0),
+        PovArchetype::Cunnilingus => head1.sub(pelv1),
+        PovArchetype::Cowgirl | PovArchetype::ReverseCowgirl => pelv1.lerp(spine3_1, 0.45).sub(head0),
+        PovArchetype::Missionary => {
+            if is_lying_missionary {
+                head1.sub(pelv1)
+            } else {
+                head1.sub(head0)
+            }
+        }
+    };
+    let horiz_len = (dir_ref.x * dir_ref.x + dir_ref.y * dir_ref.y).sqrt();
+    let fwd_xy = if horiz_len > 1e-4 {
+        Vec3::new(dir_ref.x / horiz_len, dir_ref.y / horiz_len, 0.0)
+    } else {
+        Vec3::new(0.0, 1.0, 0.0)
+    };
+    let right_xy = Vec3::new(fwd_xy.y, -fwd_xy.x, 0.0);
+
+    let push_clear = |mut pos: Vec3, blocker: Vec3, min_clear: f32| -> Vec3 {
+        let d = pos.sub(blocker).len_sq().sqrt();
+        if d < min_clear {
+            let need = (min_clear - d).min(0.38);
+            pos = pos.sub(fwd_xy.scale(need));
+        }
+        pos
+    };
+
+    let (pos, tgt, fov) = match arch {
+        PovArchetype::RearDoggy => {
+            let upright_t = (((head1.z - pelv1.z) - 0.28) / 0.26).clamp(0.0, 1.0);
+            let mut cam_s = -0.34 - 0.16 * upright_t;
+            let a0_prone = (head0.z - pelv0.z) < 0.36;
+            if a0_prone {
+                let p0_s = (pelv0.x - pelv1.x) * fwd_xy.x + (pelv0.y - pelv1.y) * fwd_xy.y;
+                let min_s = (p0_s + 0.22).min(-0.14);
+                cam_s = cam_s.max(min_s);
+            }
+            let p = Vec3::new(
+                pelv1.x + fwd_xy.x * cam_s,
+                pelv1.y + fwd_xy.y * cam_s,
+                pelv1.z + 0.45 + 0.18 * upright_t,
+            );
+            let t = Vec3::new(
+                pelv1.x + fwd_xy.x * (0.10 - 0.02 * upright_t),
+                pelv1.y + fwd_xy.y * (0.10 - 0.02 * upright_t),
+                pelv1.z + 0.02 + 0.22 * upright_t,
+            );
+            (p, t, 56.0 + 4.0 * upright_t)
+        }
+        PovArchetype::Oral => {
+            let d_oral_xy = ((head1.x - pelv0.x).powi(2) + (head1.y - pelv0.y).powi(2)).sqrt();
+            let a0_lying = (head0.z - pelv0.z) < 0.34;
+            let she_inverted = (pelv1.z - head1.z) > 0.06 && (head1.z - pelv0.z).abs() < 0.28;
+            let fwd_step = if a0_lying {
+                (d_oral_xy * 0.45).max(0.18).min(d_oral_xy - 0.12).max(0.12)
+            } else if she_inverted {
+                (d_oral_xy * 0.35).max(0.16)
+            } else {
+                (d_oral_xy * 0.60).max(0.22).min(d_oral_xy + 0.06)
+            };
+            let cam_z = if a0_lying {
+                (head1.z + 0.36).max(pelv0.z + 0.32)
+            } else {
+                (head1.z + 0.34).max(pelv0.z + 0.30).min((head0.z - 0.06).max(head1.z + 0.26))
+            };
+            let mut p = Vec3::new(
+                pelv0.x + fwd_xy.x * fwd_step,
+                pelv0.y + fwd_xy.y * fwd_step,
+                cam_z,
+            );
+            let d_h1 = p.sub(head1).len_sq().sqrt();
+            if d_h1 < 0.38 {
+                let need = (0.38 - d_h1).min(0.28);
+                p = p.sub(fwd_xy.scale(need * 0.7)).add(Vec3::new(0.0, 0.0, need * 0.7));
+            }
+            let t = Vec3::new(
+                head1.x + fwd_xy.x * 0.08,
+                head1.y + fwd_xy.y * 0.08,
+                head1.z - 0.02,
+            );
+            (p, t, 48.0f32)
+        }
+        PovArchetype::SixtyNine => {
+            let mut p = head0
+                .add(right_xy.scale(0.68))
+                .sub(fwd_xy.scale(0.10))
+                .add(Vec3::new(0.0, 0.0, 0.36));
+            p = push_clear(p, pelv1, 0.56);
+            let t = pelv1.lerp(head1, 0.44);
+            (p, t, 52.0f32)
+        }
+        PovArchetype::Facesitting => {
+            let mut p = head0
+                .add(fwd_xy.scale(0.36))
+                .add(right_xy.scale(0.58))
+                .add(Vec3::new(0.0, 0.0, 0.34));
+            p = push_clear(p, pelv1, 0.52);
+            let t = pelv1.lerp(spine3_1, 0.45);
+            (p, t, 54.0f32)
+        }
+        PovArchetype::Cunnilingus => {
+            let cam_z = (head0.z + 0.18).clamp(pelv1.z + 0.14, pelv1.z + 0.44);
+            let mut p = Vec3::new(
+                pelv1.x - fwd_xy.x * 0.40,
+                pelv1.y - fwd_xy.y * 0.40,
+                cam_z,
+            );
+            p = push_clear(p, pelv1, 0.42);
+            let t = pelv1.lerp(spine3_1, 0.56).lerp(head1, 0.30);
+            (p, t, 58.0f32)
+        }
+        PovArchetype::Cowgirl => {
+            let mid_belly = pelv1.lerp(spine3_1, 0.55);
+            let mut p = head0.sub(fwd_xy.scale(0.20)).add(Vec3::new(0.0, 0.0, 0.12));
+            p = push_clear(p, mid_belly, 0.48);
+            p = push_clear(p, spine3_1, 0.48);
+            p = push_clear(p, head1, 0.46);
+            let t = spine3_1.lerp(head1, 0.62);
+            (p, t, 58.0f32)
+        }
+        PovArchetype::ReverseCowgirl => {
+            let p_z = (head0.z + 0.26).max(pelv1.z + 0.38).max(pelv0.z + 0.40);
+            let mut p = Vec3::new(
+                head0.x - fwd_xy.x * 0.12,
+                head0.y - fwd_xy.y * 0.12,
+                p_z,
+            );
+            p = push_clear(p, pelv1, 0.46);
+            p = push_clear(p, spine3_1, 0.44);
+            let t = pelv1.lerp(spine3_1, 0.72);
+            (p, t, 50.0f32)
+        }
+        PovArchetype::Spooning => {
+            let side_dir = pelv1.sub(pelv0);
+            let side_xy = Vec3::new(side_dir.x, side_dir.y, 0.0);
+            let side_len = (side_xy.x * side_xy.x + side_xy.y * side_xy.y).sqrt();
+            let toward_her = if side_len > 1e-4 {
+                side_xy.scale(1.0 / side_len)
+            } else {
+                right_xy
+            };
+            let cam_z = head0.z.max(pelv1.z) + 0.38;
+            let mut p = Vec3::new(
+                head0.x - fwd_xy.x * 0.24 - toward_her.x * 0.24,
+                head0.y - fwd_xy.y * 0.24 - toward_her.y * 0.24,
+                cam_z,
+            );
+            p = push_clear(p, pelv1, 0.52);
+            p = push_clear(p, spine3_1, 0.44);
+            let t = pelv1.lerp(spine3_1, 0.55);
+            (p, t, 54.0f32)
+        }
+        PovArchetype::Missionary => {
+            if is_lying_missionary {
+                let cam_z = (head0.z + 0.08).clamp(pelv1.z + 0.48, pelv1.z + 0.68);
+                let mut p = Vec3::new(
+                    pelv1.x - fwd_xy.x * 0.12,
+                    pelv1.y - fwd_xy.y * 0.12,
+                    cam_z,
+                );
+                p = push_clear(p, pelv1, 0.42);
+                p = push_clear(p, spine3_1, 0.42);
+                let t = pelv1.lerp(spine3_1, 0.62).lerp(head1, 0.34);
+                (p, t, 54.0f32)
+            } else {
+                let d_heads = head0.sub(head1).len_sq().sqrt();
+                let kiss_t = ((0.42 - d_heads) / 0.12).clamp(0.0, 1.0);
+                let kiss_s = kiss_t * kiss_t * (3.0 - 2.0 * kiss_t);
+                let mut p_stand = head0.sub(fwd_xy.scale(0.30)).add(Vec3::new(0.0, 0.0, 0.10));
+                p_stand = push_clear(p_stand, head1, 0.50);
+                p_stand = push_clear(p_stand, spine3_1, 0.48);
+                let t_stand = spine3_1.lerp(head1, 0.58);
+                let p_kiss = head0
+                    .sub(fwd_xy.scale(0.34))
+                    .add(right_xy.scale(0.22))
+                    .add(Vec3::new(0.0, 0.0, 0.08));
+                let t_kiss = head1.lerp(spine3_1, 0.24);
+                (p_stand.lerp(p_kiss, kiss_s), t_stand.lerp(t_kiss, kiss_s), 58.0 - 8.0 * kiss_s)
+            }
+        }
+    };
+    (pos, tgt, fov, fwd_xy)
+}
+
+/// Updates the active pack/stage camera context on scene start, pack switch, or stage swipe:
+/// - Entering a `"first_person_pack": true` pack saves the player's current 3rd-person `CamMode`
+///   and automatically activates `CamMode::Actor0Pov` (SFM First-Person POV).
+/// - Swiping through stages inside the first-person pack keeps SFM POV active and resets smoothing
+///   cleanly per stage.
+/// - Leaving the first-person pack (swiping or pack-switching back to any normal 3rd-person pack)
+///   immediately restores the saved 3rd-person `CamMode` and disables `BODYUPPERS` hiding.
+/// - All transitions between normal 3rd-person packs leave the player's camera 100% untouched.
+pub fn on_pack_stage_changed(
+    first_person_pack: bool,
+    contact_mode: ContactMode,
+    oral_role: OralRole,
+) {
+    STAGE_CONTACT_MODE.store(contact_mode as u8, Ordering::Release);
+    STAGE_ORAL_ROLE.store(oral_role as u8, Ordering::Release);
+    if let Ok(mut g) = POV_SMOOTH_POS.lock() {
+        *g = None;
+    }
+    LAST_LOGGED_POV_ARCH.store(255, Ordering::Relaxed);
+
+    let was_fp = IN_FIRST_PERSON_PACK.swap(first_person_pack, Ordering::AcqRel);
+    if !was_fp && first_person_pack {
+        let prev = mode();
+        SAVED_NON_FP_MODE.store(prev as u8, Ordering::Release);
+        MODE.store(CamMode::Actor0Pov as u8, Ordering::Release);
+        POV_HIDE_UPPER_ACTIVE.store(true, Ordering::Release);
+        tracing::info!(
+            "intimacy [cam]: entered first-person pack -> SFM POV (saved previous mode={prev:?})"
+        );
+    } else if was_fp && !first_person_pack {
+        POV_HIDE_UPPER_ACTIVE.store(false, Ordering::Release);
+        let restored = CamMode::from_u8(SAVED_NON_FP_MODE.load(Ordering::Acquire));
+        MODE.store(restored as u8, Ordering::Release);
+        tracing::info!(
+            "intimacy [cam]: left first-person pack -> restored {restored:?}"
+        );
+    } else if !first_person_pack {
+        POV_HIDE_UPPER_ACTIVE.store(false, Ordering::Release);
+    }
 }
 
 /// Main-thread synchronous `WorldProbe` wall/furniture camera collision check.
@@ -255,6 +663,17 @@ pub fn set_scene(active: bool, anchor: Vec3, anchor_yaw: f32, actor0: usize, act
         let default_dist: f32 = if indoors { 1.15 } else { 1.80 };
         ORBIT_DIST.store(default_dist.to_bits(), Ordering::Relaxed);
         CAM_COLLISION_DIST_BITS.store(default_dist.to_bits(), Ordering::Release);
+    } else {
+        if IN_FIRST_PERSON_PACK.swap(false, Ordering::AcqRel) {
+            let restored = CamMode::from_u8(SAVED_NON_FP_MODE.load(Ordering::Acquire));
+            MODE.store(restored as u8, Ordering::Release);
+            tracing::info!("intimacy [cam]: scene ended in first-person pack -> restored {restored:?}");
+        }
+        POV_HIDE_UPPER_ACTIVE.store(false, Ordering::Release);
+        if let Ok(mut g) = POV_SMOOTH_POS.lock() {
+            *g = None;
+        }
+        LAST_LOGGED_POV_ARCH.store(255, Ordering::Relaxed);
     }
     ACTIVE.store(active, Ordering::Release);
 }
@@ -295,6 +714,10 @@ pub extern "C" fn hook_propagate_frame(frame: usize) {
     }
     if ACTIVE.load(Ordering::Acquire) && ENABLED.load(Ordering::Relaxed) && is_valid_ptr(frame) {
         let m = mode();
+        let in_fp_pack = IN_FIRST_PERSON_PACK.load(Ordering::Acquire);
+        if m != CamMode::Actor0Pov || !in_fp_pack {
+            POV_HIDE_UPPER_ACTIVE.store(false, Ordering::Release);
+        }
         if m != CamMode::Game {
             let anchor = Vec3::new(
                 f32::from_bits(ANCHOR_X.load(Ordering::Relaxed)),
@@ -354,11 +777,79 @@ pub extern "C" fn hook_propagate_frame(frame: usize) {
                 }
                 CamMode::Actor0Pov => {
                     if is_ped_live(a0) && is_ped_live(a1) {
-                        let eye = entity_bone_world_pos(a0, SKEL_HEAD).unwrap_or(look_center);
-                        let tgt = entity_bone_world_pos(a1, joaat32("SKEL_Spine3")).unwrap_or(look_center);
-                        let fwd = tgt.sub(eye).normalize();
-                        let pos = eye.add(fwd.scale(0.11));
-                        unsafe { write_cam_frame(frame, pos, tgt, 65.0, 0.06) };
+                        if in_fp_pack {
+                            let head0 = entity_bone_world_pos(a0, SKEL_HEAD).unwrap_or(look_center);
+                            let pelv1 = crate::skeleton::actor_pelvis_world(1)
+                                .or_else(|| entity_bone_world_pos(a1, joaat32("SKEL_Pelvis")))
+                                .unwrap_or(look_center);
+                            let spine3_opt = entity_bone_world_pos(a1, SKEL_SPINE3);
+                            let spine3 = spine3_opt.unwrap_or(look_center);
+                            let head1 = entity_bone_world_pos(a1, SKEL_HEAD).unwrap_or(spine3);
+                            let pelv0 = crate::skeleton::actor_pelvis_world(0)
+                                .or_else(|| entity_bone_world_pos(a0, joaat32("SKEL_Pelvis")))
+                                .unwrap_or(head0);
+                            let l_arm1 = entity_bone_world_pos(a1, joaat32("SKEL_L_UpperArm"))
+                                .unwrap_or_else(|| spine3.add(Vec3::new(0.16, 0.0, 0.0)));
+                            let r_arm1 = entity_bone_world_pos(a1, joaat32("SKEL_R_UpperArm"))
+                                .unwrap_or_else(|| spine3.add(Vec3::new(-0.16, 0.0, 0.0)));
+                            let chest_fwd1 = compute_chest_fwd(pelv1, spine3, l_arm1, r_arm1);
+                            let cm = contact_mode_from_u8(STAGE_CONTACT_MODE.load(Ordering::Acquire));
+                            let orole = OralRole::from_u8(STAGE_ORAL_ROLE.load(Ordering::Acquire));
+                            let arch = classify_pov_archetype_ctx(
+                                head0, pelv0, head1, pelv1, spine3, chest_fwd1, cm, orole,
+                            );
+                            let hide_upper = !matches!(
+                                arch,
+                                PovArchetype::SixtyNine | PovArchetype::Facesitting | PovArchetype::Spooning
+                            );
+                            POV_HIDE_UPPER_ACTIVE.store(hide_upper, Ordering::Release);
+                            let arch_u8 = arch as u8;
+                            if LAST_LOGGED_POV_ARCH.swap(arch_u8, Ordering::Relaxed) != arch_u8 {
+                                tracing::info!(
+                                    "intimacy [pov]: arch={arch:?} (hide_upper={hide_upper}, sp3_ok={}, chest_z={:+.2}, dz_h0p0={:+.2}, dz_p1p0={:+.2})",
+                                    spine3_opt.is_some(),
+                                    chest_fwd1.z,
+                                    head0.z - pelv0.z,
+                                    pelv1.z - pelv0.z,
+                                );
+                            }
+
+                            let (raw_pos, raw_tgt, fov_deg, fwd_xy) =
+                                compute_pov_pose(arch, head0, pelv0, head1, pelv1, spine3, chest_fwd1);
+
+                            let smooth_alpha = if arch == PovArchetype::RearDoggy { 0.42f32 } else { 0.28f32 };
+                            let (mut pos, mut tgt) = if let Ok(mut guard) = POV_SMOOTH_POS.lock() {
+                                let (sp, st) = match *guard {
+                                    Some((pp, pt)) if pp.sub(raw_pos).len_sq() < 1.0 => (
+                                        pp.lerp(raw_pos, smooth_alpha),
+                                        pt.lerp(raw_tgt, smooth_alpha),
+                                    ),
+                                    _ => (raw_pos, raw_tgt),
+                                };
+                                *guard = Some((sp, st));
+                                (sp, st)
+                            } else {
+                                (raw_pos, raw_tgt)
+                            };
+
+                            let (impact_ms, strength) = crate::skeleton::last_thrust_impact();
+                            let dt_imp = crate::now_ms().saturating_sub(impact_ms);
+                            if impact_ms > 0 && dt_imp < 240 && strength > 0.0 {
+                                let t = (dt_imp as f32) * 0.001;
+                                let kick = (-t * 13.0).exp() * (t * 26.0).sin() * strength;
+                                pos.z -= 0.018 * kick;
+                                tgt.z -= 0.022 * kick;
+                                pos = pos.add(fwd_xy.scale(0.016 * kick));
+                            }
+
+                            unsafe { write_cam_frame(frame, pos, tgt, fov_deg, 0.045) };
+                        } else {
+                            let eye = entity_bone_world_pos(a0, SKEL_HEAD).unwrap_or(look_center);
+                            let tgt = entity_bone_world_pos(a1, SKEL_SPINE3).unwrap_or(look_center);
+                            let fwd = tgt.sub(eye).normalize();
+                            let pos = eye.add(fwd.scale(0.11));
+                            unsafe { write_cam_frame(frame, pos, tgt, 65.0, 0.06) };
+                        }
                     }
                 }
                 CamMode::Actor1Pov => {
@@ -393,5 +884,131 @@ pub extern "C" fn hook_propagate_frame(frame: usize) {
     if orig_addr != 0 {
         let orig: extern "C" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
         orig(frame);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hardcoded_camera_bone_hashes_match_joaat32() {
+        assert_eq!(SKEL_HEAD, joaat32("SKEL_Head"));
+        assert_eq!(SKEL_SPINE3, joaat32("SKEL_Spine3"));
+    }
+
+    #[test]
+    fn first_person_pack_scopes_pov_camera_and_restores_previous_mode() {
+        // 1) Normal 3rd-person scene starts in Orbit and NEVER activates SFM POV or hides BODYUPPERS.
+        ACTIVE.store(true, Ordering::Release);
+        ENABLED.store(true, Ordering::Release);
+        IN_FIRST_PERSON_PACK.store(false, Ordering::Release);
+        MODE.store(CamMode::Orbit as u8, Ordering::Release);
+        on_pack_stage_changed(false, ContactMode::Vaginal, OralRole::None);
+        assert_eq!(mode(), CamMode::Orbit);
+        assert!(!should_hide_actor0_upper_for_pov());
+
+        // Swiping between normal 3rd-person packs preserves player's chosen camera (e.g., CinematicSide).
+        MODE.store(CamMode::CinematicSide as u8, Ordering::Release);
+        on_pack_stage_changed(false, ContactMode::Oral, OralRole::FemaleToMale);
+        assert_eq!(mode(), CamMode::CinematicSide);
+        assert!(!should_hide_actor0_upper_for_pov());
+
+        // 2) Entering `sfm_pov_pack` saves CinematicSide and switches into SFM POV (`Actor0Pov`).
+        on_pack_stage_changed(true, ContactMode::Vaginal, OralRole::None);
+        assert_eq!(mode(), CamMode::Actor0Pov);
+        assert!(should_hide_actor0_upper_for_pov());
+
+        // 3) Swiping through stages inside `sfm_pov_pack` keeps SFM POV active.
+        on_pack_stage_changed(true, ContactMode::Oral, OralRole::FemaleToMale);
+        assert_eq!(mode(), CamMode::Actor0Pov);
+        assert!(should_hide_actor0_upper_for_pov());
+
+        // 4) Leaving `sfm_pov_pack` into a normal 3rd-person pack restores CinematicSide & unhides BODYUPPERS.
+        on_pack_stage_changed(false, ContactMode::Vaginal, OralRole::None);
+        assert_eq!(mode(), CamMode::CinematicSide);
+        assert!(!should_hide_actor0_upper_for_pov());
+
+        // 5) Exiting the scene while inside `sfm_pov_pack` restores the saved 3rd-person mode cleanly.
+        MODE.store(CamMode::Orbit as u8, Ordering::Release);
+        on_pack_stage_changed(true, ContactMode::Vaginal, OralRole::None);
+        assert_eq!(mode(), CamMode::Actor0Pov);
+        set_scene(false, Vec3::ZERO, 0.0, 0, 0);
+        assert_eq!(mode(), CamMode::Orbit);
+        assert!(!should_hide_actor0_upper_for_pov());
+    }
+
+    #[test]
+    fn sfm_pov_archetypes_classify_all_core_positions_cleanly() {
+        // Rear Doggy (face-down)
+        assert_eq!(
+            classify_pov_archetype_ctx(
+                Vec3::new(0.0, -0.35, 1.05),
+                Vec3::new(0.0, -0.30, 0.55),
+                Vec3::new(0.0, 0.45, 0.65),
+                Vec3::new(0.0, 0.05, 0.55),
+                Vec3::new(0.0, 0.30, 0.60),
+                Vec3::new(0.0, 0.0, -1.0),
+                ContactMode::Vaginal,
+                OralRole::None,
+            ),
+            PovArchetype::RearDoggy
+        );
+        // Kneeling Oral
+        assert_eq!(
+            classify_pov_archetype_ctx(
+                Vec3::new(0.0, -0.25, 1.35),
+                Vec3::new(0.0, -0.25, 0.72),
+                Vec3::new(0.0, 0.05, 0.68),
+                Vec3::new(0.0, 0.30, 0.25),
+                Vec3::new(0.0, 0.16, 0.50),
+                Vec3::new(0.0, -1.0, 0.0),
+                ContactMode::Oral,
+                OralRole::FemaleToMale,
+            ),
+            PovArchetype::Oral
+        );
+        // Face-up Mating Press / Missionary (must NEVER misclassify as Spooning!)
+        assert_eq!(
+            classify_pov_archetype_ctx(
+                Vec3::new(0.0, 0.10, 0.55),
+                Vec3::new(0.0, -0.25, 0.35),
+                Vec3::new(0.0, 0.45, 0.30),
+                Vec3::new(0.0, 0.0, 0.25),
+                Vec3::new(0.0, 0.28, 0.28),
+                Vec3::new(0.0, 0.0, 1.0),
+                ContactMode::Vaginal,
+                OralRole::None,
+            ),
+            PovArchetype::Missionary
+        );
+        // Cowgirl (facing Actor0)
+        assert_eq!(
+            classify_pov_archetype_ctx(
+                Vec3::new(0.0, -0.45, 0.28),
+                Vec3::new(0.0, 0.0, 0.22),
+                Vec3::new(0.0, 0.02, 0.92),
+                Vec3::new(0.0, 0.05, 0.36),
+                Vec3::new(0.0, 0.03, 0.68),
+                Vec3::new(0.0, -1.0, 0.0),
+                ContactMode::Vaginal,
+                OralRole::None,
+            ),
+            PovArchetype::Cowgirl
+        );
+        // Reverse Cowgirl (facing away from Actor0)
+        assert_eq!(
+            classify_pov_archetype_ctx(
+                Vec3::new(0.0, -0.45, 0.28),
+                Vec3::new(0.0, 0.0, 0.22),
+                Vec3::new(0.0, 0.05, 0.92),
+                Vec3::new(0.0, 0.05, 0.36),
+                Vec3::new(0.0, 0.05, 0.68),
+                Vec3::new(0.0, 1.0, 0.0),
+                ContactMode::Vaginal,
+                OralRole::None,
+            ),
+            PovArchetype::ReverseCowgirl
+        );
     }
 }

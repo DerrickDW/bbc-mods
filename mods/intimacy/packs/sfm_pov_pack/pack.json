@@ -1,0 +1,144 @@
+{
+  "id": "sfm_pov_pack",
+  "name": "SFM First-Person POV Pack (7 Positions)",
+  "anchor_type": "bed",
+  "first_person_pack": true,
+  "stages": [
+    {
+      "id": "01_sfm_doggy_pov",
+      "label": "SFM Doggy POV (Z1G3D 1:1)",
+      "file": "01_sfm_doggy_pov.panim",
+      "default_speed": 1.22,
+      "default_cam": "pov",
+      "strip": "full",
+      "contact_mode": "vaginal",
+      "penis_bend_deg": -5.0,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "02_sfm_blowjob_pov",
+      "label": "SFM Kneeling Blowjob POV",
+      "file": "02_sfm_blowjob_pov.panim",
+      "default_speed": 1.15,
+      "strip": "full",
+      "contact_mode": "oral",
+      "oral_role": "female_to_male",
+      "oral_mouth_open": 1.0,
+      "penis_bend_deg": -20.0,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1
+      ],
+      "actor1_offset": [
+        0.0004,
+        -0.028,
+        0.033
+      ]
+    },
+    {
+      "id": "03_sfm_missionary_pov",
+      "label": "SFM Mating Press POV",
+      "file": "03_sfm_missionary_pov.panim",
+      "default_speed": 1.16,
+      "strip": "full",
+      "contact_mode": "vaginal",
+      "penis_bend_deg": 2.0,
+      "actor0_offset": [
+        0.0,
+        -0.0118,
+        0.1109
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0109
+      ]
+    },
+    {
+      "id": "04_sfm_cowgirl_pov",
+      "label": "SFM Cowgirl Ride POV",
+      "file": "04_sfm_cowgirl_pov.panim",
+      "default_speed": 1.15,
+      "strip": "full",
+      "contact_mode": "vaginal",
+      "penis_bend_deg": -18.0,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        -0.0159
+      ],
+      "actor1_offset": [
+        0.0002,
+        0.1516,
+        0.139
+      ]
+    },
+    {
+      "id": "05_sfm_reverse_cowgirl_pov",
+      "label": "SFM Reverse Cowgirl POV",
+      "file": "05_sfm_reverse_cowgirl_pov.panim",
+      "default_speed": 1.18,
+      "strip": "full",
+      "contact_mode": "vaginal",
+      "penis_bend_deg": 4.0,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        -0.051
+      ],
+      "actor1_offset": [
+        0.0,
+        -0.028,
+        0.026
+      ]
+    },
+    {
+      "id": "06_sfm_prone_bone_pov",
+      "label": "SFM Prone Bone POV",
+      "file": "06_sfm_prone_bone_pov.panim",
+      "default_speed": 1.18,
+      "strip": "full",
+      "contact_mode": "vaginal",
+      "penis_bend_deg": 14.0,
+      "actor0_offset": [
+        0.0,
+        0.0511,
+        0.0293
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        -0.0132
+      ]
+    },
+    {
+      "id": "07_sfm_standing_rear_pov",
+      "label": "SFM Standing Rear POV",
+      "file": "07_sfm_standing_rear_pov.panim",
+      "default_speed": 1.18,
+      "strip": "full",
+      "contact_mode": "vaginal",
+      "penis_bend_deg": 14.0,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1497
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0558,
+        0.0977
+      ]
+    }
+  ]
+}

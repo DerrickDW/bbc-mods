@@ -121,6 +121,7 @@ pub struct AnimPack {
     pub id: String,
     pub name: String,
     pub anchor_type: String,
+    pub first_person_pack: bool,
     pub stages: Vec<Stage>,
 }
 
@@ -521,6 +522,21 @@ fn json_str_field(obj: &str, key: &str) -> Option<String> {
     None
 }
 
+fn json_bool_field(obj: &str, key: &str) -> Option<bool> {
+    let needle = format!("\"{key}\"");
+    let pos = obj.find(&needle)?;
+    let rest = &obj[pos + needle.len()..];
+    let colon = rest.find(':')?;
+    let after = rest[colon + 1..].trim_start();
+    if after.starts_with("true") {
+        Some(true)
+    } else if after.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 fn json_f32_field(obj: &str, key: &str) -> Option<f32> {
     let needle = format!("\"{key}\"");
     let pos = obj.find(&needle)?;
@@ -607,6 +623,8 @@ pub fn load_pack_dir(dir: &Path) -> Result<AnimPack, String> {
         .unwrap_or_else(|| dir.file_name().unwrap_or_default().to_string_lossy().into_owned());
     let name = json_str_field(&text, "name").unwrap_or_else(|| id.clone());
     let anchor_type = json_str_field(&text, "anchor_type").unwrap_or_else(|| "bed".to_owned());
+    let header_slice = text.find("\"stages\"").map_or(text.as_str(), |i| &text[..i]);
+    let first_person_pack = json_bool_field(header_slice, "first_person_pack").unwrap_or(false);
 
     let mut stages = Vec::new();
     for obj in split_stage_objects(&text) {
@@ -765,7 +783,7 @@ pub fn load_pack_dir(dir: &Path) -> Result<AnimPack, String> {
     if stages.is_empty() {
         return Err(format!("{}: no valid stages loaded", manifest_path.display()));
     }
-    Ok(AnimPack { id, name, anchor_type, stages })
+    Ok(AnimPack { id, name, anchor_type, first_person_pack, stages })
 }
 
 /// Loads all external `.panim` animation packs from `packs_dir()`.
@@ -809,14 +827,16 @@ pub fn load_all_packs() -> Vec<AnimPack> {
             searched,
         );
     } else {
-        // Keep `mandy_bedroom_core` as Jason's default Pack 0, and order Lucia's primary pleasure
-        // pack ahead of `lucia_femdom_riding` so Lucia starts on romantic foreplay/cunnilingus first.
+        // Keep `mandy_bedroom_core` as Jason's default Pack 0 (3rd-person Orbit), place
+        // `sfm_pov_pack` next for effortless pack-switch / swipe testing, and keep
+        // `lucia_pleasure_bed` as Lucia's default Pack (first `lucia_*` pack).
         packs.sort_by_key(|p| match p.id.as_str() {
             "mandy_bedroom_core" => 0u8,
-            "lucia_pleasure_bed" => 1u8,
-            "lucia_femdom_riding" => 2u8,
-            id if id.starts_with("lucia_") => 3u8,
-            _ => 4u8,
+            "sfm_pov_pack" => 1u8,
+            "lucia_pleasure_bed" => 2u8,
+            "lucia_femdom_riding" => 3u8,
+            id if id.starts_with("lucia_") => 4u8,
+            _ => 5u8,
         });
     }
     packs
@@ -984,5 +1004,35 @@ mod tests {
         let miss = core.stages.iter().find(|s| s.id == "03_missionary_slow").unwrap();
         assert_eq!(oral.contact_mode, ContactMode::Oral);
         assert_eq!(miss.contact_mode, ContactMode::Vaginal);
+    }
+
+    #[test]
+    fn only_sfm_pov_pack_enables_first_person_pack_flag() {
+        let packs_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("packs");
+        if !packs_root.is_dir() {
+            return;
+        }
+        let mut saw_sfm_pov = false;
+        let mut non_fp_count = 0usize;
+        for entry in fs::read_dir(&packs_root).unwrap().flatten() {
+            let p = entry.path();
+            if p.is_dir() && p.join("pack.json").is_file() {
+                let pack = load_pack_dir(&p).unwrap();
+                if pack.id == "sfm_pov_pack" {
+                    assert!(pack.first_person_pack, "sfm_pov_pack must set first_person_pack=true");
+                    assert_eq!(pack.stages.len(), 7);
+                    saw_sfm_pov = true;
+                } else {
+                    assert!(
+                        !pack.first_person_pack,
+                        "existing 3rd-person pack '{}' must keep first_person_pack=false",
+                        pack.id
+                    );
+                    non_fp_count += 1;
+                }
+            }
+        }
+        assert!(saw_sfm_pov, "expected bundled packs/sfm_pov_pack");
+        assert!(non_fp_count >= 14, "expected >= 14 untouched 3rd-person packs, got {non_fp_count}");
     }
 }
