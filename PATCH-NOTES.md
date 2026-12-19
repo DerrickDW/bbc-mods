@@ -1,3 +1,22 @@
+## BBC Mods v0.7.61 + BBC Mod Manager v0.3.61 — Patch Notes
+
+### VI CBBE — Body Studio & VI OBody v1.4.5 (`mods/vi_body.dll`)
+- **Fixed Body Studio Piercings, Earrings, Tattoos & Hair Resetting on Outfit Switches and Save Reloads:**
+  - Persisted Body Studio piercings, earrings, tattoos, and grooming pieces across Safehouse, Car, and Store Wardrobe outfit changes as well as save reloads (`grooming_state.json`), while keeping Clothing Store / Salon / Tattoo Parlor purchases synced cleanly on shop exit.
+  - Added Wardrobe-exit settle coordination so `SHOP_MENU` preview-ped despawns and outfit saves never race or overwrite Body Studio edits.
+- **Fixed Earbuds, Glasses/Shades, Hats & Other Accessories Being Stripped Automatically on Save Reload and Indoors:**
+  - Added a native engine accessory guard (`accessory_guard.rs`) that blocks vanilla GTA 6's automatic interior, animation, and post-reload accessory stripping (`REQ_REMOVE`, `REQ_REMOVE_BY_TAG`, `REQ_REMOVE_SLOT`, `RemoveItemFromPedAndInventory`, `TakeOffSlotSafe`, `RemoveHeadphones`) for earbuds, headphones, glasses/shades, specs, hats, masks, necklaces, watches, bracelets, rings, scarves, gloves, and bags.
+  - Captures save-loaded accessories directly from the game's real save loader and restores any dropped by post-load scripts, while keeping **manual unequipping** in the Wardrobe, Clothing Shops, Weapon/Items Wheel, `OUTFITS -> Naked`, and BBC Undress working 100% natively.
+
+### Salon Plus v0.1.3 (`mods/salon_plus.dll`)
+- **Expanded Wardrobe Accessory Slot Detection & Preview-Only Protection:**
+  - Added all 10 verified accessory slots (earbuds, headphones, earpieces, shades/glasses/specs, hats, masks, bandanas, necklaces, watches, bracelets) to `ALL_CLOTHING_SLOTS` so equipping or removing accessories inside the Wardrobe is recognized cleanly as a clothing change instead of triggering false grooming saves.
+
+### BBC Mod Manager v0.3.61
+- Updated built-in catalog (`v0.7.61`) and universal DLL bundle for **VI CBBE v1.4.5** and **Salon Plus v0.1.3**.
+
+---
+
 ## BBC Mods v0.7.60 + BBC Mod Manager v0.3.60 — Patch Notes
 
 ### VISF — VI Sex Framework (WIP) v0.1.23 (Standalone `v0.1.21-wip`)

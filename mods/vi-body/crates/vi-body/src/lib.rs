@@ -9,6 +9,7 @@
 //! 2. **Pause Menu → `Mod Settings` → `Body Studio`** (`mod_settings.rs`): 4 tabs of native Rockstar
 //!    sliders & toggles for all 4 characters (`Mandy`, `Vicky`, `Lucia`, `Jason`) from anywhere.
 
+mod accessory_guard;
 mod body_details;
 mod bones;
 mod detour;
@@ -52,6 +53,9 @@ struct AppliedPedState {
     hair_last_check_ms: u64,
     hair_outfit_sig: u64,
     hair_retry_count: u8,
+    persist_mods_outfit_sig: u64,
+    persist_mods_retry_count: u8,
+    reload_settled_logged: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +142,34 @@ fn evaluate_ped_composer_delta(
     }
 }
 
+/// Decides whether the Safehouse Wardrobe exit shutdown window (`08d17348` exit commit,
+/// `CInventory` sync, `SARC0015` autosave, and `wardrobe_preview_ped` despawn) is still active.
+///
+/// While this returns `true`, `vi_body` MUST NOT call `put_pieces_atomic` on `player_ped` or
+/// `wardrobe_preview_ped`, because an out-of-band `DYNAMIC_OUTFIT_XX` request mid-exit races
+/// `08d17348`'s outfit/accessory commit and drops newly equipped Wardrobe accessories.
+#[inline]
+fn is_wardrobe_exit_settling(
+    in_wardrobe: bool,
+    exit_locked: bool,
+    shop_menu_active: bool,
+    preview_ped_alive: bool,
+    last_active_ms: u64,
+    last_native_req_ms: u64,
+    now_ms: u64,
+) -> bool {
+    if in_wardrobe || !exit_locked {
+        return false;
+    }
+    if shop_menu_active || preview_ped_alive {
+        return true;
+    }
+    if last_active_ms != 0 && now_ms.saturating_sub(last_active_ms) < 1500 {
+        return true;
+    }
+    last_native_req_ms != 0 && now_ms.saturating_sub(last_native_req_ms) < 600
+}
+
 /// Decides whether live slider/detail/eye/tier/body-hair delta refreshes (`tier_changed`,
 /// `skin_changed`, `hair_changed`, `app_changed`) may submit a clothing-composer request.
 ///
@@ -147,11 +179,14 @@ fn evaluate_ped_composer_delta(
 ///   and locks `Save Outfit` (`"Current outfit can't be saved"`). Live edits run strictly on the
 ///   onscreen Wardrobe preview clone ped (`!is_player && player_slot == Some(slot)`) while on the
 ///   `Body Studio` tab, and flush onto `player_ped` in one clean atomic request once Wardrobe closes.
-/// - Outside Wardrobe (`!in_wardrobe`): `true` for all eligible settled story peds (`eligible &&
-///   ped_settled`) so both the player ped and companion/cutscene protagonist peds stay synced.
+/// - While Wardrobe exit is still settling (`wardrobe_exiting == true`): returns `false` for all peds
+///   so `08d17348` finishes committing clothes/accessories and despawning `preview_ped` undisturbed.
+/// - Outside Wardrobe (`!in_wardrobe && !wardrobe_exiting`): `true` for settled `player_ped` and
+///   companion story peds (`slot != player_slot`), never stray/dying same-protagonist preview clones.
 #[inline]
 fn should_allow_live_edit_composer(
     in_wardrobe: bool,
+    wardrobe_exiting: bool,
     on_body_tab: bool,
     is_player: bool,
     player_slot: Option<CharacterSlot>,
@@ -161,6 +196,10 @@ fn should_allow_live_edit_composer(
 ) -> bool {
     if in_wardrobe {
         on_body_tab && !is_player && player_slot == Some(slot)
+    } else if wardrobe_exiting {
+        false
+    } else if !is_player && player_slot == Some(slot) {
+        false
     } else {
         eligible && ped_settled
     }
@@ -174,12 +213,14 @@ fn should_allow_live_edit_composer(
 ///   `put_pieces_atomic` so native `CInventory` ownership checks and `Save Outfit` always succeed
 ///   while Skin Tone, Hair, Beard, Makeup, Brows, Lashes, Nails, Teeth, and Body Hair never revert
 ///   onscreen while browsing or equipping clothes.
-/// - Outside Wardrobe (`!in_wardrobe`): runs on all settled eligible story peds (including
-///   `player_ped`), immediately syncing committed Body Studio edits, Skin Tone, and Body Hair on
-///   Wardrobe exit and New Game loads.
+/// - While Wardrobe exit is still settling (`wardrobe_exiting == true`): returns `false` so
+///   `08d17348` completes its exit outfit/accessory commit & autosave cleanly first.
+/// - Outside Wardrobe (`!in_wardrobe && !wardrobe_exiting`): runs on settled `player_ped` and
+///   companion story peds (`slot != player_slot`), never stray/dying same-protagonist preview clones.
 #[inline]
 fn should_allow_body_slot_persist(
     in_wardrobe: bool,
+    wardrobe_exiting: bool,
     is_player: bool,
     player_slot: Option<CharacterSlot>,
     slot: CharacterSlot,
@@ -192,9 +233,31 @@ fn should_allow_body_slot_persist(
     }
     if in_wardrobe {
         !is_player && player_slot == Some(slot)
+    } else if wardrobe_exiting {
+        false
+    } else if !is_player && player_slot == Some(slot) {
+        false
     } else {
         eligible
     }
+}
+
+/// Logs a concise one-line summary of non-body worn pieces (`!is_body_slot`) on `ped` at key
+/// Wardrobe & save-reload boundaries so accessory persistence is provable from `vi-body.log`.
+fn log_player_non_body_pieces(stage: &'static str, ped: usize, slot: CharacterSlot) {
+    let worn = wardrobe_naked::worn_pieces(ped);
+    let non_body: Vec<String> = worn
+        .iter()
+        .filter(|p| p.item != 0 && !wardrobe_naked::is_body_slot(p.slot))
+        .map(|p| format!("{:#010x}:{:#010x}", p.slot, p.item))
+        .collect();
+    tracing::info!(
+        "vi_body [wardrobe_trace]: stage={stage} slot={} ped={ped:#x} total={} non_body={} [{}]",
+        slot.display_name(),
+        worn.len(),
+        non_body.len(),
+        non_body.join(", ")
+    );
 }
 
 static INIT_ONCE: Once = Once::new();
@@ -206,6 +269,11 @@ static LAST_PED_SCAN_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_APPLIED_GEN: AtomicU64 = AtomicU64::new(0);
 static LAST_PLAYER_PED: AtomicUsize = AtomicUsize::new(0);
 static PREV_IN_WARDROBE: AtomicBool = AtomicBool::new(false);
+static WARDROBE_EXIT_LOCKED: AtomicBool = AtomicBool::new(false);
+static LAST_WARDROBE_ACTIVE_MS: AtomicU64 = AtomicU64::new(0);
+static PREV_IN_TATTOO_PARLOR: AtomicBool = AtomicBool::new(false);
+static PREV_IN_CLOTHING_STORE: AtomicBool = AtomicBool::new(false);
+static PREV_IN_SALON: AtomicBool = AtomicBool::new(false);
 static APPLIED_PEDS: OnceLock<Mutex<HashMap<(usize, u32), AppliedPedState>>> = OnceLock::new();
 
 pub(crate) fn now_ms() -> u64 {
@@ -255,26 +323,38 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
     if now.saturating_sub(last_hr) >= 200 {
         LAST_HOT_RELOAD_MS.store(now, Ordering::Relaxed);
         if state::poll_hot_reload() {
+            hair_makeup::reload_all_persistent_body_mods();
             wardrobe_studio::refresh_all_labels(now);
             obody_ui::on_presets_hot_reloaded();
         }
     }
 
-    // 2. Tick native Wardrobe Body Studio Left/Right scrubbing + native OBody NPC picker window.
+    // 2. Tick native Wardrobe Body Studio Left/Right scrubbing, native OBody NPC picker window,
+    // and native accessory-preservation save-load capture.
     wardrobe_studio::tick(now);
     obody_ui::tick(now);
+    accessory_guard::tick(now);
 
     // 2b. Track Safehouse Wardrobe open/close transitions at 60 Hz on the script thread so
     // `WardrobeGroomGuard` snapshots the player's untouched pre-Wardrobe grooming pieces before
     // any clothing preview can revert them.
     let cur_in_wardrobe = wardrobe_studio::in_wardrobe();
+    if cur_in_wardrobe {
+        WARDROBE_EXIT_LOCKED.store(true, Ordering::Release);
+        LAST_WARDROBE_ACTIVE_MS.store(now, Ordering::Release);
+    }
     let prev_in_wardrobe = PREV_IN_WARDROBE.swap(cur_in_wardrobe, Ordering::AcqRel);
     if cur_in_wardrobe != prev_in_wardrobe {
         if cur_in_wardrobe {
-            if let Some(pslot) = rva::local_player_ped().and_then(rva::identify_ped) {
-                hair_makeup::on_wardrobe_opened(pslot);
+            if let Some(pp) = rva::local_player_ped() {
+                if let Some(pslot) = rva::identify_ped(pp) {
+                    hair_makeup::on_wardrobe_opened(pslot);
+                    wardrobe_studio::sync_naked_node_items_on_wardrobe_open(pslot);
+                    log_player_non_body_pieces("wardrobe_open", pp, pslot);
+                }
             }
         } else {
+            LAST_WARDROBE_ACTIVE_MS.store(now, Ordering::Release);
             hair_makeup::on_wardrobe_closed(now);
         }
     }
@@ -312,17 +392,84 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
         let player_slot = player.and_then(rva::identify_ped);
         let in_wardrobe = wardrobe_studio::in_wardrobe();
         let on_body_tab = wardrobe_studio::on_body_tab();
+        if in_wardrobe {
+            let last_req = obody_naked::last_native_req_apply_ms();
+            if last_req != 0 && now.saturating_sub(last_req) >= 100 {
+                if let Some(pslot) = player_slot {
+                    wardrobe_studio::sync_naked_node_items_after_wardrobe_req(pslot, last_req);
+                }
+            }
+        }
+        let active_shop_cat = wardrobe_studio::active_shop_catalog();
+        let cur_in_tattoo_parlor = hair_makeup::is_tattoo_parlor_catalog(active_shop_cat);
+        let prev_in_tattoo_parlor =
+            PREV_IN_TATTOO_PARLOR.swap(cur_in_tattoo_parlor, Ordering::AcqRel);
+        if prev_in_tattoo_parlor && !cur_in_tattoo_parlor {
+            if let Some(pslot) = player_slot {
+                hair_makeup::resync_persistent_body_mods_from_ped(pslot);
+            }
+        }
+        let cur_in_clothing_store = hair_makeup::is_clothing_store_catalog(active_shop_cat);
+        let prev_in_clothing_store =
+            PREV_IN_CLOTHING_STORE.swap(cur_in_clothing_store, Ordering::AcqRel);
+        if prev_in_clothing_store && !cur_in_clothing_store {
+            if let Some(pslot) = player_slot {
+                hair_makeup::adopt_store_earring_on_exit(pslot);
+            }
+        }
+        let cur_in_salon = hair_makeup::is_salon_catalog(active_shop_cat);
+        let prev_in_salon = PREV_IN_SALON.swap(cur_in_salon, Ordering::AcqRel);
+        if prev_in_salon && !cur_in_salon {
+            if let Some(pslot) = player_slot {
+                hair_makeup::adopt_salon_grooming_on_exit(pslot);
+            }
+        }
         let cur_player_ptr = player.unwrap_or(0);
         if cur_player_ptr != 0 {
             let prev_player_ptr = LAST_PLAYER_PED.swap(cur_player_ptr, Ordering::AcqRel);
             if prev_player_ptr != 0 && cur_player_ptr != prev_player_ptr && !in_wardrobe {
-                // Save-reload or protagonist swap spawned a fresh player ped: drop any ephemeral
-                // in-session Skin Tone override so the newly loaded save's Face Preset applies cleanly.
+                // Save-reload or protagonist swap spawned a fresh player ped: clear any prior
+                // Wardrobe exit lock, drop transient in-session overrides, and reload persisted
+                // Face Preset + Body Studio grooming, piercings/earrings, and tattoos from disk!
+                WARDROBE_EXIT_LOCKED.store(false, Ordering::Release);
+                LAST_WARDROBE_ACTIVE_MS.store(0, Ordering::Release);
                 if let Some(pslot) = player_slot {
+                    log_player_non_body_pieces("ped_reload", cur_player_ptr, pslot);
                     hair_makeup::clear_live_skin_tone_override(pslot);
+                    hair_makeup::reload_persistent_body_mods(pslot);
                 }
             }
         }
+        let preview_ped_alive = player.is_some()
+            && player_slot.is_some_and(|pslot| {
+                live_peds
+                    .iter()
+                    .any(|r| Some(r.ped) != player && r.story_slot == Some(pslot))
+            });
+        let shop_menu_active = rva::is_uiapp_active(rva::SHOP_MENU_APP_HASH);
+        if in_wardrobe || (WARDROBE_EXIT_LOCKED.load(Ordering::Acquire) && (shop_menu_active || preview_ped_alive)) {
+            LAST_WARDROBE_ACTIVE_MS.store(now, Ordering::Release);
+        }
+        let wardrobe_exiting = if WARDROBE_EXIT_LOCKED.load(Ordering::Acquire) {
+            let still_settling = is_wardrobe_exit_settling(
+                in_wardrobe,
+                true,
+                shop_menu_active,
+                preview_ped_alive,
+                LAST_WARDROBE_ACTIVE_MS.load(Ordering::Acquire),
+                obody_naked::last_native_req_apply_ms(),
+                now,
+            );
+            if !in_wardrobe && !still_settling {
+                WARDROBE_EXIT_LOCKED.store(false, Ordering::Release);
+                if let (Some(pp), Some(pslot)) = (player, player_slot) {
+                    log_player_non_body_pieces("wardrobe_exit_settled", pp, pslot);
+                }
+            }
+            still_settling
+        } else {
+            false
+        };
         let mut bone_entries: Vec<(usize, bool, BodyPreset)> = Vec::new();
         let mut face_entries: Vec<(usize, usize, LipSculpt)> = Vec::new();
         let mut live_keys: Vec<(usize, u32)> = Vec::with_capacity(live_peds.len());
@@ -390,6 +537,9 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                 hair_last_check_ms: 0,
                 hair_outfit_sig: 0,
                 hair_retry_count: 0,
+                persist_mods_outfit_sig: 0,
+                persist_mods_retry_count: 0,
+                reload_settled_logged: false,
             });
             let mut next = prev_st;
 
@@ -479,6 +629,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     last_native_req == 0 || now.saturating_sub(last_native_req) >= 150;
                 let allow_live_edit = should_allow_live_edit_composer(
                     in_wardrobe,
+                    wardrobe_exiting,
                     on_body_tab,
                     is_player,
                     player_slot,
@@ -488,6 +639,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                 );
                 let allow_bg_persist = should_allow_body_slot_persist(
                     in_wardrobe,
+                    wardrobe_exiting,
                     is_player,
                     player_slot,
                     slot,
@@ -518,6 +670,8 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     && bodyhair_due;
                 let groom_due = now.saturating_sub(next.last_groom_sync_ms) >= 450
                     || (last_native_req > next.last_groom_sync_ms && native_req_settled);
+                let persist_mods_due = now.saturating_sub(next.last_groom_sync_ms) >= skintone_cooldown_ms
+                    || (last_native_req > next.last_groom_sync_ms && native_req_settled);
                 let check_wardrobe_groom = in_wardrobe
                     && allow_bg_persist
                     && !hair_makeup::has_pending_groom_apply(now)
@@ -526,14 +680,48 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     && is_player
                     && allow_bg_persist
                     && hair_makeup::has_pending_post_wardrobe_sync(slot, now);
-                let (skintone_changed, bodyhair_persist, groom_restore_steps, post_wardrobe_sync_active) =
+                let check_persistent_mods = !in_wardrobe
+                    && state::is_enabled()
+                    && allow_bg_persist
+                    && !cur_in_tattoo_parlor
+                    && !cur_in_salon
+                    && !check_post_wardrobe_sync
+                    && !hair_makeup::is_post_wardrobe_sync_queued(slot, now)
+                    && !hair_makeup::has_pending_groom_apply(now)
+                    && persist_mods_due
+                    && (is_player || hair_makeup::has_persistent_body_mods(slot));
+                let check_acc_reload_restore = is_player
+                    && !in_wardrobe
+                    && !wardrobe_exiting
+                    && allow_bg_persist
+                    && accessory_guard::has_pending_post_reload_restore(row.ped, now);
+                let (
+                    skintone_changed,
+                    bodyhair_persist,
+                    groom_restore_steps,
+                    post_wardrobe_sync_active,
+                    persistent_mods_active,
+                    acc_reload_restore_active,
+                ) =
                     if need_stock_capture
                         || check_skintone
                         || check_bodyhair
                         || check_wardrobe_groom
                         || check_post_wardrobe_sync
+                        || check_persistent_mods
+                        || check_acc_reload_restore
                     {
                         let cur_worn = wardrobe_naked::worn_pieces(row.ped);
+                        if is_player
+                            && !in_wardrobe
+                            && !wardrobe_exiting
+                            && !next.reload_settled_logged
+                            && now.saturating_sub(next.first_seen_ms) >= 2200
+                            && (last_native_req == 0 || now.saturating_sub(last_native_req) >= 600)
+                        {
+                            next.reload_settled_logged = true;
+                            log_player_non_body_pieces("ped_reload_settled", row.ped, slot);
+                        }
                         if need_stock_capture {
                             hair_makeup::record_stock_skin_tone_if_unset(
                                 slot,
@@ -582,9 +770,10 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                         } else {
                             false
                         };
-                        let (groom_steps, post_sync) = if check_wardrobe_groom {
+                        let (mut groom_steps, post_sync, persist_active) = if check_wardrobe_groom {
                             (
                                 hair_makeup::build_wardrobe_groom_restore_steps(slot, &cur_worn),
+                                false,
                                 false,
                             )
                         } else if check_post_wardrobe_sync {
@@ -592,13 +781,69 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                                 slot, &cur_worn, now,
                             );
                             let active = !steps.is_empty();
-                            (steps, active)
+                            (steps, active, false)
+                        } else if check_persistent_mods {
+                            if is_player && !cur_in_clothing_store {
+                                hair_makeup::observe_player_body_mods(slot, &cur_worn);
+                            }
+                            let cur_sig = hair_makeup::clothing_outfit_sig(&cur_worn);
+                            let clothing_changed = next.persist_mods_outfit_sig != 0
+                                && next.persist_mods_outfit_sig != cur_sig;
+                            if clothing_changed
+                                || (last_native_req > next.last_groom_sync_ms && native_req_settled)
+                            {
+                                next.persist_mods_retry_count = 0;
+                            }
+                            let steps = if next.persist_mods_retry_count < 4
+                                && hair_makeup::has_persistent_body_mods(slot)
+                            {
+                                hair_makeup::build_persistent_body_mods_restore_steps(
+                                    slot,
+                                    &cur_worn,
+                                    cur_in_clothing_store,
+                                    clothing_changed,
+                                )
+                            } else {
+                                Vec::new()
+                            };
+                            if steps.is_empty() {
+                                next.persist_mods_outfit_sig = cur_sig;
+                                if next.persist_mods_retry_count < 4 {
+                                    next.persist_mods_retry_count = 0;
+                                }
+                                next.last_groom_sync_ms = now;
+                            } else if next.persist_mods_outfit_sig == 0 {
+                                next.persist_mods_outfit_sig = cur_sig;
+                            }
+                            let active = !steps.is_empty();
+                            (steps, false, active)
                         } else {
-                            (Vec::new(), false)
+                            (Vec::new(), false, false)
                         };
-                        (st_chg, bh_chg, groom_steps, post_sync)
+                        let acc_reload_active = if check_acc_reload_restore {
+                            let acc_steps = accessory_guard::build_post_reload_restore_steps(
+                                row.ped, &cur_worn, now,
+                            );
+                            let active = !acc_steps.is_empty();
+                            for s in acc_steps {
+                                if !groom_steps.iter().any(|g| g.item == s.item && g.add == s.add) {
+                                    groom_steps.push(s);
+                                }
+                            }
+                            active
+                        } else {
+                            false
+                        };
+                        (
+                            st_chg,
+                            bh_chg,
+                            groom_steps,
+                            post_sync,
+                            persist_active,
+                            acc_reload_active,
+                        )
                     } else {
-                        (false, false, Vec::new(), false)
+                        (false, false, Vec::new(), false, false, false)
                     };
                 let groom_restored = !groom_restore_steps.is_empty();
 
@@ -688,6 +933,13 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                             if post_wardrobe_sync_active {
                                 hair_makeup::mark_post_wardrobe_sync_attempted(slot, now);
                             }
+                            if persistent_mods_active {
+                                next.persist_mods_retry_count =
+                                    next.persist_mods_retry_count.saturating_add(1);
+                            }
+                            if acc_reload_restore_active {
+                                accessory_guard::mark_post_reload_restore_attempted(now);
+                            }
                             next.hair_pending_stream = false;
                             next.hair_last_check_ms = now;
                             if hair_drift_reapply {
@@ -724,6 +976,13 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                             if post_wardrobe_sync_active {
                                 hair_makeup::mark_post_wardrobe_sync_attempted(slot, now);
                             }
+                            if persistent_mods_active {
+                                next.persist_mods_retry_count =
+                                    next.persist_mods_retry_count.saturating_add(1);
+                            }
+                            if acc_reload_restore_active {
+                                accessory_guard::mark_post_reload_restore_attempted(now);
+                            }
                             next.hair_pending_stream = true;
                             next.hair_last_check_ms = now;
                             next.hair_retry_count = next.hair_retry_count.saturating_add(1);
@@ -756,6 +1015,7 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         rva::BASE.store(base, Ordering::Release);
         rva::TLS_INDEX.store(tls_index, Ordering::Release);
         let root = state::init();
+        hair_makeup::init_persistent_body_mods();
         morphs::update_desired_tiers();
         body_details::update_desired_details();
         let has_sdk = sdk::init();
@@ -776,6 +1036,7 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         obody_target::install(base);
         obody_naked::install(base);
         obody_ui::install(base);
+        accessory_guard::install(base);
         mod_settings::register_all();
 
         match unsafe {
@@ -818,6 +1079,9 @@ mod tests {
             hair_last_check_ms: 0,
             hair_outfit_sig: 0,
             hair_retry_count: 0,
+            persist_mods_outfit_sig: 0,
+            persist_mods_retry_count: 0,
+            reload_settled_logged: false,
         }
     }
 
@@ -936,31 +1200,58 @@ mod tests {
     #[test]
     fn composer_gates_protect_wardrobe_save_and_allow_body_slot_persistence() {
         // Live slider/render refreshes stay OFF on native Safehouse Wardrobe tabs.
-        assert!(!should_allow_live_edit_composer(true, false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
-        assert!(!should_allow_live_edit_composer(true, false, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
-        assert!(!should_allow_live_edit_composer(true, false, false, Some(CharacterSlot::Jason), CharacterSlot::Lucia, true, true));
+        assert!(!should_allow_live_edit_composer(true, false, false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
+        assert!(!should_allow_live_edit_composer(true, false, false, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
+        assert!(!should_allow_live_edit_composer(true, false, false, false, Some(CharacterSlot::Jason), CharacterSlot::Lucia, true, true));
 
         // On Body Studio tab: live edits apply ONLY to onscreen Wardrobe preview clone ped
         // (`is_player == false`) — NEVER `player_ped` (`is_player == true`), keeping Save Outfit pristine!
-        assert!(!should_allow_live_edit_composer(true, true, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
-        assert!(should_allow_live_edit_composer(true, true, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, false));
-        assert!(!should_allow_live_edit_composer(true, true, false, Some(CharacterSlot::Jason), CharacterSlot::Lucia, true, true));
+        assert!(!should_allow_live_edit_composer(true, false, true, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
+        assert!(should_allow_live_edit_composer(true, false, true, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, false));
+        assert!(!should_allow_live_edit_composer(true, false, true, false, Some(CharacterSlot::Jason), CharacterSlot::Lucia, true, true));
 
-        // Freeroam / New Game / Wardrobe exit: settled eligible story peds (including player_ped & companion) stay synced.
-        assert!(!should_allow_live_edit_composer(false, false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, false));
-        assert!(should_allow_live_edit_composer(false, false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
-        assert!(should_allow_live_edit_composer(false, false, false, Some(CharacterSlot::Lucia), CharacterSlot::Jason, true, true));
-        assert!(!should_allow_live_edit_composer(false, false, false, Some(CharacterSlot::Lucia), CharacterSlot::Jason, false, true));
+        // While Wardrobe exit is settling (`wardrobe_exiting == true`): ZERO composer calls on ANY ped!
+        assert!(!should_allow_live_edit_composer(false, true, false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
+        assert!(!should_allow_live_edit_composer(false, true, false, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
+        assert!(!should_allow_body_slot_persist(false, true, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, true));
+        assert!(!should_allow_body_slot_persist(false, true, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, true));
+
+        // Freeroam / New Game / settled Wardrobe exit: settled `player_ped` and real companion peds
+        // (`slot != player_slot`) stay synced, while stray same-protagonist preview clones are never touched.
+        assert!(!should_allow_live_edit_composer(false, false, false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, false));
+        assert!(should_allow_live_edit_composer(false, false, false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
+        assert!(!should_allow_live_edit_composer(false, false, false, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true));
+        assert!(should_allow_live_edit_composer(false, false, false, false, Some(CharacterSlot::Lucia), CharacterSlot::Jason, true, true));
+        assert!(!should_allow_live_edit_composer(false, false, false, false, Some(CharacterSlot::Lucia), CharacterSlot::Jason, false, true));
 
         // Strictly IsBodySlot == 1 persistence (SkinTone / BodyHair / Wardrobe Grooming Guard):
         // Inside Wardrobe: preview ped ONLY (`is_player == false`), NEVER `player_ped` (`is_player == true`),
-        // and never companion peds. Outside Wardrobe: all settled eligible peds (including `player_ped`).
-        assert!(!should_allow_body_slot_persist(true, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, false));
-        assert!(!should_allow_body_slot_persist(true, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, true));
-        assert!(!should_allow_body_slot_persist(true, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, false));
-        assert!(should_allow_body_slot_persist(true, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, true));
-        assert!(!should_allow_body_slot_persist(true, false, Some(CharacterSlot::Jason), CharacterSlot::Lucia, true, true, true));
-        assert!(should_allow_body_slot_persist(false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, true));
-        assert!(should_allow_body_slot_persist(false, false, Some(CharacterSlot::Lucia), CharacterSlot::Jason, true, true, true));
+        // and never companion peds. Outside Wardrobe (after exit settled): `player_ped` + real companions only.
+        assert!(!should_allow_body_slot_persist(true, false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, false));
+        assert!(!should_allow_body_slot_persist(true, false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, true));
+        assert!(!should_allow_body_slot_persist(true, false, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, false));
+        assert!(should_allow_body_slot_persist(true, false, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, true));
+        assert!(!should_allow_body_slot_persist(true, false, false, Some(CharacterSlot::Jason), CharacterSlot::Lucia, true, true, true));
+        assert!(should_allow_body_slot_persist(false, false, true, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, true));
+        assert!(!should_allow_body_slot_persist(false, false, false, Some(CharacterSlot::Jason), CharacterSlot::Jason, true, true, true));
+        assert!(should_allow_body_slot_persist(false, false, false, Some(CharacterSlot::Lucia), CharacterSlot::Jason, true, true, true));
+    }
+
+    #[test]
+    fn wardrobe_exit_settle_waits_for_shop_menu_preview_despawn_and_cooldown() {
+        // Active Wardrobe or unlocked state -> not settling.
+        assert!(!is_wardrobe_exit_settling(true, true, true, true, 1000, 1000, 1050));
+        assert!(!is_wardrobe_exit_settling(false, false, false, false, 1000, 1000, 1050));
+
+        // Still settling while SHOP_MENU UIApp is active OR preview ped is alive.
+        assert!(is_wardrobe_exit_settling(false, true, true, false, 1000, 500, 5000));
+        assert!(is_wardrobe_exit_settling(false, true, false, true, 1000, 500, 5000));
+
+        // Still settling within 1500 ms after last Wardrobe/preview activity.
+        assert!(is_wardrobe_exit_settling(false, true, false, false, 2000, 500, 3499));
+        // Still settling within 600 ms after last native REQ_APPLY.
+        assert!(is_wardrobe_exit_settling(false, true, false, false, 1000, 3000, 3599));
+        // Releases cleanly once SHOP_MENU closed, preview ped despawned, >=1500ms & >=600ms elapsed.
+        assert!(!is_wardrobe_exit_settling(false, true, false, false, 2000, 2900, 3500));
     }
 }

@@ -48,6 +48,9 @@ const RVA_CAT_SUBCATS: usize = 0x03E9_B500;
 const RVA_CAT_ITEMS: usize = 0x03E9_B7A0;
 const RVA_CAT_ITEMS_BY_HASH: usize = 0x03E9_BF10;
 const RVA_CAT_ITEM_INFO: usize = 0x020A_0750;
+const RVA_SHOP_ITEM_STORE_PTR: usize = 0x0ABB_75A0;
+const RVA_SHOP_ITEM_LOOKUP: usize = 0x00B1_ED80;
+const RVA_CAT_ITEM_DEF: usize = 0x0006_5FB0;
 const RVA_CAT_OUTFIT_DEF: usize = 0x03E4_79A0;
 const ITEM_TYPE_STANDARD_CLOTHING: u32 = 0x04D4_C7F4;
 const RVA_UI_PUSH_EVENT: usize = 0x01B9_6760;
@@ -87,6 +90,7 @@ const NODE_WARDROBE: u32 = 0x8B4A_FEEF;
 const NODE_OUTFITS: u32 = 0x0EBA_FD9B;
 const NODE_ONE_PIECES: u32 = 0xA907_7E07;
 const NODE_TOPS: u32 = 0xF037_FB2C;
+const NODE_ACCESSORIES: u32 = 0x022D_877B;
 
 #[inline]
 const fn is_wardrobe_catalog(catalog: u32) -> bool {
@@ -551,7 +555,8 @@ static ORIG_CAT_ITEMS: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CAT_ITEMS_BY_HASH: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PUSH_EVENT: AtomicUsize = AtomicUsize::new(0);
 static NAKED_ITEMS_SYNC_LOCK: Mutex<()> = Mutex::new(());
-static LOGGED_NAKED_ITEMS_SYNC: AtomicBool = AtomicBool::new(false);
+static LAST_NAKED_SYNC_SIG: AtomicU64 = AtomicU64::new(u64::MAX);
+static LAST_NAKED_REQ_SYNC_MS: AtomicU64 = AtomicU64::new(0);
 static TREE: Mutex<TreeState> = Mutex::new(TreeState {
     lucia: RootInjection::empty(),
     jason: RootInjection::empty(),
@@ -750,6 +755,23 @@ pub(crate) fn in_wardrobe() -> bool {
 
 pub(crate) fn on_body_tab() -> bool {
     IN_WARDROBE.load(Ordering::Acquire) && ON_BODY_TAB.load(Ordering::Acquire)
+}
+
+/// Returns the active non-wardrobe shop catalog hash while `SHOP_ROOT` is live (`0` if no shop
+/// is open or if the active shop is Safehouse/Car Wardrobe).
+pub(crate) fn active_shop_catalog() -> u32 {
+    if in_wardrobe() {
+        return 0;
+    }
+    let cat = LAST_CATALOG.load(Ordering::Acquire);
+    if cat == 0 || is_wardrobe_catalog(cat) {
+        return 0;
+    }
+    if resolve_live_shop_root(0).is_some_and(|(_, r, _)| is_valid_ptr(r)) {
+        cat
+    } else {
+        0
+    }
 }
 
 static LAST_CATALOG: AtomicU32 = AtomicU32::new(0);
@@ -1810,6 +1832,11 @@ extern "C" fn on_ui_event_cb(rdx: usize, r8: usize) {
     };
     if root_hash == 0 {
         return;
+    }
+    if root_hash == 0xAAE9_639C {
+        crate::accessory_guard::note_weapon_wheel_ui();
+    } else if root_hash == SHOP_ROOT {
+        crate::accessory_guard::note_shop_ui();
     }
     let mut in_w = IN_WARDROBE.load(Ordering::Relaxed);
     if in_w && scan_and_capture(false, root_hash, r8, true, 0, u32::MAX) {
@@ -3092,6 +3119,7 @@ fn save_named_new_face_preset(requested_name: &str, now_ms: u64) {
     let face = FacePreset::from_draft(requested_name, slot, &draft, grooming);
     match state::save_named_new_face_preset_and_assign(slot, requested_name, &face) {
         Ok((slug, new_name)) => {
+            hair_makeup::sync_face_preset_saved(slot, &face.grooming);
             tracing::info!(
                 "vi_body [new_face_preset]: slot={} slug={slug:?} name={new_name:?} grooming_slots={}",
                 slot.display_name(),
@@ -3190,6 +3218,7 @@ fn commit_current_face_draft(now_ms: u64, show_toast: bool) {
     let face = FacePreset::from_draft(target_name.clone(), slot, &draft, grooming);
     match state::save_and_assign_face_preset(slot, &face) {
         Ok(slug) => {
+            hair_makeup::sync_face_preset_saved(slot, &face.grooming);
             tracing::info!(
                 "vi_body [saved_face]: slot={} face_slug={slug:?} name={target_name:?} grooming_slots={}",
                 slot.display_name(),
@@ -5138,6 +5167,7 @@ fn build_pool_and_leaf_meta(
     let mut fallback: Vec<[u8; 0x18]> = Vec::new();
     let mut matched_meta: Option<[u8; 13]> = None;
     let mut outfits_ptr = 0usize;
+    let mut accessories_ptr = 0usize;
 
     for i in 0..w_num.min(64) {
         if let Some(child) = unsafe { rd::<usize>(w_kids + i * 8) } {
@@ -5147,6 +5177,8 @@ fn build_pool_and_leaf_meta(
             }
             if h == NODE_OUTFITS {
                 outfits_ptr = child;
+            } else if h == NODE_ACCESSORIES {
+                accessories_ptr = child;
             } else {
                 let tab_cap = (fallback.len() + PER_TAB_BUDGET).min(MAX_POOL);
                 collect_worn_and_fallback_refs(
@@ -5161,7 +5193,21 @@ fn build_pool_and_leaf_meta(
             }
         }
     }
-    if is_valid_ptr(outfits_ptr) {
+    // Only fall back to Accessories / Outfits if standard clothing tabs produced zero entries,
+    // keeping Body Studio's visibility pool free of unsavable outfits and accessory entries.
+    if prioritized.is_empty() && fallback.is_empty() && is_valid_ptr(accessories_ptr) {
+        let tab_cap = (fallback.len() + PER_TAB_BUDGET).min(MAX_POOL);
+        collect_worn_and_fallback_refs(
+            accessories_ptr,
+            1,
+            &worn_items,
+            &mut prioritized,
+            &mut matched_meta,
+            tab_cap,
+            &mut fallback,
+        );
+    }
+    if prioritized.is_empty() && fallback.is_empty() && is_valid_ptr(outfits_ptr) {
         let tab_cap = (fallback.len() + PER_TAB_BUDGET).min(MAX_POOL);
         collect_worn_and_fallback_refs(
             outfits_ptr,
@@ -5221,61 +5267,207 @@ fn is_standard_clothing_item(b: usize, item_hash: u32) -> bool {
     ok != 0 && info[1] == ITEM_TYPE_STANDARD_CLOTHING
 }
 
-/// Collects all currently worn piece & variant hashes across `player_ped` and `wardrobe_preview_ped`.
-fn collect_active_worn_hashes() -> Vec<u32> {
-    let mut worn = Vec::with_capacity(64);
+/// Walks `ItemDef(item) + 0x04` (`parent_item`) up to depth 6, collecting all ancestor hashes
+/// and the piece's slot hash (`+0x18`) via read-only `RVA_CAT_ITEM_DEF` (`0x140065FB0`).
+fn collect_item_def_lineage(
+    b: usize,
+    mut item: u32,
+    hashes: &mut Vec<u32>,
+    slots: &mut Vec<u32>,
+) {
+    if b == 0 || item == 0 {
+        return;
+    }
+    let f: extern "win64" fn(u8, u32) -> usize = unsafe { std::mem::transmute(b + RVA_CAT_ITEM_DEF) };
+    for _ in 0..6 {
+        if item != 0 && !hashes.contains(&item) {
+            hashes.push(item);
+        }
+        let def = f(0, item);
+        if !is_valid_ptr(def) {
+            break;
+        }
+        if let Some(sl) = unsafe { rd::<u32>(def + 0x18) } {
+            if sl != 0 && !slots.contains(&sl) {
+                slots.push(sl);
+            }
+        }
+        let parent = unsafe { rd::<u32>(def + 0x04) }.unwrap_or(0);
+        if parent == 0 || parent == item {
+            break;
+        }
+        item = parent;
+    }
+}
+
+/// Collects all currently worn piece hashes, variant hashes, `ItemDef + 0x04` parent hashes, and
+/// occupied clothing slot hashes across both `player_ped` and `wardrobe_preview_ped`.
+fn collect_active_worn_state(b: usize) -> (Vec<u32>, Vec<u32>) {
+    let mut worn_hashes = Vec::with_capacity(96);
+    let mut worn_slots = Vec::with_capacity(32);
     for (ped, _) in wardrobe_naked::target_peds_for_player() {
         for wp in wardrobe_naked::worn_pieces(ped) {
-            if wp.item != 0 && !worn.contains(&wp.item) {
-                worn.push(wp.item);
+            if wp.item != 0 {
+                collect_item_def_lineage(b, wp.item, &mut worn_hashes, &mut worn_slots);
             }
-            if wp.variant != 0 && !worn.contains(&wp.variant) {
-                worn.push(wp.variant);
+            if wp.variant != 0 && !worn_hashes.contains(&wp.variant) {
+                worn_hashes.push(wp.variant);
+            }
+            if wp.slot != 0 && !worn_slots.contains(&wp.slot) {
+                worn_slots.push(wp.slot);
             }
         }
     }
-    worn
+    (worn_hashes, worn_slots)
 }
 
-/// Pure hash-matching helper (unit-tested) checking direct `h0`/`h1` and optional expanded piece hashes.
+/// Pure hash-matching helper (unit-tested) checking all 6 `u32` words of `raw` plus any expanded
+/// `ShopItemDef`/`OutfitDef`/`ItemDef` parent hashes against `worn_hashes`.
 #[inline]
 fn raw_item_matches_worn_hashes(raw: &[u8; 0x18], expanded_pieces: &[u32], worn: &[u32]) -> bool {
-    let h0 = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
-    let h1 = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
-    if (h0 != 0 && worn.contains(&h0)) || (h1 != 0 && worn.contains(&h1)) {
-        return true;
+    for chunk in raw.chunks_exact(4) {
+        let h = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        if h != 0 && worn.contains(&h) {
+            return true;
+        }
     }
     expanded_pieces.iter().any(|&p| p != 0 && worn.contains(&p))
 }
 
-/// Returns `true` if a catalog `ItemRef` (`[u8; 0x18]`) matches ANY currently worn hash directly
-/// (`h0`/`h1`) or via its expanded piece array (`0x143E479A0(0, h0)`, `+0x3c` count / `+0x40` array).
-fn item_ref_matches_worn(b: usize, raw: &[u8; 0x18], worn: &[u32]) -> bool {
-    let h0 = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
-    if raw_item_matches_worn_hashes(raw, &[], worn) {
-        return true;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CandidateWornMatch {
+    /// Completely unworn and does not occupy any currently worn clothing slot.
+    Clean,
+    /// Not worn itself, but shares a clothing slot with a currently worn piece.
+    SlotConflict,
+    /// Matches a currently worn piece, variant, parent `ItemDef`, `OutfitDef`, or `ShopItemDef` component.
+    WornHash,
+}
+
+/// Pure candidate filter (unit-tested):
+/// - Strictly drops every `WornHash` candidate (matching direct words, `ShopItemDef` components,
+///   `OutfitDef` children, or `ItemDef + 0x04` parents).
+/// - Keeps all remaining unworn `0x04D4_C7F4` candidates with `Clean` (unoccupied-slot) items
+///   ordered ahead of unworn `SlotConflict` items so `OUTFITS -> Naked` stays visible even in
+///   early chapters when the player only owns items in currently occupied slots.
+fn filter_naked_candidates_two_pass<T: Copy>(
+    cands: &[T],
+    classify: impl Fn(&T) -> CandidateWornMatch,
+) -> (Vec<T>, usize, usize) {
+    let mut clean = Vec::with_capacity(cands.len());
+    let mut slot_only = Vec::new();
+    let mut hash_excluded = 0usize;
+    let mut slot_conflicts = 0usize;
+    for c in cands {
+        match classify(c) {
+            CandidateWornMatch::Clean => clean.push(*c),
+            CandidateWornMatch::SlotConflict => {
+                slot_conflicts += 1;
+                slot_only.push(*c);
+            }
+            CandidateWornMatch::WornHash => {
+                hash_excluded += 1;
+            }
+        }
     }
-    if b != 0 && h0 != 0 {
-        let def = unsafe {
-            let f: extern "win64" fn(u32, u32) -> usize =
-                std::mem::transmute(b + RVA_CAT_OUTFIT_DEF);
-            f(0, h0)
-        };
+    clean.extend(slot_only);
+    (clean, hash_excluded, slot_conflicts)
+}
+
+/// Expands a catalog `ItemRef` (`[u8; 0x18]`) into all underlying `ItemDef`/parent/component hashes
+/// and clothing slots by querying:
+/// 1. `0x140B1ED80([0x14ABB75A0], h0)` (`ShopItemDef*` -> `[def + 0x28]` component array, count `[def + 0x30]`,
+///    plus `info` hashes at `[entry + 0x08/0x10/0x14/0x18]`, verified from `0x143E9C020` & `0x1420A0750`),
+/// 2. `RVA_CAT_OUTFIT_DEF` (`0x143E479A0`) child piece expansion, and
+/// 3. `ItemDef` (`0x140065FB0`) `+0x04` parent chain & `+0x18` slot hash.
+fn classify_naked_candidate(
+    b: usize,
+    raw: &[u8; 0x18],
+    worn_hashes: &[u32],
+    worn_slots: &[u32],
+) -> CandidateWornMatch {
+    if raw_item_matches_worn_hashes(raw, &[], worn_hashes) {
+        return CandidateWornMatch::WornHash;
+    }
+    if b == 0 {
+        return CandidateWornMatch::Clean;
+    }
+    let h0 = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+    if h0 == 0 {
+        return CandidateWornMatch::Clean;
+    }
+
+    let mut expanded_hashes: Vec<u32> = Vec::with_capacity(16);
+    let mut expanded_slots: Vec<u32> = Vec::with_capacity(8);
+
+    let outfit_fn: extern "win64" fn(u32, u32) -> usize =
+        unsafe { std::mem::transmute(b + RVA_CAT_OUTFIT_DEF) };
+    let inspect_item_or_outfit = |h: u32, hashes: &mut Vec<u32>, slots: &mut Vec<u32>| {
+        if h == 0 {
+            return;
+        }
+        collect_item_def_lineage(b, h, hashes, slots);
+        let def = outfit_fn(0, h);
         if is_valid_ptr(def) {
-            let count = unsafe { rd::<u32>(def + 0x3c) }.unwrap_or(0) as usize;
+            let count = unsafe { rd::<u32>(def + 0x3c) }.unwrap_or(0).min(64) as usize;
             let arr = unsafe { rd::<usize>(def + 0x40) }.unwrap_or(0);
-            if count > 0 && count <= 64 && is_valid_ptr(arr) {
+            if count > 0 && is_valid_ptr(arr) {
                 for i in 0..count {
                     if let Some(piece_h) = unsafe { rd::<u32>(arr + i * 8) } {
-                        if piece_h != 0 && worn.contains(&piece_h) {
-                            return true;
+                        if piece_h != 0 {
+                            collect_item_def_lineage(b, piece_h, hashes, slots);
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    // 1. Resolve `ShopItem` store (`[0x14ABB75A0]` + `0x140B1ED80`) component array (`[r15 + 0x28/+0x30]`).
+    if let Some(store) = (unsafe { rd::<usize>(b + RVA_SHOP_ITEM_STORE_PTR) }).filter(|&p| is_valid_ptr(p)) {
+        let lookup: extern "win64" fn(usize, u32) -> usize =
+            unsafe { std::mem::transmute(b + RVA_SHOP_ITEM_LOOKUP) };
+        let entry = lookup(store, h0);
+        if is_valid_ptr(entry) {
+            for off in [0x08usize, 0x10, 0x14, 0x18, 0x20, 0x24, 0x28, 0x2C] {
+                if let Some(v) = unsafe { rd::<u32>(entry + off) } {
+                    if v != 0 && !expanded_hashes.contains(&v) {
+                        expanded_hashes.push(v);
+                    }
+                }
+            }
+            if let Some(shop_def) = (unsafe { rd::<usize>(entry) }).filter(|&p| is_valid_ptr(p)) {
+                let comp_count = unsafe { rd::<u16>(shop_def + 0x30) }.unwrap_or(0).min(64) as usize;
+                let comp_arr = unsafe { rd::<usize>(shop_def + 0x28) }.unwrap_or(0);
+                if comp_count > 0 && is_valid_ptr(comp_arr) {
+                    for i in 0..comp_count {
+                        if let Some(comp_h) = unsafe { rd::<u32>(comp_arr + i * 4) } {
+                            inspect_item_or_outfit(comp_h, &mut expanded_hashes, &mut expanded_slots);
                         }
                     }
                 }
             }
         }
     }
-    false
+
+    // 2. Also inspect direct `h0`, `h1`, and `h2` as `ItemDef` / `OutfitDef`.
+    inspect_item_or_outfit(h0, &mut expanded_hashes, &mut expanded_slots);
+    let h1 = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
+    if h1 != 0 && h1 != h0 {
+        inspect_item_or_outfit(h1, &mut expanded_hashes, &mut expanded_slots);
+    }
+    let h2 = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]);
+    if h2 != 0 && h2 != h0 && h2 != h1 {
+        inspect_item_or_outfit(h2, &mut expanded_hashes, &mut expanded_slots);
+    }
+
+    if raw_item_matches_worn_hashes(raw, &expanded_hashes, worn_hashes) {
+        return CandidateWornMatch::WornHash;
+    }
+    if expanded_slots.iter().any(|sl| *sl != 0 && worn_slots.contains(sl)) {
+        return CandidateWornMatch::SlotConflict;
+    }
+    CandidateWornMatch::Clean
 }
 
 /// Recursively collects standard single clothing items (`item_type == 0x04D4_C7F4`) from non-outfit
@@ -5356,8 +5548,11 @@ fn collect_naked_candidates(
     }
 }
 
-/// Builds a dedicated master candidate list of standard single clothing items (`0x04D4_C7F4`) across
-/// non-outfit Wardrobe tabs (Tops, Pants, Shoes, etc.) for `naked_node`.
+/// Builds a dedicated master candidate list of standard single items (`0x04D4_C7F4`) across
+/// non-outfit Wardrobe tabs for `naked_node`. Live runtime telemetry on 1.0.2.1 confirmed that
+/// `0x04D4_C7F4` (`FN_6804d8` true-worn-check branch) lives in `NODE_ACCESSORIES`, so
+/// `NODE_ACCESSORIES` MUST be scanned here while `classify_naked_candidate` expands every
+/// `ShopItemDef` / `OutfitDef` / `ItemDef + 0x04` parent to exclude all currently worn items.
 fn build_naked_candidates(b: usize, w_kids: usize, w_num: usize) -> Vec<[u8; 0x18]> {
     const MAX_NAKED_CANDS: usize = 512;
     const PER_TAB_BUDGET: usize = 160;
@@ -5368,7 +5563,10 @@ fn build_naked_candidates(b: usize, w_kids: usize, w_num: usize) -> Vec<[u8; 0x1
         }
         if let Some(child) = unsafe { rd::<usize>(w_kids + i * 8) } {
             let h = unsafe { rd::<u32>(child) }.unwrap_or(0);
-            if matches!(h, TXT_TAB_BODY | 0xBEBE_3000 | NODE_OUTFITS | NODE_ONE_PIECES) {
+            if matches!(
+                h,
+                TXT_TAB_BODY | 0xBEBE_3000 | NODE_OUTFITS | NODE_ONE_PIECES
+            ) {
                 continue;
             }
             let tab_cap = (out.len() + PER_TAB_BUDGET).min(MAX_NAKED_CANDS);
@@ -5379,17 +5577,23 @@ fn build_naked_candidates(b: usize, w_kids: usize, w_num: usize) -> Vec<[u8; 0x1
 }
 
 /// Refreshes `naked_node.items` in-place from its immutable `0x04D4_C7F4` candidate pool,
-/// excluding every item currently worn on `player_ped` or `wardrobe_preview_ped`.
+/// excluding every item whose hash, `ShopItemDef` component, `OutfitDef` child, `ItemDef` parent,
+/// or occupied clothing slot matches any piece currently worn on `player_ped` or `wardrobe_preview_ped`.
 ///
 /// Lock order: if called while holding `TREE`, acquires `NAKED_ITEMS_SYNC_LOCK` strictly after `TREE`.
-fn sync_naked_node_items_for_root(b: usize, slot_state: &RootInjection, worn: &[u32]) -> usize {
+fn sync_naked_node_items_for_root(
+    b: usize,
+    slot_state: &RootInjection,
+    worn_hashes: &[u32],
+    worn_slots: &[u32],
+) -> (usize, usize, usize) {
     if !is_valid_ptr(slot_state.naked_node)
         || !is_valid_ptr(slot_state.naked_candidates_ptr)
         || !is_valid_ptr(slot_state.naked_live_ptr)
         || slot_state.naked_candidates_len == 0
         || slot_state.naked_live_cap == 0
     {
-        return 0;
+        return (0, 0, 0);
     }
     let _g = NAKED_ITEMS_SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let cands = unsafe {
@@ -5398,33 +5602,29 @@ fn sync_naked_node_items_for_root(b: usize, slot_state: &RootInjection, worn: &[
             slot_state.naked_candidates_len,
         )
     };
+    let (filtered, hash_excl, slot_excl) = filter_naked_candidates_two_pass(cands, |raw| {
+        classify_naked_candidate(b, raw, worn_hashes, worn_slots)
+    });
     let dst = unsafe {
         std::slice::from_raw_parts_mut(
             slot_state.naked_live_ptr as *mut [u8; 0x18],
             slot_state.naked_live_cap,
         )
     };
-    let mut out_len = 0usize;
-    for raw in cands {
-        if out_len >= dst.len() {
-            break;
-        }
-        if !item_ref_matches_worn(b, raw, worn) {
-            dst[out_len] = *raw;
-            out_len += 1;
-        }
-    }
+    let out_len = filtered.len().min(dst.len());
+    dst[..out_len].copy_from_slice(&filtered[..out_len]);
     unsafe {
         let nn = &mut *(slot_state.naked_node as *mut CatalogNode);
         nn.items = slot_state.naked_live_ptr as *mut u8;
         nn.num_items = out_len as u16;
         nn.cap_items = slot_state.naked_live_cap as u16;
     }
-    out_len
+    (out_len, hash_excl, slot_excl)
 }
 
-/// Live-filters `naked_node.items` for `catalog` right before `GET_CATALOG_ITEMS` (`0x143E9B7A0`) or
-/// `GET_CATALOG_ITEMS_BY_HASH` (`0x143E9BF10`) serves `TXT_OUTFIT_NAKED` (`0xBEBE_90A0`).
+/// Live-filters `naked_node.items` for `catalog` right before `GET_CATALOG_ITEMS` (`0x143E9B7A0`),
+/// `GET_CATALOG_ITEMS_BY_HASH` (`0x143E9BF10`), `GET_CATALOG_SUBCATEGORIES` (`0x143E9B500`), or
+/// after an in-Wardrobe native `REQ_APPLY` clothing change.
 fn sync_naked_node_items_for_catalog(catalog: u32, via: &'static str) {
     let b = base();
     if b == 0 {
@@ -5443,15 +5643,95 @@ fn sync_naked_node_items_for_catalog(catalog: u32, via: &'static str) {
     if !slot_state.injected || !is_valid_ptr(slot_state.naked_node) {
         return;
     }
-    let worn = collect_active_worn_hashes();
-    let live_len = sync_naked_node_items_for_root(b, &slot_state, &worn);
-    if !LOGGED_NAKED_ITEMS_SYNC.swap(true, Ordering::AcqRel) {
+    let (worn_hashes, worn_slots) = collect_active_worn_state(b);
+    static LOGGED_NAKED_DIAG: AtomicU32 = AtomicU32::new(0);
+    let diag_bit = if catalog == CAT_WARDROBE_JASON { 2 } else { 1 };
+    if (LOGGED_NAKED_DIAG.fetch_or(diag_bit, Ordering::AcqRel) & diag_bit) == 0
+        && is_valid_ptr(slot_state.naked_candidates_ptr)
+        && slot_state.naked_candidates_len > 0
+    {
+        let cands = unsafe {
+            std::slice::from_raw_parts(
+                slot_state.naked_candidates_ptr as *const [u8; 0x18],
+                slot_state.naked_candidates_len.min(4),
+            )
+        };
+        let store = unsafe { rd::<usize>(b + RVA_SHOP_ITEM_STORE_PTR) }.unwrap_or(0);
+        let lookup: extern "win64" fn(usize, u32) -> usize =
+            unsafe { std::mem::transmute(b + RVA_SHOP_ITEM_LOOKUP) };
+        let samples: Vec<String> = cands
+            .iter()
+            .map(|raw| {
+                let h0 = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+                let h1 = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
+                let entry = if is_valid_ptr(store) { lookup(store, h0) } else { 0 };
+                let shop_def = if is_valid_ptr(entry) {
+                    unsafe { rd::<usize>(entry) }.unwrap_or(0)
+                } else {
+                    0
+                };
+                let cc = if is_valid_ptr(shop_def) {
+                    unsafe { rd::<u16>(shop_def + 0x30) }.unwrap_or(0)
+                } else {
+                    0
+                };
+                format!("{h0:#010x}/{h1:#010x}(cc={cc})")
+            })
+            .collect();
         tracing::info!(
-            "vi_body [naked-items]: filtered TXT_OUTFIT_NAKED via {via} (catalog={catalog:#010x}, live={live_len}/{}, worn_hashes={})",
+            "vi_body [naked-diag]: catalog={catalog:#010x} cands={} samples=[{}]",
             slot_state.naked_candidates_len,
-            worn.len(),
+            samples.join(", ")
         );
     }
+    let (live_len, hash_excl, slot_excl) =
+        sync_naked_node_items_for_root(b, &slot_state, &worn_hashes, &worn_slots);
+    let sig = ((catalog as u64) << 32)
+        ^ ((live_len as u64) << 16)
+        ^ ((hash_excl as u64) << 8)
+        ^ (slot_excl as u64);
+    if LAST_NAKED_SYNC_SIG.swap(sig, Ordering::AcqRel) != sig {
+        tracing::info!(
+            "vi_body [naked-items]: filtered TXT_OUTFIT_NAKED via {via} (catalog={catalog:#010x}, live={live_len}/{}, hash_excl={hash_excl}, slot_excl={slot_excl}, worn_hashes={}, worn_slots={})",
+            slot_state.naked_candidates_len,
+            worn_hashes.len(),
+            worn_slots.len(),
+        );
+    }
+}
+
+/// Called from `lib.rs` on Wardrobe open so `naked_node.items` is always freshly filtered
+/// against the active protagonist's worn items (fixes switching Lucia/Vicky <-> Jason without
+/// `GET_CATALOG_ITEMS_BY_HASH` re-firing).
+pub(crate) fn sync_naked_node_items_on_wardrobe_open(slot: CharacterSlot) {
+    if !state::is_enabled() {
+        return;
+    }
+    LAST_NAKED_SYNC_SIG.store(0, Ordering::Release);
+    let catalog = if slot.is_male() {
+        CAT_WARDROBE_JASON
+    } else {
+        CAT_WARDROBE_LUCIA
+    };
+    sync_naked_node_items_for_catalog(catalog, "WARDROBE_OPEN");
+}
+
+/// Called from `lib.rs` while `in_wardrobe()` is active whenever a native `REQ_APPLY` completes
+/// (clothing hover/equip/outfit swap) so `naked_node.items` stays filtered even if `08d17348`
+/// reads `CatalogNode.items` directly without re-querying `GET_CATALOG_ITEMS_BY_HASH`.
+pub(crate) fn sync_naked_node_items_after_wardrobe_req(slot: CharacterSlot, last_req_ms: u64) {
+    if !state::is_enabled() || last_req_ms == 0 {
+        return;
+    }
+    if LAST_NAKED_REQ_SYNC_MS.swap(last_req_ms, Ordering::AcqRel) == last_req_ms {
+        return;
+    }
+    let catalog = if slot.is_male() {
+        CAT_WARDROBE_JASON
+    } else {
+        CAT_WARDROBE_LUCIA
+    };
+    sync_naked_node_items_for_catalog(catalog, "REQ_APPLY");
 }
 
 fn find_leaf_meta(node_ptr: usize, depth: usize) -> Option<[u8; 13]> {
@@ -5536,8 +5816,8 @@ fn inject_or_sync_root(
                 }
             }
             if cur_slot.is_male() == is_male_root && is_valid_ptr(slot_state.naked_node) {
-                let worn = collect_active_worn_hashes();
-                sync_naked_node_items_for_root(b, slot_state, &worn);
+                let (worn_hashes, worn_slots) = collect_active_worn_state(b);
+                sync_naked_node_items_for_root(b, slot_state, &worn_hashes, &worn_slots);
             }
             let mut n = wn.num_kids as usize;
             let mut found_idx: Option<usize> = None;
@@ -5801,10 +6081,11 @@ fn inject_or_sync_root(
                 raw_body_tab_idx: tab_idx,
                 raw_total_tabs: (w_num + 1) as u32,
             };
-            let worn = collect_active_worn_hashes();
-            let initial_live = sync_naked_node_items_for_root(b, &tmp_root, &worn);
+            let (worn_hashes, worn_slots) = collect_active_worn_state(b);
+            let (initial_live, init_hash_excl, init_slot_excl) =
+                sync_naked_node_items_for_root(b, &tmp_root, &worn_hashes, &worn_slots);
             tracing::info!(
-                "vi_body: injected native 'Naked' option into {label} Wardrobe ({catalog:#010x}) -> OUTFITS (kids {o_num} -> {new_count}, naked_cands={naked_cands_len}, initial_unworn={initial_live})"
+                "vi_body: injected native 'Naked' option into {label} Wardrobe ({catalog:#010x}) -> OUTFITS (kids {o_num} -> {new_count}, naked_cands={naked_cands_len}, initial_unworn={initial_live}, hash_excl={init_hash_excl}, slot_excl={init_slot_excl})"
             );
         }
     }
@@ -6043,11 +6324,12 @@ unsafe extern "win64" fn hook_cat_items(
 ) -> usize {
     if is_wardrobe_catalog(catalog) {
         let (count, elems) = read_path(path_arr);
-        if count == 3
+        let touches_naked = (count == 3
             && elems[0] == NODE_WARDROBE
             && elems[1] == NODE_OUTFITS
-            && elems[2] == wardrobe_naked::TXT_OUTFIT_NAKED
-        {
+            && elems[2] == wardrobe_naked::TXT_OUTFIT_NAKED)
+            || (count == 2 && elems[0] == NODE_WARDROBE && elems[1] == NODE_OUTFITS);
+        if touches_naked {
             if state::is_enabled() {
                 sync_naked_node_items_for_catalog(catalog, "GET_CATALOG_ITEMS");
             } else {
@@ -6068,7 +6350,9 @@ unsafe extern "win64" fn hook_cat_items_by_hash(
     node_hash: u32,
     flags: u32,
 ) -> usize {
-    if is_wardrobe_catalog(catalog) && node_hash == wardrobe_naked::TXT_OUTFIT_NAKED {
+    if is_wardrobe_catalog(catalog)
+        && (node_hash == wardrobe_naked::TXT_OUTFIT_NAKED || node_hash == NODE_OUTFITS)
+    {
         if state::is_enabled() {
             sync_naked_node_items_for_catalog(catalog, "GET_CATALOG_ITEMS_BY_HASH");
         } else {
@@ -6743,18 +7027,42 @@ mod tests {
         let mut raw = [0u8; 0x18];
         raw[0..4].copy_from_slice(&0x1111_2222u32.to_le_bytes());
         raw[4..8].copy_from_slice(&0x3333_4444u32.to_le_bytes());
+        raw[8..12].copy_from_slice(&0x9999_AAAAu32.to_le_bytes());
 
         // Direct h0 match
         assert!(raw_item_matches_worn_hashes(&raw, &[], &[0x1111_2222]));
         // Direct h1 match
         assert!(raw_item_matches_worn_hashes(&raw, &[], &[0x3333_4444]));
-        // Expanded multi-piece match (e.g. wrapper hash -> component piece)
+        // Direct h2 match (all 6 words checked!)
+        assert!(raw_item_matches_worn_hashes(&raw, &[], &[0x9999_AAAA]));
+        // Expanded multi-piece match (e.g. ShopItemDef / OutfitDef component piece or parent ItemDef)
         assert!(raw_item_matches_worn_hashes(&raw, &[0x5555_6666, 0x7777_8888], &[0x7777_8888]));
         // Unworn item passes cleanly
         assert!(!raw_item_matches_worn_hashes(&raw, &[0x5555_6666], &[0xAAAA_BBBB, 0]));
-        // Zero hash in worn list must never spuriously match zero-padded h1
+        // Zero hash in worn list must never spuriously match zero-padded words
         let mut raw_zero_h1 = [0u8; 0x18];
         raw_zero_h1[0..4].copy_from_slice(&0x1111_2222u32.to_le_bytes());
         assert!(!raw_item_matches_worn_hashes(&raw_zero_h1, &[0], &[0]));
+
+        // Candidate filter drops every WornHash item and orders Clean ahead of unworn SlotConflict.
+        let cands = [1u32, 2, 3, 4];
+        let (kept, h_ex, s_cnt) = filter_naked_candidates_two_pass(&cands, |&id| match id {
+            1 => CandidateWornMatch::WornHash,
+            2 => CandidateWornMatch::SlotConflict,
+            3 => CandidateWornMatch::Clean,
+            _ => CandidateWornMatch::SlotConflict,
+        });
+        assert_eq!(kept, vec![3, 2, 4]);
+        assert_eq!(h_ex, 1);
+        assert_eq!(s_cnt, 2);
+
+        // When every non-worn item has a slot conflict: keeps unworn SlotConflict, still drops WornHash.
+        let (kept2, h_ex2, s_cnt2) = filter_naked_candidates_two_pass(&cands, |&id| match id {
+            1 | 3 => CandidateWornMatch::WornHash,
+            _ => CandidateWornMatch::SlotConflict,
+        });
+        assert_eq!(kept2, vec![2, 4]);
+        assert_eq!(h_ex2, 2);
+        assert_eq!(s_cnt2, 2);
     }
 }

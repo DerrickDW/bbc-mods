@@ -133,6 +133,16 @@ pub(crate) const FULL_NAKED_STRIP: &[u32] = &[
     0x2A22_B906, // Scarves
     0xA6D1_34C6, // Belts
     0xEABE_0032, // Gloves
+    0xBCC9_A791, // Headphones
+    0x45A9_7776, // Earbuds (headphonesinner)
+    0xB2AD_C02D, // Over-ear Headphones (headphonesover)
+    0xA6AD_4665, // Earpieces
+    0xAA76_2282, // Specs / Eyeglasses
+    0x05CB_9F45, // Glasses
+    0x7505_EF42, // Masks
+    0x6BC9_3976, // Bags / Backpacks
+    0xC612_EE21, // Anklets
+    0x5FC2_9285, // Neckwear (ties/bowties)
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

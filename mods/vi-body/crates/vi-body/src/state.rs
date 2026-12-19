@@ -68,6 +68,15 @@ fn default_body_root() -> PathBuf {
     base.join("mods").join("body_studio")
 }
 
+pub fn store_root() -> PathBuf {
+    if let Some(m) = STATE.get() {
+        if let Ok(st) = m.lock() {
+            return st.store.root().to_path_buf();
+        }
+    }
+    default_body_root()
+}
+
 pub fn init() -> PathBuf {
     let root = default_body_root();
     let store = BodyStore::new(root.clone());
@@ -690,6 +699,26 @@ pub fn assigned_face_slug(slot: CharacterSlot) -> String {
             st.assignments.face_preset_for(slot).to_owned()
         })
         .unwrap_or_default()
+}
+
+/// Returns the full saved `FacePreset.grooming` map (`slot_hex -> item_hex:variant_hex`) for
+/// `slot`'s assigned gender-compatible `FacePreset` (or empty map if none assigned).
+pub fn assigned_face_grooming(slot: CharacterSlot) -> BTreeMap<String, String> {
+    let Some(m) = STATE.get() else {
+        return BTreeMap::new();
+    };
+    let st = m.lock().unwrap_or_else(|e| e.into_inner());
+    let slug = st.assignments.face_preset_for(slot);
+    if slug.is_empty() {
+        return BTreeMap::new();
+    }
+    let Some(fp) = st.face_presets.get(slug) else {
+        return BTreeMap::new();
+    };
+    if !fp.is_compatible_with_gender(slot.is_male()) {
+        return BTreeMap::new();
+    }
+    fp.grooming.clone()
 }
 
 /// Returns the saved `SLOT_SKINTONE` (`0x2B7F_9BC8`) `(item, variant)` from `slot`'s assigned

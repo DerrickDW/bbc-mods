@@ -76,6 +76,8 @@ struct ProtagPersist {
     was_in_shop_menu: bool,
     /// Timestamp when `SHOP_MENU` was last seen open.
     last_in_shop_menu_ms: u64,
+    /// Timestamp when a same-protagonist Wardrobe preview clone ped was last seen alive.
+    last_preview_alive_ms: u64,
     /// Last observed Safehouse Wardrobe preview clone ped (`!= player_ped`) so live Body Studio
     /// grooming edits and clothing-hover wipes are tracked without ever touching `player_ped`.
     last_preview_ped: usize,
@@ -428,12 +430,13 @@ pub fn tick_locked(ped: usize) {
     let cur_cloth_map = extract_clothing_map(&cur_worn);
     let cur_cloth_count = count_clothing_pieces(&cur_worn);
 
-    // While Safehouse Wardrobe is open, inspect the onscreen Wardrobe preview clone ped (`!= ped`)
-    // so live Body Studio edits save cleanly and clothing-change restores ONLY touch the preview
-    // clone — NEVER `player_ped` (calling `put_pieces_atomic` on `player_ped` inside Wardrobe
-    // desyncs `ShopController` / `CInventory` and locks `"Current outfit can't be saved"`).
+    // While Safehouse Wardrobe is open (or immediately after closing while the preview clone is
+    // still despawning), inspect any nearby same-protagonist preview clone ped (`!= ped`) so live
+    // Body Studio edits save cleanly and post-Wardrobe restores NEVER race `08d17348`'s exit commit.
+    let all_protag_peds = target_peds_for_protag(ped, protag);
+    let any_preview_alive = all_protag_peds.len() > 1;
     let preview_targets: Vec<usize> = if in_wardrobe {
-        target_peds_for_protag(ped, protag)
+        all_protag_peds
             .into_iter()
             .filter(|&tped| tped != ped)
             .collect()
@@ -464,6 +467,7 @@ pub fn tick_locked(ped: usize) {
             pp.capture_after_shop_until_ms = 0;
             pp.pending_in_shop_restore_ms = 0;
             pp.last_preview_ped = 0;
+            pp.last_preview_alive_ms = 0;
             pp.last_preview_cloth_map.clear();
             pp.last_preview_grooming_map.clear();
             pp.restore_attempts = 0;
@@ -505,6 +509,16 @@ pub fn tick_locked(ped: usize) {
                     ));
                 }
             }
+            for (&sl, &(it, vr)) in &cur_cloth_map {
+                if pp.last_cloth_map.get(&sl) != Some(&(it, vr)) {
+                    added.push(format!("+Cloth({sl:#010x}:{it:#010x})"));
+                }
+            }
+            for (&sl, &(it, vr)) in &pp.last_cloth_map {
+                if cur_cloth_map.get(&sl) != Some(&(it, vr)) {
+                    removed.push(format!("-Cloth({sl:#010x}:{it:#010x})"));
+                }
+            }
             if !added.is_empty() || !removed.is_empty() || cloth_changed || pp.last_cloth_count != cur_cloth_count {
                 log(&format!(
                     "diff [{}] shop={in_shop_menu} wardrobe={in_wardrobe} cloth={}->{}(chg={cloth_changed}) {} {}",
@@ -529,21 +543,30 @@ pub fn tick_locked(ped: usize) {
         if just_left_shop {
             pp.pending_in_shop_restore_ms = 0;
             pp.last_preview_ped = 0;
+            pp.last_preview_alive_ms = now;
             pp.last_preview_cloth_map.clear();
             pp.last_preview_grooming_map.clear();
             if pp.cloth_wiped_in_shop {
                 // Clothing change inside Wardrobe wiped grooming — do NOT capture the wiped look!
-                // Wait 650 ms so Wardrobe exit & VI CBBE post-Wardrobe sync settle first, then
-                // verify/restore `player_ped` cleanly outside Wardrobe.
+                // Wait until `preview_ped` despawns + 1800 ms so `08d17348` exit commit & autosave
+                // settle completely first, then verify/restore `player_ped` cleanly outside Wardrobe.
                 pp.capture_after_shop_until_ms = 0;
                 pp.restore_attempts = 0;
-                pp.next_restore_ms = now.saturating_add(650);
+                pp.next_restore_ms = now.saturating_add(1800);
             } else {
-                pp.capture_after_shop_until_ms = now.saturating_add(1600);
+                pp.capture_after_shop_until_ms = now.saturating_add(2400);
             }
         }
+        if any_preview_alive {
+            pp.last_preview_alive_ms = now;
+        }
+        let preview_exit_settling = !in_shop_menu
+            && (any_preview_alive
+                || (pp.last_preview_alive_ms != 0
+                    && now.saturating_sub(pp.last_preview_alive_ms) < 1800));
         let in_capture_window = !in_shop_menu && now <= pp.capture_after_shop_until_ms;
         let recently_in_shop = in_shop_menu
+            || preview_exit_settling
             || in_capture_window
             || (!pp.cloth_wiped_in_shop && now.saturating_sub(pp.last_in_shop_menu_ms) < 2500)
             || now.saturating_sub(salon_catalog::last_salon_activity_ms()) < 4000
@@ -600,7 +623,8 @@ pub fn tick_locked(ped: usize) {
                     protag.key_name(),
                     pp.saved_grooming.len()
                 ));
-            } else if grooming_changed
+            } else if preview_ped == 0
+                && grooming_changed
                 && !cloth_changed
                 && pp.pending_in_shop_restore_ms == 0
                 && now >= pp.ignore_save_until_ms
@@ -616,6 +640,15 @@ pub fn tick_locked(ped: usize) {
                     protag.key_name(),
                     pp.saved_grooming.len()
                 ));
+            } else if preview_ped != 0
+                && grooming_changed
+                && RETAIN_ON.load(Ordering::Acquire)
+                && !pp.saved_grooming.is_empty()
+            {
+                // Inside Safehouse Wardrobe with an active preview ped, Body Studio edits ONLY
+                // `preview_ped` (never `player_ped`), so a grooming change on `player_ped` is a
+                // native Wardrobe reset — never overwrite `salon-plus.ini` with it!
+                pp.cloth_wiped_in_shop = true;
             }
 
             if pp.pending_in_shop_restore_ms != 0

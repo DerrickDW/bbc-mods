@@ -606,8 +606,7 @@ pub fn has_pending_groom_apply(now_ms: u64) -> bool {
 
 /// Pure `IsBodySlot == 1` grooming slots protected during an active Safehouse Wardrobe session so
 /// hovering/equipping clothing or saving outfits NEVER reverts Hair, Hair Color, Beard, Makeup,
-/// Brows, Lashes, Nails, or Teeth/Grills. Intentionally excludes `SLOT_PIERCING_COMBO` (earrings)
-/// and all clothing/accessory slots (`IsBodySlot == 0`).
+/// Brows, Lashes, Nails, or Teeth/Grills.
 const WARDROBE_PROTECTED_SLOTS: &[u32] = &[
     SLOT_HAIR,
     SLOT_HAIRCOLOR,
@@ -635,23 +634,785 @@ const WARDROBE_PROTECTED_SLOTS: &[u32] = &[
     SLOT_TEETH_GRILLS,
 ];
 
+/// All 8 independent native piercing & earring slots (`IsBodySlot == 0` in retail metadata, so
+/// native outfit switches at Safehouse, Car, and Store Wardrobes strip them unless persisted).
+const PIERCING_SLOTS: &[u32] = &[
+    SLOT_PIERCING_COMBO,
+    SLOT_PIERCING_EARLOBES,
+    SLOT_PIERCING_UPPER_EAR_L,
+    SLOT_PIERCING_UPPER_EAR_R,
+    SLOT_PIERCING_NOSE,
+    SLOT_PIERCING_LIP,
+    SLOT_PIERCING_BROW_L,
+    SLOT_PIERCING_BROW_R,
+];
+
+// Verified the Xbox title Salon / Barbershop / Manicure `CatalogRoot` hashes (`salon-plus`).
+const SALON_SHOP_ROOTS: &[u32] = &[
+    0x1546_FB62, // Salon (Female)
+    0x50D3_744E, // Barbershop (Male)
+    0x817A_7937, // Manicure (Female)
+    0xE993_EC0D, // Barber #2 (Male)
+    0xF524_4559, // Salon #2 (Female)
+];
+
+#[inline]
+pub fn is_tattoo_parlor_catalog(catalog: u32) -> bool {
+    catalog != 0 && TATTOO_SHOP_ROOTS.contains(&catalog)
+}
+
+#[inline]
+pub fn is_salon_catalog(catalog: u32) -> bool {
+    catalog != 0 && SALON_SHOP_ROOTS.contains(&catalog)
+}
+
+#[inline]
+pub fn is_clothing_store_catalog(catalog: u32) -> bool {
+    catalog != 0
+        && catalog != CAT_WARDROBE_LUCIA
+        && catalog != CAT_WARDROBE_JASON
+        && CLOTHING_SHOP_ROOTS.contains(&catalog)
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+struct PersistentBodyMods {
+    /// Explicit Body Studio / FacePreset grooming edits (`WARDROBE_PROTECTED_SLOTS`: Hair,
+    /// HairColor, Beard, BeardColor, Makeup, Lips, Brows, Lashes, Nails, Teeth/Grills).
+    /// `(0, 0)` means explicitly cleared in Body Studio.
+    grooming: HashMap<u32, (u32, u32)>,
+    /// Per-slot desired piercing/earring across all 8 `PIERCING_SLOTS` (`slot -> (item, variant)`).
+    /// `(0, 0)` means explicitly cleared in Body Studio.
+    piercings: HashMap<u32, (u32, u32)>,
+    /// Active tattoos (`item -> (variant, slot)`) across all 8 tattoo zones.
+    tattoos: HashMap<u32, (u32, u32)>,
+    /// Tattoos explicitly removed in Body Studio so they stay removed.
+    removed_tattoos: HashSet<u32>,
+}
+
+impl PersistentBodyMods {
+    fn is_empty(&self) -> bool {
+        self.grooming.is_empty()
+            && self.piercings.is_empty()
+            && self.tattoos.is_empty()
+            && self.removed_tattoos.is_empty()
+    }
+}
+
+/// Disk-backed explicit Body Studio / FacePreset grooming, piercings, and tattoos per character
+/// (`mods/body_studio/grooming_state.json`) so changes survive full game restarts and save reloads.
+static DISK_BODY_MODS: std::sync::LazyLock<Mutex<[PersistentBodyMods; 4]>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::array::from_fn(|_| PersistentBodyMods::default())));
+
+/// Active runtime per-character grooming, piercings/earrings & tattoos (`FacePreset.grooming` +
+/// `DISK_BODY_MODS` + in-session observed vanilla piercings/tattoos) that survive outfit switches
+/// across Safehouse Wardrobe, Car Trunk Wardrobe, Store Wardrobe, and save reloads.
+static PERSISTENT_BODY_MODS: std::sync::LazyLock<Mutex<[PersistentBodyMods; 4]>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::array::from_fn(|_| PersistentBodyMods::default())));
+
+#[inline]
+fn slot_disk_key(slot: CharacterSlot) -> &'static str {
+    match slot {
+        CharacterSlot::Mandy => "mandy",
+        CharacterSlot::Vicky => "vicky",
+        CharacterSlot::Lucia => "lucia",
+        CharacterSlot::Jason => "jason",
+    }
+}
+
+fn slot_from_disk_key(key: &str) -> Option<CharacterSlot> {
+    match key.trim().to_ascii_lowercase().as_str() {
+        "mandy" => Some(CharacterSlot::Mandy),
+        "vicky" => Some(CharacterSlot::Vicky),
+        "lucia" => Some(CharacterSlot::Lucia),
+        "jason" => Some(CharacterSlot::Jason),
+        _ => None,
+    }
+}
+
+fn grooming_state_path() -> std::path::PathBuf {
+    state::store_root().join("grooming_state.json")
+}
+
+fn parse_pair_hex(s: &str) -> Option<(u32, u32)> {
+    let mut parts = s.split(':');
+    let a = parts.next().and_then(parse_hex_u32)?;
+    let b = parts
+        .next()
+        .and_then(parse_hex_u32)
+        .unwrap_or(if a == 0 { 0 } else { BASE_VARIANT });
+    Some((a, b))
+}
+
+fn merge_persisted_body_mods(
+    face_grooming: &BTreeMap<String, String>,
+    disk: &PersistentBodyMods,
+) -> PersistentBodyMods {
+    let mut out = PersistentBodyMods::default();
+    // 1. Base layer: assigned FacePreset.grooming (hair, beard, makeup, nails, piercings/earrings,
+    //    teeth/grills, head tattoos). `SLOT_SKINTONE` is persisted separately by `desired_skin_tone_piece`.
+    for (k, v) in face_grooming {
+        let Some(sl) = parse_hex_u32(k) else { continue };
+        if sl == 0 || sl == SLOT_SKINTONE {
+            continue;
+        }
+        let Some((it, vr)) = parse_pair_hex(v) else {
+            continue;
+        };
+        if it == 0 {
+            continue;
+        }
+        let var = if vr != 0 { vr } else { BASE_VARIANT };
+        if WARDROBE_PROTECTED_SLOTS.contains(&sl) {
+            out.grooming.insert(sl, (it, var));
+        } else if PIERCING_SLOTS.contains(&sl) {
+            out.piercings.insert(sl, (it, var));
+        } else {
+            // Head tattoos saved inside FacePreset.grooming (`slot_hex -> item_hex:variant_hex`).
+            out.tattoos.insert(it, (var, sl));
+        }
+    }
+    // 2. Overlay explicit Body Studio edits & removals from `grooming_state.json` (includes all
+    //    8 tattoo zones including body tattoos, all 8 piercing slots, and all grooming edits).
+    for (&sl, &val) in &disk.grooming {
+        if sl != SLOT_SKINTONE && WARDROBE_PROTECTED_SLOTS.contains(&sl) {
+            out.grooming.insert(sl, val);
+        }
+    }
+    for (&sl, &val) in &disk.piercings {
+        if PIERCING_SLOTS.contains(&sl) {
+            out.piercings.insert(sl, val);
+        }
+    }
+    for &rem in &disk.removed_tattoos {
+        if rem != 0 {
+            out.tattoos.remove(&rem);
+            out.removed_tattoos.insert(rem);
+        }
+    }
+    for (&it, &val) in &disk.tattoos {
+        if it != 0 {
+            out.removed_tattoos.remove(&it);
+            out.tattoos.insert(it, val);
+        }
+    }
+    out
+}
+
+fn serialize_disk_mods(arr: &[PersistentBodyMods; 4]) -> String {
+    let mut chars = serde_json::Map::new();
+    for slot in CharacterSlot::ALL {
+        let m = &arr[slot_idx(slot)];
+        if m.is_empty() {
+            continue;
+        }
+        let mut grooming = serde_json::Map::new();
+        let mut g_keys: Vec<u32> = m.grooming.keys().copied().collect();
+        g_keys.sort_unstable();
+        for sl in g_keys {
+            let (it, vr) = m.grooming[&sl];
+            grooming.insert(
+                format!("{sl:#010x}"),
+                serde_json::Value::String(format!("{it:#010x}:{vr:#010x}")),
+            );
+        }
+        let mut piercings = serde_json::Map::new();
+        let mut p_keys: Vec<u32> = m.piercings.keys().copied().collect();
+        p_keys.sort_unstable();
+        for sl in p_keys {
+            let (it, vr) = m.piercings[&sl];
+            piercings.insert(
+                format!("{sl:#010x}"),
+                serde_json::Value::String(format!("{it:#010x}:{vr:#010x}")),
+            );
+        }
+        let mut tattoos = serde_json::Map::new();
+        let mut t_keys: Vec<u32> = m.tattoos.keys().copied().collect();
+        t_keys.sort_unstable();
+        for it in t_keys {
+            let (vr, sl) = m.tattoos[&it];
+            tattoos.insert(
+                format!("{it:#010x}"),
+                serde_json::Value::String(format!("{vr:#010x}:{sl:#010x}")),
+            );
+        }
+        let mut rem_keys: Vec<u32> = m.removed_tattoos.iter().copied().collect();
+        rem_keys.sort_unstable();
+        let removed_tattoos: Vec<serde_json::Value> = rem_keys
+            .into_iter()
+            .map(|it| serde_json::Value::String(format!("{it:#010x}")))
+            .collect();
+
+        let mut obj = serde_json::Map::new();
+        if !grooming.is_empty() {
+            obj.insert("grooming".to_owned(), serde_json::Value::Object(grooming));
+        }
+        if !piercings.is_empty() {
+            obj.insert("piercings".to_owned(), serde_json::Value::Object(piercings));
+        }
+        if !tattoos.is_empty() {
+            obj.insert("tattoos".to_owned(), serde_json::Value::Object(tattoos));
+        }
+        if !removed_tattoos.is_empty() {
+            obj.insert(
+                "removed_tattoos".to_owned(),
+                serde_json::Value::Array(removed_tattoos),
+            );
+        }
+        chars.insert(
+            slot_disk_key(slot).to_owned(),
+            serde_json::Value::Object(obj),
+        );
+    }
+    let mut root = serde_json::Map::new();
+    root.insert("schema_version".to_owned(), serde_json::Value::from(1u32));
+    root.insert("characters".to_owned(), serde_json::Value::Object(chars));
+    serde_json::to_string_pretty(&serde_json::Value::Object(root)).unwrap_or_default()
+}
+
+fn deserialize_disk_mods(text: &str) -> [PersistentBodyMods; 4] {
+    let mut out: [PersistentBodyMods; 4] = std::array::from_fn(|_| PersistentBodyMods::default());
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(text) else {
+        return out;
+    };
+    let Some(chars) = val.get("characters").and_then(|v| v.as_object()) else {
+        return out;
+    };
+    for (char_key, entry_val) in chars {
+        let Some(slot) = slot_from_disk_key(char_key) else {
+            continue;
+        };
+        let Some(obj) = entry_val.as_object() else {
+            continue;
+        };
+        let dst = &mut out[slot_idx(slot)];
+        if let Some(map) = obj.get("grooming").and_then(|v| v.as_object()) {
+            for (k, v) in map {
+                if let (Some(sl), Some((it, vr))) = (
+                    parse_hex_u32(k),
+                    v.as_str().and_then(parse_pair_hex),
+                ) {
+                    if sl != SLOT_SKINTONE && WARDROBE_PROTECTED_SLOTS.contains(&sl) {
+                        dst.grooming.insert(sl, (it, vr));
+                    }
+                }
+            }
+        }
+        if let Some(map) = obj.get("piercings").and_then(|v| v.as_object()) {
+            for (k, v) in map {
+                if let (Some(sl), Some((it, vr))) = (
+                    parse_hex_u32(k),
+                    v.as_str().and_then(parse_pair_hex),
+                ) {
+                    if PIERCING_SLOTS.contains(&sl) {
+                        dst.piercings.insert(sl, (it, vr));
+                    }
+                }
+            }
+        }
+        if let Some(map) = obj.get("tattoos").and_then(|v| v.as_object()) {
+            for (k, v) in map {
+                if let (Some(it), Some((vr, sl))) = (
+                    parse_hex_u32(k),
+                    v.as_str().and_then(parse_pair_hex),
+                ) {
+                    if it != 0 {
+                        dst.tattoos
+                            .insert(it, (if vr != 0 { vr } else { BASE_VARIANT }, sl));
+                    }
+                }
+            }
+        }
+        if let Some(arr) = obj.get("removed_tattoos").and_then(|v| v.as_array()) {
+            for v in arr {
+                if let Some(it) = v.as_str().and_then(parse_hex_u32) {
+                    if it != 0 {
+                        dst.tattoos.remove(&it);
+                        dst.removed_tattoos.insert(it);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn save_disk_body_mods() {
+    let snapshot = DISK_BODY_MODS.lock().ok().map(|arr| arr.clone());
+    let Some(arr) = snapshot else {
+        return;
+    };
+    let json = serialize_disk_mods(&arr);
+    if json.is_empty() {
+        return;
+    }
+    let path = grooming_state_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, &json).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+        return;
+    }
+    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::write(&path, &json);
+}
+
+/// Loads `mods/body_studio/grooming_state.json` and merges each character's assigned
+/// `FacePreset.grooming` at plugin startup so Hair, Beard, Makeup, Nails, Piercings/Earrings,
+/// and Tattoos persist seamlessly across game restarts and save reloads.
+pub fn init_persistent_body_mods() {
+    let path = grooming_state_path();
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        let loaded = deserialize_disk_mods(&text);
+        if let Ok(mut disk) = DISK_BODY_MODS.lock() {
+            *disk = loaded;
+        }
+    }
+    reload_all_persistent_body_mods();
+    if let Ok(arr) = PERSISTENT_BODY_MODS.lock() {
+        let summary: Vec<String> = CharacterSlot::ALL
+            .iter()
+            .filter_map(|&s| {
+                let m = &arr[slot_idx(s)];
+                (!m.is_empty()).then(|| {
+                    format!(
+                        "{}(g={},p={},t={})",
+                        s.display_name(),
+                        m.grooming.len(),
+                        m.piercings.len(),
+                        m.tattoos.len()
+                    )
+                })
+            })
+            .collect();
+        if !summary.is_empty() {
+            tracing::info!(
+                "vi_body [persist]: loaded cross-reload appearance state: {}",
+                summary.join(", ")
+            );
+        }
+    }
+}
+
+/// Rebuilds `PERSISTENT_BODY_MODS[slot]` strictly from disk (`FacePreset.grooming` +
+/// `grooming_state.json`), dropping any transient in-session vanilla pieces from a prior save.
+pub fn reload_persistent_body_mods(slot: CharacterSlot) {
+    let face_grooming = state::assigned_face_grooming(slot);
+    let disk_snap = DISK_BODY_MODS
+        .lock()
+        .ok()
+        .map(|d| d[slot_idx(slot)].clone())
+        .unwrap_or_default();
+    let merged = merge_persisted_body_mods(&face_grooming, &disk_snap);
+    if let Ok(mut arr) = PERSISTENT_BODY_MODS.lock() {
+        arr[slot_idx(slot)] = merged;
+    }
+}
+
+pub fn reload_all_persistent_body_mods() {
+    for slot in CharacterSlot::ALL {
+        reload_persistent_body_mods(slot);
+    }
+}
+
+/// Syncs a newly saved `FacePreset.grooming` snapshot into `DISK_BODY_MODS` + `grooming_state.json`
+/// (preserving any body tattoos already tracked for `slot`).
+pub fn sync_face_preset_saved(slot: CharacterSlot, grooming: &BTreeMap<String, String>) {
+    if let Ok(mut disk) = DISK_BODY_MODS.lock() {
+        let d = &mut disk[slot_idx(slot)];
+        for (k, v) in grooming {
+            let Some(sl) = parse_hex_u32(k) else { continue };
+            if sl == 0 || sl == SLOT_SKINTONE {
+                continue;
+            }
+            let Some((it, vr)) = parse_pair_hex(v) else {
+                continue;
+            };
+            if it == 0 {
+                continue;
+            }
+            let var = if vr != 0 { vr } else { BASE_VARIANT };
+            if WARDROBE_PROTECTED_SLOTS.contains(&sl) {
+                d.grooming.insert(sl, (it, var));
+            } else if PIERCING_SLOTS.contains(&sl) {
+                d.piercings.insert(sl, (it, var));
+            } else {
+                d.removed_tattoos.remove(&it);
+                d.tattoos.insert(it, (var, sl));
+            }
+        }
+    }
+    reload_persistent_body_mods(slot);
+    save_disk_body_mods();
+}
+
+/// Returns `true` if `(item, variant, slot)` is a tattoo piece — checking both dynamically
+/// cataloged Body Studio tattoo zones AND the live `ItemDef` `TAG_VAL_TATTOO` (`0x43D7_60CB`)
+/// tag directly so tattoos already worn from a loaded savegame are detected even before Body
+/// Studio has been opened in the current session.
+fn is_tattoo_worn_piece_with(
+    item: u32,
+    variant: u32,
+    slot: u32,
+    known_items: &HashSet<u32>,
+    known_slots: &[u32],
+    has_tattoo_tag: impl Fn(u32, u32) -> bool,
+) -> bool {
+    if item == 0 {
+        return false;
+    }
+    known_items.contains(&item)
+        || (slot != 0 && known_slots.contains(&slot))
+        || has_tattoo_tag(item, variant)
+}
+
+fn known_tattoo_items_and_slots() -> (HashSet<u32>, Vec<u32>) {
+    let Ok(g) = STATE.try_lock() else {
+        return (HashSet::new(), Vec::new());
+    };
+    let Some(st) = g.as_ref() else {
+        return (HashSet::new(), Vec::new());
+    };
+    let mut items = HashSet::new();
+    for set in st.tattoo_zone_items.values() {
+        items.extend(set.iter().copied());
+    }
+    let mut slots = Vec::new();
+    for sls in st.tattoo_zone_slots.values() {
+        for &sl in sls {
+            if !slots.contains(&sl) {
+                slots.push(sl);
+            }
+        }
+    }
+    (items, slots)
+}
+
+fn item_has_tattoo_tag(item: u32, variant: u32) -> bool {
+    item_tag_values(item, variant, TAG_KEY_EXCLUSION).contains(&TAG_VAL_TATTOO)
+}
+
+fn resolve_persist_variant(item: u32, variant: u32) -> u32 {
+    if variant != 0 {
+        variant
+    } else {
+        resolve_valid_variant(item, 0).unwrap_or(BASE_VARIANT)
+    }
+}
+
+/// Re-captures `slot`'s persistent piercings & tattoos strictly from what `local_player_ped()` is
+/// currently wearing (used right after exiting a native Tattoo Parlor so native tattoo purchases
+/// or removals become the new truth, and persists updated tattoos to `grooming_state.json`).
+pub fn resync_persistent_body_mods_from_ped(slot: CharacterSlot) {
+    let worn = rva::local_player_ped()
+        .map(wardrobe_naked::worn_pieces)
+        .unwrap_or_default();
+    if worn.is_empty() {
+        return;
+    }
+    let (known_items, known_slots) = known_tattoo_items_and_slots();
+    let mut cur_piercings = HashMap::new();
+    let mut cur_tattoos = HashMap::new();
+    for p in &worn {
+        if p.item == 0 {
+            continue;
+        }
+        if PIERCING_SLOTS.contains(&p.slot) {
+            cur_piercings
+                .insert(p.slot, (p.item, resolve_persist_variant(p.item, p.variant)));
+        } else if is_tattoo_worn_piece_with(
+            p.item,
+            p.variant,
+            p.slot,
+            &known_items,
+            &known_slots,
+            item_has_tattoo_tag,
+        ) {
+            cur_tattoos
+                .insert(p.item, (resolve_persist_variant(p.item, p.variant), p.slot));
+        }
+    }
+    let mut disk_changed = false;
+    if let Ok(mut disk) = DISK_BODY_MODS.lock() {
+        let d = &mut disk[slot_idx(slot)];
+        if !d.tattoos.is_empty() || !d.removed_tattoos.is_empty() || !cur_tattoos.is_empty() {
+            d.tattoos = cur_tattoos.clone();
+            d.removed_tattoos.retain(|it| !cur_tattoos.contains_key(it));
+            disk_changed = true;
+        }
+        if !d.piercings.is_empty() {
+            for (&sl, &val) in &cur_piercings {
+                d.piercings.insert(sl, val);
+            }
+            disk_changed = true;
+        }
+    }
+    if let Ok(mut arr) = PERSISTENT_BODY_MODS.lock() {
+        let pm = &mut arr[slot_idx(slot)];
+        pm.piercings = cur_piercings;
+        pm.tattoos = cur_tattoos;
+        pm.removed_tattoos.clear();
+    }
+    if disk_changed {
+        save_disk_body_mods();
+    }
+}
+
+/// Adopts newly purchased/equipped native Salon / Barber / Manicure grooming (hair, hair color,
+/// beard, makeup, brows, lashes, nails) on Salon exit so native haircuts are never reverted to an
+/// older Body Studio or FacePreset look.
+pub fn adopt_salon_grooming_on_exit(slot: CharacterSlot) {
+    let worn = rva::local_player_ped()
+        .map(wardrobe_naked::worn_pieces)
+        .unwrap_or_default();
+    if worn.is_empty() {
+        return;
+    }
+    let mut cur_groom = HashMap::new();
+    for p in &worn {
+        if p.item != 0
+            && p.slot != SLOT_SKINTONE
+            && WARDROBE_PROTECTED_SLOTS.contains(&p.slot)
+        {
+            cur_groom.insert(p.slot, (p.item, resolve_persist_variant(p.item, p.variant)));
+        }
+    }
+    if cur_groom.is_empty() {
+        return;
+    }
+    let mut changed = false;
+    if let Ok(mut disk) = DISK_BODY_MODS.lock() {
+        let d = &mut disk[slot_idx(slot)];
+        for (&sl, &val) in &cur_groom {
+            if d.grooming.get(&sl) != Some(&val) {
+                d.grooming.insert(sl, val);
+                changed = true;
+            }
+        }
+        // Clear any previously tracked makeup/beard/nail slot the player removed at the Salon.
+        for (&sl, val) in d.grooming.iter_mut() {
+            if val.0 != 0 && !cur_groom.contains_key(&sl) && (MAKEUP_PRESET_SLOTS.contains(&sl) || matches!(sl, SLOT_BEARD | SLOT_BEARDCOLOR | SLOT_FINGERNAILS | SLOT_TOENAILS)) {
+                *val = (0, 0);
+                changed = true;
+            }
+        }
+    }
+    if let Ok(mut arr) = PERSISTENT_BODY_MODS.lock() {
+        let pm = &mut arr[slot_idx(slot)];
+        for (&sl, &val) in &cur_groom {
+            pm.grooming.insert(sl, val);
+        }
+    }
+    if changed {
+        save_disk_body_mods();
+    }
+}
+
+/// Adopts a newly purchased/equipped native Clothing Store earring (`SLOT_PIERCING_COMBO`) when
+/// exiting a Clothing Store if `player_ped` is wearing a non-empty earring that differs from the
+/// previously tracked one (never clears tracked earrings when the slot is empty).
+pub fn adopt_store_earring_on_exit(slot: CharacterSlot) {
+    let worn = rva::local_player_ped()
+        .map(wardrobe_naked::worn_pieces)
+        .unwrap_or_default();
+    if worn.is_empty() {
+        return;
+    }
+    if let Some(p) = worn
+        .iter()
+        .find(|p| p.slot == SLOT_PIERCING_COMBO && p.item != 0)
+    {
+        let val = (p.item, resolve_persist_variant(p.item, p.variant));
+        let mut changed = false;
+        if let Ok(mut arr) = PERSISTENT_BODY_MODS.lock() {
+            let entry = &mut arr[slot_idx(slot)];
+            let cur = entry.piercings.get(&SLOT_PIERCING_COMBO).copied();
+            if cur.is_some_and(|(it, _)| it != p.item) {
+                entry.piercings.insert(SLOT_PIERCING_COMBO, val);
+                entry.piercings.remove(&SLOT_PIERCING_EARLOBES);
+                changed = true;
+            }
+        }
+        if changed {
+            if let Ok(mut disk) = DISK_BODY_MODS.lock() {
+                let d = &mut disk[slot_idx(slot)];
+                d.piercings.insert(SLOT_PIERCING_COMBO, val);
+                d.piercings.remove(&SLOT_PIERCING_EARLOBES);
+            }
+            save_disk_body_mods();
+        }
+    }
+}
+
+/// Seeds `PERSISTENT_BODY_MODS[slot]` from a settled `player_ped`'s currently worn piercings and
+/// tattoos without overwriting any explicit Body Studio edits or removals.
+pub fn observe_player_body_mods(slot: CharacterSlot, cur_worn: &[WornPiece]) {
+    if cur_worn.is_empty() {
+        return;
+    }
+    let (known_items, known_slots) = known_tattoo_items_and_slots();
+    let mut found_piercings: Vec<(u32, u32, u32)> = Vec::new();
+    let mut found_tattoos: Vec<(u32, u32, u32)> = Vec::new();
+    for p in cur_worn {
+        if p.item == 0 {
+            continue;
+        }
+        if PIERCING_SLOTS.contains(&p.slot) {
+            found_piercings.push((p.slot, p.item, resolve_persist_variant(p.item, p.variant)));
+        } else if is_tattoo_worn_piece_with(
+            p.item,
+            p.variant,
+            p.slot,
+            &known_items,
+            &known_slots,
+            item_has_tattoo_tag,
+        ) {
+            found_tattoos.push((p.item, resolve_persist_variant(p.item, p.variant), p.slot));
+        }
+    }
+    if found_piercings.is_empty() && found_tattoos.is_empty() {
+        return;
+    }
+    if let Ok(mut arr) = PERSISTENT_BODY_MODS.lock() {
+        let entry = &mut arr[slot_idx(slot)];
+        for (sl, it, var) in found_piercings {
+            // Never overwrite an already-tracked slot (including explicit `(0, 0)` removal).
+            entry.piercings.entry(sl).or_insert((it, var));
+        }
+        for (it, var, sl) in found_tattoos {
+            if !entry.removed_tattoos.contains(&it) {
+                entry.tattoos.entry(it).or_insert((var, sl));
+            }
+        }
+    }
+}
+
+pub fn has_persistent_body_mods(slot: CharacterSlot) -> bool {
+    PERSISTENT_BODY_MODS
+        .try_lock()
+        .ok()
+        .is_some_and(|arr| !arr[slot_idx(slot)].is_empty())
+}
+
+/// Computes a deterministic signature of all worn clothing pieces (excluding piercings, tattoos,
+/// and `IsBodySlot == 1` grooming/body slots) so outfit switches can be distinguished cleanly from
+/// single-item earring previews inside a Clothing Store.
+pub fn clothing_outfit_sig(cur_worn: &[WornPiece]) -> u64 {
+    let mut sig: u64 = 0xCBF2_9CE4_8422_2325;
+    for p in cur_worn {
+        if p.item == 0
+            || PIERCING_SLOTS.contains(&p.slot)
+            || WARDROBE_PROTECTED_SLOTS.contains(&p.slot)
+            || p.slot == SLOT_SKINTONE
+            || wardrobe_naked::is_body_slot(p.slot)
+        {
+            continue;
+        }
+        sig ^= ((p.item as u64) << 32) | (p.slot as u64);
+        sig = sig.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    sig
+}
+
+fn build_persistent_body_mods_restore_steps_inner(
+    mods: &PersistentBodyMods,
+    cur_worn: &[WornPiece],
+    in_clothing_store: bool,
+    clothing_changed: bool,
+    is_body_slot_fn: impl Fn(u32) -> bool,
+    item_exists_fn: impl Fn(u32) -> bool,
+) -> Vec<Step> {
+    if cur_worn.is_empty() || mods.is_empty() {
+        return Vec::new();
+    }
+    // 1. Restore persisted Body Studio / FacePreset grooming (Hair, HairColor, Beard, BeardColor,
+    //    Makeup, Lips, Brows, Lashes, Nails, Teeth/Grills) across reloads and outfit switches.
+    let mut steps = build_wardrobe_groom_restore_steps_inner(
+        &mods.grooming,
+        cur_worn,
+        |sl| WARDROBE_PROTECTED_SLOTS.contains(&sl) && is_body_slot_fn(sl),
+        &item_exists_fn,
+    );
+    // 2. Inside a Clothing Store when the outfit itself did NOT change and the ped is currently
+    //    wearing a DIFFERENT non-empty Clothing Store earring (`SLOT_PIERCING_COMBO`), assume the
+    //    player is manually trying on / buying earrings in the store and don't fight them.
+    let skip_store_combo_earring = in_clothing_store
+        && !clothing_changed
+        && mods.piercings.get(&SLOT_PIERCING_COMBO).is_some_and(|&(want, _)| {
+            cur_worn
+                .iter()
+                .any(|p| p.slot == SLOT_PIERCING_COMBO && p.item != 0 && p.item != want)
+        });
+    let p_steps = build_wardrobe_groom_restore_steps_inner(
+        &mods.piercings,
+        cur_worn,
+        |sl| PIERCING_SLOTS.contains(&sl) && !(skip_store_combo_earring && sl == SLOT_PIERCING_COMBO),
+        &item_exists_fn,
+    );
+    for s in p_steps {
+        if !steps.iter().any(|e| e.item == s.item && e.add == s.add) {
+            steps.push(s);
+        }
+    }
+    // 3. Restore all persisted tattoos (head + body) and enforce explicit Body Studio removals.
+    append_explicit_item_sync_steps(
+        &mut steps,
+        &mods.removed_tattoos,
+        &mods.tattoos,
+        cur_worn,
+        &item_exists_fn,
+    );
+    steps
+}
+
+/// Computes atomic restore steps for Body Studio–applied (and FacePreset / pre-existing) grooming,
+/// piercings/earrings, and tattoos across game reloads, Store Wardrobes, Clothing Stores, and
+/// freeroam outfit switches.
+pub fn build_persistent_body_mods_restore_steps(
+    slot: CharacterSlot,
+    cur_worn: &[WornPiece],
+    in_clothing_store: bool,
+    clothing_changed: bool,
+) -> Vec<Step> {
+    let snapshot = PERSISTENT_BODY_MODS
+        .try_lock()
+        .ok()
+        .map(|arr| arr[slot_idx(slot)].clone());
+    let Some(mods) = snapshot else {
+        return Vec::new();
+    };
+    build_persistent_body_mods_restore_steps_inner(
+        &mods,
+        cur_worn,
+        in_clothing_store,
+        clothing_changed,
+        wardrobe_naked::is_body_slot,
+        wardrobe_naked::item_def_exists,
+    )
+}
+
 struct WardrobeGroomGuard {
     slot: CharacterSlot,
     /// Map of `slot_hash -> (item, variant)`. `item == 0` means explicitly cleared in Body Studio.
     pieces: HashMap<u32, (u32, u32)>,
+    /// Protected piercings & earrings across all 8 `PIERCING_SLOTS` (captured on Wardrobe open
+    /// and updated live on Body Studio edits so outfit switches never wipe them).
+    piercings: HashMap<u32, (u32, u32)>,
     /// Explicit Body Studio slot edits made during this Wardrobe session (including piercings,
     /// male body hair, and non-`IsBodySlot` slots) that must be applied to `player_ped` once
     /// Safehouse Wardrobe closes.
     dirty_edits: HashMap<u32, (u32, u32)>,
     /// Explicit item removals made in Body Studio during this Wardrobe session (e.g. removed tattoos).
     removed_items: HashSet<u32>,
-    /// Explicit multi-slot item additions made in Body Studio during this Wardrobe session (e.g. tattoos).
+    /// Protected / explicitly added multi-slot items (e.g. tattoos, captured on Wardrobe open
+    /// and updated live on Body Studio edits).
     added_items: HashMap<u32, (u32, u32)>,
 }
 
 struct PostWardrobePlayerSync {
     slot: CharacterSlot,
     pieces: HashMap<u32, (u32, u32)>,
+    piercings: HashMap<u32, (u32, u32)>,
     dirty_edits: HashMap<u32, (u32, u32)>,
     removed_items: HashSet<u32>,
     added_items: HashMap<u32, (u32, u32)>,
@@ -663,10 +1424,10 @@ struct PostWardrobePlayerSync {
 static WARDROBE_GROOM_GUARD: Mutex<Option<WardrobeGroomGuard>> = Mutex::new(None);
 static POST_WARDROBE_PLAYER_SYNC: Mutex<Option<PostWardrobePlayerSync>> = Mutex::new(None);
 
-/// Captures the active protagonist's `IsBodySlot == 1` grooming pieces when Safehouse Wardrobe
-/// opens so hovering/equipping clothing or saving outfits never reverts Hair, Beard, Makeup,
-/// Brows, Lashes, Nails, or Teeth/Grills on the onscreen preview ped while `player_ped` stays
-/// untouched for native `Save Outfit`.
+/// Captures the active protagonist's `IsBodySlot == 1` grooming pieces, all 8 piercing/earring
+/// slots, and all worn tattoos when Safehouse / Car / Store Wardrobe opens so hovering/equipping
+/// clothing or switching/saving outfits never reverts them on the onscreen preview ped while
+/// `player_ped` stays untouched for native `Save Outfit`.
 pub fn on_wardrobe_opened(slot: CharacterSlot) {
     let worn = rva::local_player_ped()
         .map(wardrobe_naked::worn_pieces)
@@ -674,20 +1435,69 @@ pub fn on_wardrobe_opened(slot: CharacterSlot) {
     if worn.is_empty() {
         return;
     }
+    let (known_tat_items, known_tat_slots) = known_tattoo_items_and_slots();
     let mut pieces = HashMap::new();
-    for p in &worn {
-        if p.item != 0
-            && p.slot != SLOT_SKINTONE
-            && WARDROBE_PROTECTED_SLOTS.contains(&p.slot)
-            && wardrobe_naked::is_body_slot(p.slot)
-        {
-            let var = if p.variant != 0 { p.variant } else { BASE_VARIANT };
-            pieces.insert(p.slot, (p.item, var));
-        }
-    }
+    let mut piercings = HashMap::new();
     let mut dirty_edits = HashMap::new();
     let mut removed_items = HashSet::new();
     let mut added_items = HashMap::new();
+
+    for p in &worn {
+        if p.item == 0 {
+            continue;
+        }
+        if p.slot != SLOT_SKINTONE
+            && WARDROBE_PROTECTED_SLOTS.contains(&p.slot)
+            && wardrobe_naked::is_body_slot(p.slot)
+        {
+            let var = resolve_persist_variant(p.item, p.variant);
+            pieces.insert(p.slot, (p.item, var));
+        } else if PIERCING_SLOTS.contains(&p.slot) {
+            let var = resolve_persist_variant(p.item, p.variant);
+            piercings.insert(p.slot, (p.item, var));
+        } else if is_tattoo_worn_piece_with(
+            p.item,
+            p.variant,
+            p.slot,
+            &known_tat_items,
+            &known_tat_slots,
+            item_has_tattoo_tag,
+        ) {
+            let var = resolve_persist_variant(p.item, p.variant);
+            added_items.insert(p.item, (var, p.slot));
+        }
+    }
+
+    // Merge with persistent per-character grooming, piercings & tattoos (respecting explicit Body
+    // Studio / FacePreset edits & removals, and ensuring pre-existing piercings/tattoos survive
+    // into Store/freeroam too).
+    if let Ok(mut arr) = PERSISTENT_BODY_MODS.lock() {
+        let pm = &mut arr[slot_idx(slot)];
+        for (&sl, &val) in &piercings {
+            pm.piercings.entry(sl).or_insert(val);
+        }
+        for (&it, &val) in &added_items {
+            if !pm.removed_tattoos.contains(&it) {
+                pm.tattoos.entry(it).or_insert(val);
+            }
+        }
+        for (&sl, &val) in &pm.grooming {
+            if sl != SLOT_SKINTONE && WARDROBE_PROTECTED_SLOTS.contains(&sl) {
+                pieces.insert(sl, val);
+            }
+        }
+        for (&sl, &val) in &pm.piercings {
+            piercings.insert(sl, val);
+        }
+        for &rem in &pm.removed_tattoos {
+            added_items.remove(&rem);
+            removed_items.insert(rem);
+        }
+        for (&it, &val) in &pm.tattoos {
+            added_items.insert(it, val);
+        }
+    }
+
     // If the player immediately re-opened Wardrobe before a prior post-Wardrobe player sync
     // finished committing, preserve those unapplied Body Studio edits cleanly.
     if let Ok(mut pg) = POST_WARDROBE_PLAYER_SYNC.lock() {
@@ -695,34 +1505,48 @@ pub fn on_wardrobe_opened(slot: CharacterSlot) {
             for (sl, val) in prev.pieces {
                 pieces.insert(sl, val);
             }
+            for (sl, val) in prev.piercings {
+                piercings.insert(sl, val);
+            }
             dirty_edits = prev.dirty_edits;
-            removed_items = prev.removed_items;
-            added_items = prev.added_items;
+            for rem in prev.removed_items {
+                added_items.remove(&rem);
+                removed_items.insert(rem);
+            }
+            for (it, val) in prev.added_items {
+                removed_items.remove(&it);
+                added_items.insert(it, val);
+            }
         }
     }
     let count = pieces.len();
+    let p_count = piercings.len();
+    let t_count = added_items.len();
     if let Ok(mut g) = WARDROBE_GROOM_GUARD.lock() {
         *g = Some(WardrobeGroomGuard {
             slot,
             pieces,
+            piercings,
             dirty_edits,
             removed_items,
             added_items,
         });
     }
     tracing::info!(
-        "vi_body [wardrobe_guard]: captured {count} protected grooming piece(s) for {}",
+        "vi_body [wardrobe_guard]: captured {count} grooming, {p_count} piercing, {t_count} tattoo piece(s) for {}",
         slot.display_name()
     );
 }
 
 /// Transfers the active Safehouse Wardrobe grooming guard into a bounded post-Wardrobe sync
 /// queue when Wardrobe closes so `player_ped` receives all committed Body Studio & protected
-/// grooming pieces in ONE clean atomic request after native Wardrobe shutdown completes.
+/// grooming, piercing, and tattoo pieces in ONE clean atomic request after native Wardrobe
+/// shutdown completes.
 pub fn on_wardrobe_closed(now_ms: u64) {
     let guard = WARDROBE_GROOM_GUARD.lock().ok().and_then(|mut g| g.take());
     if let Some(guard) = guard {
         if !guard.pieces.is_empty()
+            || !guard.piercings.is_empty()
             || !guard.dirty_edits.is_empty()
             || !guard.removed_items.is_empty()
             || !guard.added_items.is_empty()
@@ -731,11 +1555,12 @@ pub fn on_wardrobe_closed(now_ms: u64) {
                 *pg = Some(PostWardrobePlayerSync {
                     slot: guard.slot,
                     pieces: guard.pieces,
+                    piercings: guard.piercings,
                     dirty_edits: guard.dirty_edits,
                     removed_items: guard.removed_items,
                     added_items: guard.added_items,
-                    run_after_ms: now_ms.saturating_add(300),
-                    expires_ms: now_ms.saturating_add(8000),
+                    run_after_ms: now_ms.saturating_add(500),
+                    expires_ms: now_ms.saturating_add(25_000),
                     retries_left: 4,
                 });
             }
@@ -755,6 +1580,20 @@ pub fn has_pending_post_wardrobe_sync(slot: CharacterSlot, now_ms: u64) -> bool 
         .unwrap_or(false)
 }
 
+/// Returns `true` while a post-Wardrobe player sync is queued for `slot` (including during the
+/// initial 300 ms shutdown settle window before `run_after_ms`) so background persistence waits
+/// for the single atomic post-Wardrobe flush instead of racing it.
+pub fn is_post_wardrobe_sync_queued(slot: CharacterSlot, now_ms: u64) -> bool {
+    POST_WARDROBE_PLAYER_SYNC
+        .try_lock()
+        .ok()
+        .and_then(|g| {
+            g.as_ref()
+                .map(|p| p.slot == slot && p.retries_left > 0 && now_ms < p.expires_ms)
+        })
+        .unwrap_or(false)
+}
+
 pub fn mark_post_wardrobe_sync_attempted(slot: CharacterSlot, now_ms: u64) {
     if let Ok(mut g) = POST_WARDROBE_PLAYER_SYNC.lock() {
         if let Some(p) = g.as_mut().filter(|p| p.slot == slot) {
@@ -770,6 +1609,29 @@ pub fn mark_post_wardrobe_sync_attempted(slot: CharacterSlot, now_ms: u64) {
 fn clear_wardrobe_guard_items(slot: CharacterSlot, items: &HashSet<u32>) {
     if items.is_empty() {
         return;
+    }
+    let mut disk_dirty = false;
+    if let Ok(mut disk) = DISK_BODY_MODS.lock() {
+        let d = &mut disk[slot_idx(slot)];
+        for &it in items {
+            if it != 0 {
+                d.tattoos.remove(&it);
+                d.removed_tattoos.insert(it);
+                disk_dirty = true;
+            }
+        }
+    }
+    if let Ok(mut arr) = PERSISTENT_BODY_MODS.lock() {
+        let pm = &mut arr[slot_idx(slot)];
+        for &it in items {
+            if it != 0 {
+                pm.tattoos.remove(&it);
+                pm.removed_tattoos.insert(it);
+            }
+        }
+    }
+    if disk_dirty {
+        save_disk_body_mods();
     }
     if let Ok(mut g) = WARDROBE_GROOM_GUARD.lock() {
         if let Some(guard) = g.as_mut().filter(|guard| guard.slot == slot) {
@@ -794,6 +1656,65 @@ fn update_wardrobe_guard_after_edit(
     applied_pieces: &[(u32, u32, u32)],
     is_tattoo: bool,
 ) {
+    let apply_to_mods = |pm: &mut PersistentBodyMods| -> bool {
+        let mut changed = false;
+        if is_tattoo {
+            for &(it, vr, sl) in applied_pieces {
+                if it != 0 {
+                    let var = if vr != 0 { vr } else { BASE_VARIANT };
+                    pm.removed_tattoos.remove(&it);
+                    pm.tattoos.insert(it, (var, sl));
+                    changed = true;
+                }
+            }
+        } else {
+            for &sl in cleared_slots {
+                if sl == SLOT_SKINTONE {
+                    continue;
+                }
+                if PIERCING_SLOTS.contains(&sl) {
+                    pm.piercings.insert(sl, (0, 0));
+                    changed = true;
+                } else if WARDROBE_PROTECTED_SLOTS.contains(&sl) {
+                    pm.grooming.insert(sl, (0, 0));
+                    changed = true;
+                }
+            }
+            for &(it, vr, sl) in applied_pieces {
+                if sl == SLOT_SKINTONE {
+                    continue;
+                }
+                let val = if it == 0 {
+                    (0, 0)
+                } else {
+                    (it, if vr != 0 { vr } else { BASE_VARIANT })
+                };
+                if PIERCING_SLOTS.contains(&sl) {
+                    pm.piercings.insert(sl, val);
+                    changed = true;
+                } else if WARDROBE_PROTECTED_SLOTS.contains(&sl) {
+                    pm.grooming.insert(sl, val);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    };
+
+    // Persist explicit Body Studio grooming, piercing, and tattoo edits both to disk
+    // (`mods/body_studio/grooming_state.json`) and live session memory so they survive
+    // Wardrobe outfit switches AND full game restarts / save reloads!
+    let mut disk_dirty = false;
+    if let Ok(mut disk) = DISK_BODY_MODS.lock() {
+        disk_dirty = apply_to_mods(&mut disk[slot_idx(slot)]);
+    }
+    if let Ok(mut arr) = PERSISTENT_BODY_MODS.lock() {
+        let _ = apply_to_mods(&mut arr[slot_idx(slot)]);
+    }
+    if disk_dirty {
+        save_disk_body_mods();
+    }
+
     let Ok(mut g) = WARDROBE_GROOM_GUARD.lock() else {
         return;
     };
@@ -801,6 +1722,7 @@ fn update_wardrobe_guard_after_edit(
         *g = Some(WardrobeGroomGuard {
             slot,
             pieces: HashMap::new(),
+            piercings: HashMap::new(),
             dirty_edits: HashMap::new(),
             removed_items: HashSet::new(),
             added_items: HashMap::new(),
@@ -827,9 +1749,9 @@ fn update_wardrobe_guard_after_edit(
             continue;
         }
         guard.dirty_edits.insert(sl, (0, 0));
-        if (WARDROBE_PROTECTED_SLOTS.contains(&sl) || wardrobe_naked::is_body_slot(sl))
-            && sl != SLOT_PIERCING_COMBO
-        {
+        if PIERCING_SLOTS.contains(&sl) {
+            guard.piercings.insert(sl, (0, 0));
+        } else if WARDROBE_PROTECTED_SLOTS.contains(&sl) || wardrobe_naked::is_body_slot(sl) {
             guard.pieces.insert(sl, (0, 0));
         }
     }
@@ -843,9 +1765,9 @@ fn update_wardrobe_guard_after_edit(
             (it, if vr != 0 { vr } else { BASE_VARIANT })
         };
         guard.dirty_edits.insert(sl, val);
-        if sl != SLOT_PIERCING_COMBO
-            && (WARDROBE_PROTECTED_SLOTS.contains(&sl) || wardrobe_naked::is_body_slot(sl))
-        {
+        if PIERCING_SLOTS.contains(&sl) {
+            guard.piercings.insert(sl, val);
+        } else if WARDROBE_PROTECTED_SLOTS.contains(&sl) || wardrobe_naked::is_body_slot(sl) {
             guard.pieces.insert(sl, val);
         }
     }
@@ -864,7 +1786,7 @@ fn build_wardrobe_groom_restore_steps_inner(
     let mut need_companion_slots: Vec<u32> = Vec::new();
 
     for (&sl, &(want_item, want_var)) in protected {
-        if sl == SLOT_SKINTONE || sl == SLOT_PIERCING_COMBO || !is_body_slot_fn(sl) {
+        if sl == SLOT_SKINTONE || !is_body_slot_fn(sl) {
             continue;
         }
         if want_item == 0 {
@@ -939,9 +1861,9 @@ fn build_wardrobe_groom_restore_steps_inner(
     steps
 }
 
-/// Computes atomic `IsBodySlot == 1` grooming restore steps if the game's Wardrobe reverted any
-/// protected Hair/Beard/Makeup/Brows/Lashes/Nails/Teeth piece on `cur_worn` (used for the
-/// onscreen Wardrobe preview ped while Safehouse Wardrobe is open).
+/// Computes atomic grooming, piercing/earring, and tattoo restore steps if the game's Wardrobe
+/// reverted any protected piece on `cur_worn` (used for the onscreen Wardrobe preview ped while
+/// Safehouse / Car Wardrobe is open).
 pub fn build_wardrobe_groom_restore_steps(slot: CharacterSlot, cur_worn: &[WornPiece]) -> Vec<Step> {
     let snapshot = WARDROBE_GROOM_GUARD.try_lock().ok().and_then(|g| {
         g.as_ref()
@@ -949,12 +1871,13 @@ pub fn build_wardrobe_groom_restore_steps(slot: CharacterSlot, cur_worn: &[WornP
             .map(|guard| {
                 (
                     guard.pieces.clone(),
+                    guard.piercings.clone(),
                     guard.removed_items.clone(),
                     guard.added_items.clone(),
                 )
             })
     });
-    let Some((protected, removed_items, added_items)) = snapshot else {
+    let Some((protected, piercings, removed_items, added_items)) = snapshot else {
         return Vec::new();
     };
     let mut steps = build_wardrobe_groom_restore_steps_inner(
@@ -963,6 +1886,19 @@ pub fn build_wardrobe_groom_restore_steps(slot: CharacterSlot, cur_worn: &[WornP
         wardrobe_naked::is_body_slot,
         wardrobe_naked::item_def_exists,
     );
+    if !piercings.is_empty() {
+        let p_steps = build_wardrobe_groom_restore_steps_inner(
+            &piercings,
+            cur_worn,
+            |sl| PIERCING_SLOTS.contains(&sl),
+            wardrobe_naked::item_def_exists,
+        );
+        for s in p_steps {
+            if !steps.iter().any(|e| e.item == s.item && e.add == s.add) {
+                steps.push(s);
+            }
+        }
+    }
     append_explicit_item_sync_steps(
         &mut steps,
         &removed_items,
@@ -1014,6 +1950,7 @@ fn append_explicit_item_sync_steps(
 
 fn build_post_wardrobe_player_sync_steps_inner(
     pieces: &HashMap<u32, (u32, u32)>,
+    piercings: &HashMap<u32, (u32, u32)>,
     dirty_edits: &HashMap<u32, (u32, u32)>,
     removed_items: &HashSet<u32>,
     added_items: &HashMap<u32, (u32, u32)>,
@@ -1024,7 +1961,22 @@ fn build_post_wardrobe_player_sync_steps_inner(
     // 1. Restore all protected IsBodySlot == 1 grooming pieces.
     let mut steps =
         build_wardrobe_groom_restore_steps_inner(pieces, cur_worn, &is_body_slot_fn, &item_exists_fn);
-    // 2. Also apply any explicit Body Studio edits on non-IsBodySlot slots (e.g. Earrings/Piercings
+    // 2. Restore all protected & Body Studio–applied piercings/earrings (all 8 PIERCING_SLOTS,
+    //    including `SLOT_PIERCING_COMBO`).
+    if !piercings.is_empty() {
+        let extra_piercings = build_wardrobe_groom_restore_steps_inner(
+            piercings,
+            cur_worn,
+            |sl| PIERCING_SLOTS.contains(&sl),
+            &item_exists_fn,
+        );
+        for s in extra_piercings {
+            if !steps.iter().any(|e| e.item == s.item && e.add == s.add) {
+                steps.push(s);
+            }
+        }
+    }
+    // 3. Also apply any explicit Body Studio edits on non-IsBodySlot slots (e.g. Earrings/Piercings
     //    or Male Body Hair) made during this Wardrobe session.
     if !dirty_edits.is_empty() {
         let extra_dirty =
@@ -1035,7 +1987,7 @@ fn build_post_wardrobe_player_sync_steps_inner(
             }
         }
     }
-    // 3. Apply explicit item-level tattoo additions/removals from this Wardrobe session.
+    // 4. Apply protected & explicit item-level tattoo additions/removals.
     append_explicit_item_sync_steps(&mut steps, removed_items, added_items, cur_worn, &item_exists_fn);
     steps
 }
@@ -1064,16 +2016,18 @@ pub fn build_post_wardrobe_player_sync_steps(
         }
         Some((
             p.pieces.clone(),
+            p.piercings.clone(),
             p.dirty_edits.clone(),
             p.removed_items.clone(),
             p.added_items.clone(),
         ))
     });
-    let Some((pieces, dirty_edits, removed_items, added_items)) = snapshot else {
+    let Some((pieces, piercings, dirty_edits, removed_items, added_items)) = snapshot else {
         return Vec::new();
     };
     let steps = build_post_wardrobe_player_sync_steps_inner(
         &pieces,
+        &piercings,
         &dirty_edits,
         &removed_items,
         &added_items,
@@ -3584,14 +4538,22 @@ pub fn on_enter_body_tab(slot: CharacterSlot) {
         .map(wardrobe_naked::worn_pieces)
         .unwrap_or_default();
 
-    // If the Wardrobe grooming guard is active for this session, overlay protected pieces so
-    // tabbing back into Body Studio right after a native clothing wipe still displays the player's
-    // real Hair/Beard/Makeup/Nails instead of the reverted stock pieces.
+    // If the Wardrobe grooming guard is active for this session, overlay protected pieces,
+    // piercings/earrings, and tattoos so tabbing back into Body Studio right after a native
+    // clothing wipe still displays the player's real customizations instead of reverted stock.
     if let Ok(g) = WARDROBE_GROOM_GUARD.lock() {
         if let Some(guard) = g.as_ref().filter(|guard| guard.slot == slot) {
-            for (&sl, &(item, variant)) in &guard.pieces {
+            for (&sl, &(item, variant)) in guard.pieces.iter().chain(guard.piercings.iter()) {
                 worn.retain(|p| p.slot != sl);
                 if item != 0 {
+                    worn.push(WornPiece { item, variant, slot: sl });
+                }
+            }
+            for &rem in &guard.removed_items {
+                worn.retain(|p| p.item != rem);
+            }
+            for (&item, &(variant, sl)) in &guard.added_items {
+                if item != 0 && !worn.iter().any(|p| p.item == item) {
                     worn.push(WornPiece { item, variant, slot: sl });
                 }
             }
@@ -4079,11 +5041,12 @@ pub fn capture_current_face_grooming() -> BTreeMap<String, String> {
                 out.insert(sk_key, format!("{it:#010x}:{var:#010x}"));
             }
         }
-        // Also honor active Wardrobe grooming guard entries for face-grooming slots so saving a
-        // Face Preset right after a native clothing change never captures a wiped hair/beard/makeup.
+        // Also honor active Wardrobe grooming guard entries for face-grooming slots (including
+        // earrings/piercings and head tattoos) so saving a Face Preset right after a native
+        // clothing change never captures wiped grooming, piercings, or head tattoos.
         if let Ok(g) = WARDROBE_GROOM_GUARD.lock() {
             if let Some(guard) = g.as_ref().filter(|guard| guard.slot == slot) {
-                for (&sl, &(it, vr)) in &guard.pieces {
+                for (&sl, &(it, vr)) in guard.pieces.iter().chain(guard.piercings.iter()) {
                     if FACE_GROOMING_SLOTS.contains(&sl) && sl != SLOT_SKINTONE {
                         let k = format!("{sl:#010x}");
                         if it == 0 {
@@ -4092,6 +5055,22 @@ pub fn capture_current_face_grooming() -> BTreeMap<String, String> {
                             let var = if vr != 0 { vr } else { BASE_VARIANT };
                             out.insert(k, format!("{it:#010x}:{var:#010x}"));
                         }
+                    }
+                }
+                for &rem in &guard.removed_items {
+                    if head_tats.contains(&rem) {
+                        out.retain(|_, v| {
+                            v.split(':')
+                                .next()
+                                .and_then(parse_hex_u32)
+                                != Some(rem)
+                        });
+                    }
+                }
+                for (&it, &(vr, sl)) in &guard.added_items {
+                    if it != 0 && head_tats.contains(&it) && sl != 0 {
+                        let var = if vr != 0 { vr } else { BASE_VARIANT };
+                        out.insert(format!("{sl:#010x}"), format!("{it:#010x}:{var:#010x}"));
                     }
                 }
             }
@@ -4476,7 +5455,34 @@ pub fn tick(now_ms: u64) {
                 LAST_GROOM_APPLY_MS.store(now_ms, Ordering::Release);
             }
             if let Some(&(_, target_slot)) = targets.first() {
-                update_wardrobe_guard_after_edit(target_slot, WARDROBE_PROTECTED_SLOTS, &pieces, false);
+                let (known_tat_items, known_tat_slots) = known_tattoo_items_and_slots();
+                let mut non_tat_pieces: Vec<(u32, u32, u32)> = Vec::new();
+                let mut tat_pieces: Vec<(u32, u32, u32)> = Vec::new();
+                for &(it, var, sl) in &pieces {
+                    if is_tattoo_worn_piece_with(
+                        it,
+                        var,
+                        sl,
+                        &known_tat_items,
+                        &known_tat_slots,
+                        item_has_tattoo_tag,
+                    ) {
+                        tat_pieces.push((it, var, sl));
+                    } else {
+                        non_tat_pieces.push((it, var, sl));
+                    }
+                }
+                let mut cleared_slots: Vec<u32> = WARDROBE_PROTECTED_SLOTS.to_vec();
+                cleared_slots.extend_from_slice(PIERCING_SLOTS);
+                update_wardrobe_guard_after_edit(target_slot, &cleared_slots, &non_tat_pieces, false);
+                if face_only {
+                    clear_wardrobe_guard_items(target_slot, &head_tat_items);
+                } else {
+                    clear_wardrobe_guard_items(target_slot, &known_tat_items);
+                }
+                if !tat_pieces.is_empty() {
+                    update_wardrobe_guard_after_edit(target_slot, &[], &tat_pieces, true);
+                }
             }
             with_state(|st| {
                 sync_all_from_worn(st, &merged_worn, false);
@@ -5131,9 +6137,14 @@ mod tests {
         pieces.insert(SLOT_HAIR, (0x82D9_2BE1, BASE_VARIANT));
         pieces.insert(SLOT_BEARD, (0, 0));
 
+        let mut piercings = HashMap::new();
+        piercings.insert(SLOT_PIERCING_COMBO, (0x4F4A_1246, BASE_VARIANT));
+        piercings.insert(SLOT_PIERCING_NOSE, (0xAAAA_0001, BASE_VARIANT));
+
         let mut dirty_edits = HashMap::new();
         dirty_edits.insert(SLOT_HAIR, (0x82D9_2BE1, BASE_VARIANT));
         dirty_edits.insert(SLOT_BEARD, (0, 0));
+        dirty_edits.insert(SLOT_PIERCING_COMBO, (0x4F4A_1246, BASE_VARIANT));
         dirty_edits.insert(SLOT_PIERCING_NOSE, (0xAAAA_0001, BASE_VARIANT));
 
         let mut removed_items = HashSet::new();
@@ -5141,7 +6152,8 @@ mod tests {
         let mut added_items = HashMap::new();
         added_items.insert(0xCCCC_0003, (BASE_VARIANT, 0xDEAD_BEEF));
 
-        // Player ped stayed untouched during Wardrobe (still wears stock hair + beard + old tattoo).
+        // Player ped stayed untouched during Wardrobe (still wears stock hair + beard + old tattoo,
+        // and lost earrings/nose piercing on outfit switch).
         let cur_worn = vec![
             WornPiece { item: 0xC81A_2FCB, variant: BASE_VARIANT, slot: SLOT_HAIR },
             WornPiece { item: 0x1F9F_4954, variant: BASE_VARIANT, slot: SLOT_BEARD },
@@ -5150,19 +6162,167 @@ mod tests {
 
         let steps = build_post_wardrobe_player_sync_steps_inner(
             &pieces,
+            &piercings,
             &dirty_edits,
             &removed_items,
             &added_items,
             &cur_worn,
-            |sl| sl != SLOT_PIERCING_NOSE && sl != 0xDEAD_BEEF,
+            |sl| !PIERCING_SLOTS.contains(&sl) && sl != 0xDEAD_BEEF,
             |_| true,
         );
 
         assert!(steps.iter().any(|s| s.item == 0xC81A_2FCB && !s.add));
         assert!(steps.iter().any(|s| s.item == 0x82D9_2BE1 && s.add));
         assert!(steps.iter().any(|s| s.item == 0x1F9F_4954 && !s.add));
+        // Previously SLOT_PIERCING_COMBO (earrings) was silently dropped here!
+        assert!(steps.iter().any(|s| s.item == 0x4F4A_1246 && s.add));
         assert!(steps.iter().any(|s| s.item == 0xAAAA_0001 && s.add));
         assert!(steps.iter().any(|s| s.item == 0xBBBB_0002 && !s.add));
         assert!(steps.iter().any(|s| s.item == 0xCCCC_0003 && s.add));
+    }
+
+    #[test]
+    fn persistent_body_mods_restore_all_piercings_earrings_and_tattoos_after_outfit_switch() {
+        let mut mods = PersistentBodyMods::default();
+        mods.piercings.insert(SLOT_PIERCING_COMBO, (0x4F4A_1246, BASE_VARIANT));
+        mods.piercings.insert(SLOT_PIERCING_EARLOBES, (0, 0)); // explicitly cleared when combo earring chosen
+        mods.piercings.insert(SLOT_PIERCING_NOSE, (0xB31E_F9E1, BASE_VARIANT));
+        mods.piercings.insert(SLOT_PIERCING_LIP, (0x1A6C_4856, BASE_VARIANT));
+        mods.piercings.insert(SLOT_PIERCING_BROW_L, (0xF710_E223, BASE_VARIANT));
+        mods.tattoos.insert(0x7A70_0001, (BASE_VARIANT, 0x1111_0001));
+        mods.tattoos.insert(0x7A70_0002, (0x9999_0001, 0x1111_0002));
+        mods.removed_tattoos.insert(0x7A70_0099);
+
+        // Outfit switch at Store/Car/Safehouse Wardrobe wiped all tattoos & piercings and even
+        // left a stock outfit earring (`0x9999_EEEE`) + unwanted removed tattoo (`0x7A70_0099`).
+        let after_outfit_switch = vec![
+            WornPiece { item: 0x0001_0001, variant: BASE_VARIANT, slot: 0xB717_4333 }, // shirt
+            WornPiece { item: 0x9999_EEEE, variant: BASE_VARIANT, slot: SLOT_PIERCING_COMBO },
+            WornPiece { item: 0x7A70_0099, variant: BASE_VARIANT, slot: 0x1111_0003 },
+        ];
+
+        // Outfit switch inside Clothing Store (`clothing_changed == true`) restores everything.
+        let steps = build_persistent_body_mods_restore_steps_inner(
+            &mods,
+            &after_outfit_switch,
+            true,
+            true,
+            |_| true,
+            |_| true,
+        );
+        assert!(steps.iter().any(|s| s.item == 0x9999_EEEE && !s.add));
+        assert!(steps.iter().any(|s| s.item == 0x4F4A_1246 && s.add));
+        assert!(steps.iter().any(|s| s.item == 0xB31E_F9E1 && s.add));
+        assert!(steps.iter().any(|s| s.item == 0x1A6C_4856 && s.add));
+        assert!(steps.iter().any(|s| s.item == 0xF710_E223 && s.add));
+        assert!(steps.iter().any(|s| s.item == 0x7A70_0001 && s.add));
+        assert!(steps.iter().any(|s| s.item == 0x7A70_0002 && s.variant == 0x9999_0001 && s.add));
+        assert!(steps.iter().any(|s| s.item == 0x7A70_0099 && !s.add));
+
+        // Manual earring preview inside Clothing Store (`clothing_changed == false`, different
+        // non-empty earring worn): does NOT fight the user's earring preview, while still
+        // restoring missing parlor piercings & tattoos.
+        let store_earring_browse = build_persistent_body_mods_restore_steps_inner(
+            &mods,
+            &after_outfit_switch,
+            true,
+            false,
+            |_| true,
+            |_| true,
+        );
+        assert!(!store_earring_browse.iter().any(|s| s.item == 0x9999_EEEE));
+        assert!(!store_earring_browse.iter().any(|s| s.item == 0x4F4A_1246));
+        assert!(store_earring_browse.iter().any(|s| s.item == 0xB31E_F9E1 && s.add));
+        assert!(store_earring_browse.iter().any(|s| s.item == 0x7A70_0001 && s.add));
+
+        // If the Clothing Store wiped earrings completely (slot empty), still restores earrings
+        // even when `clothing_changed == false`.
+        let wiped_empty = vec![
+            WornPiece { item: 0x0001_0001, variant: BASE_VARIANT, slot: 0xB717_4333 },
+        ];
+        let restore_wiped = build_persistent_body_mods_restore_steps_inner(
+            &mods,
+            &wiped_empty,
+            true,
+            false,
+            |_| true,
+            |_| true,
+        );
+        assert!(restore_wiped.iter().any(|s| s.item == 0x4F4A_1246 && s.add));
+    }
+
+    #[test]
+    fn disk_grooming_state_round_trips_and_merges_with_face_preset_across_reloads() {
+        let mut arr: [PersistentBodyMods; 4] = std::array::from_fn(|_| PersistentBodyMods::default());
+        let j = &mut arr[slot_idx(CharacterSlot::Jason)];
+        j.grooming.insert(SLOT_HAIR, (0x4FB4_048F, BASE_VARIANT));
+        j.grooming.insert(SLOT_BEARD, (0, 0)); // explicitly clean-shaven in Body Studio
+        j.piercings.insert(SLOT_PIERCING_NOSE, (0xB31E_F9E1, BASE_VARIANT));
+        j.tattoos.insert(0x5E91_26DF, (BASE_VARIANT, 0x1292_6679)); // head tattoo
+        j.tattoos.insert(0x7A70_9001, (BASE_VARIANT, 0x2222_3333)); // body tattoo
+        j.removed_tattoos.insert(0x7A70_0099);
+
+        let json = serialize_disk_mods(&arr);
+        let parsed = deserialize_disk_mods(&json);
+        assert_eq!(parsed[slot_idx(CharacterSlot::Jason)], arr[slot_idx(CharacterSlot::Jason)]);
+
+        // FacePreset provides hair color, brows, old beard, old head tattoo, and skin tone.
+        let mut face_groom = BTreeMap::new();
+        face_groom.insert(format!("{SLOT_HAIR:#010x}"), format!("0xC81A2FCB:{BASE_VARIANT:#010x}"));
+        face_groom.insert(format!("{SLOT_HAIRCOLOR:#010x}"), format!("0x09002D44:{BASE_VARIANT:#010x}"));
+        face_groom.insert(format!("{SLOT_BEARD:#010x}"), format!("0x1F9F4954:{BASE_VARIANT:#010x}"));
+        face_groom.insert(format!("{SLOT_SKINTONE:#010x}"), format!("0x136482E0:{BASE_VARIANT:#010x}"));
+        face_groom.insert("0x11112222".to_owned(), format!("0x7A700099:{BASE_VARIANT:#010x}")); // removed in disk!
+
+        let merged = merge_persisted_body_mods(&face_groom, &parsed[slot_idx(CharacterSlot::Jason)]);
+        // Disk overrides FacePreset hair + explicit clean-shaven beard + explicit removed tattoo,
+        // while keeping FacePreset hair color and excluding SLOT_SKINTONE (handled separately).
+        assert_eq!(merged.grooming.get(&SLOT_HAIR), Some(&(0x4FB4_048F, BASE_VARIANT)));
+        assert_eq!(merged.grooming.get(&SLOT_HAIRCOLOR), Some(&(0x0900_2D44, BASE_VARIANT)));
+        assert_eq!(merged.grooming.get(&SLOT_BEARD), Some(&(0, 0)));
+        assert!(!merged.grooming.contains_key(&SLOT_SKINTONE));
+        assert_eq!(merged.piercings.get(&SLOT_PIERCING_NOSE), Some(&(0xB31E_F9E1, BASE_VARIANT)));
+        assert_eq!(merged.tattoos.get(&0x5E91_26DF), Some(&(BASE_VARIANT, 0x1292_6679)));
+        assert_eq!(merged.tattoos.get(&0x7A70_9001), Some(&(BASE_VARIANT, 0x2222_3333)));
+        assert!(!merged.tattoos.contains_key(&0x7A70_0099));
+        assert!(merged.removed_tattoos.contains(&0x7A70_0099));
+
+        // On save reload (fresh ped wearing vanilla hair/beard and zero piercings/tattoos):
+        let reloaded_ped = vec![
+            WornPiece { item: 0x6324_C736, variant: BASE_VARIANT, slot: SLOT_HAIR },
+            WornPiece { item: 0xCA00_E972, variant: BASE_VARIANT, slot: SLOT_HAIRCOLOR },
+            WornPiece { item: 0x8580_B9D6, variant: BASE_VARIANT, slot: SLOT_BEARD },
+            WornPiece { item: 0x7A70_0099, variant: BASE_VARIANT, slot: 0x1111_2222 },
+        ];
+        let steps = build_persistent_body_mods_restore_steps_inner(
+            &merged,
+            &reloaded_ped,
+            false,
+            false,
+            |sl| !PIERCING_SLOTS.contains(&sl),
+            |_| true,
+        );
+        assert!(steps.iter().any(|s| s.item == 0x6324_C736 && !s.add));
+        assert!(steps.iter().any(|s| s.item == 0x4FB4_048F && s.add));
+        assert!(steps.iter().any(|s| s.item == 0x0900_2D44 && s.add));
+        assert!(steps.iter().any(|s| s.item == 0x8580_B9D6 && !s.add));
+        assert!(steps.iter().any(|s| s.item == 0xB31E_F9E1 && s.add));
+        assert!(steps.iter().any(|s| s.item == 0x5E91_26DF && s.add));
+        assert!(steps.iter().any(|s| s.item == 0x7A70_9001 && s.add));
+        assert!(steps.iter().any(|s| s.item == 0x7A70_0099 && !s.add));
+    }
+
+    #[test]
+    fn tattoo_worn_piece_detection_works_with_or_without_catalog_loaded() {
+        let mut known_items = HashSet::new();
+        known_items.insert(0x1111_0001);
+        let known_slots = vec![0x2222_0002];
+
+        assert!(is_tattoo_worn_piece_with(0x1111_0001, BASE_VARIANT, 0x9999, &known_items, &known_slots, |_, _| false));
+        assert!(is_tattoo_worn_piece_with(0x3333_0003, BASE_VARIANT, 0x2222_0002, &known_items, &known_slots, |_, _| false));
+        // Even before Body Studio catalog loads (empty known_items/known_slots), live TAG_VAL_TATTOO detects it.
+        assert!(is_tattoo_worn_piece_with(0x4444_0004, BASE_VARIANT, 0x8888, &HashSet::new(), &[], |it, _| it == 0x4444_0004));
+        assert!(!is_tattoo_worn_piece_with(0x5555_0005, BASE_VARIANT, 0x8888, &known_items, &known_slots, |_, _| false));
+        assert!(!is_tattoo_worn_piece_with(0, BASE_VARIANT, 0x2222_0002, &known_items, &known_slots, |_, _| true));
     }
 }
