@@ -1877,99 +1877,110 @@ fn queue_lap_move_anim(st: &mut StripClubState, now_ms: u64) {
 }
 
 /// Scans real live male patrons inside the same club floor within `max_range` meters of `ppos`.
-fn scan_nearest_club_patron(
-    /// Finds the two existing female cage performers at Delights.
-    /// Assigns the nearest performer to dancer A and the next to dancer B.
-    fn scan_delights_cage_dancers(
-        player: usize,
-        player_pos: Vec3,
-    ) -> [usize; 2] {
-        let club_int = get_interior_at_coords(player_pos);
-        if club_int == 0 {
-            return [0; 2];
+/// Finds the two existing female cage performers at Delights.
+/// Assigns the nearest performer to dancer A and the next to dancer B.
+fn scan_delights_cage_dancers(
+    player: usize,
+    player_pos: Vec3,
+) -> [usize; 2] {
+    let club_int = get_interior_at_coords(player_pos);
+    if club_int == 0 {
+        return [0; 2];
+    }
+
+    let companion = crate::bootycall::active_companion_ped().unwrap_or(0);
+    let mut candidates: Vec<(f32, usize, Vec3)> = Vec::new();
+
+    for_each_live_ped(player, |ped, pos, _| {
+        if ped == player
+            || ped == companion
+            || is_ped_dead_or_dying(ped)
+            || is_ped_male_human(ped)
+            || is_lucia_ped(ped)
+            || ped_current_vehicle(ped).is_some()
+        {
+            return;
         }
 
-        let companion = crate::bootycall::active_companion_ped().unwrap_or(0);
-        let mut candidates: Vec<(f32, usize, Vec3)> = Vec::new();
+        if get_interior_at_coords(pos) != club_int {
+            return;
+        }
+
+        let dist = pos.dist_2d(DELIGHTS_CAGE_CENTER);
+
+        if dist > DELIGHTS_CAGE_PROMPT_RADIUS_M
+            || (pos.z - DELIGHTS_CAGE_CENTER.z).abs() > 1.6
+        {
+            return;
+        }
+
+        candidates.push((dist, ped, pos));
+    });
+
+    candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut result = [0usize; 2];
+
+    for (idx, (_, ped, pos)) in candidates.into_iter().take(2).enumerate() {
+        result[idx] = ped;
+
+        tracing::info!(
+            "intimacy[club-cage]: found performer {} ped={:#x} at ({:.2},{:.2},{:.2})",
+            if idx == 0 { "A" } else { "B" },
+            ped,
+            pos.x,
+            pos.y,
+            pos.z
+        );
+    }
+
+    result
+}
+
+    /// Scans real live male patrons inside the same club floor within `max_range` meters of `ppos`.
+    fn scan_nearest_club_patron(
+        player: usize,
+        ppos: Vec3,
+        declined: &[(usize, u64)],
+        now_ms: u64,
+        max_range: f32,
+    ) -> Option<(usize, Vec3, f32)> {
+        let mut best: Option<(usize, Vec3, f32)> = None;
 
         for_each_live_ped(player, |ped, pos, _| {
-            if ped == player
-                || ped == companion
-                || is_ped_dead_or_dying(ped)
-                || is_ped_male_human(ped)
-                || is_lucia_ped(ped)
-                || ped_current_vehicle(ped).is_some()
-            {
+            if is_ped_dead_or_dying(ped) {
                 return;
             }
 
-            if get_interior_at_coords(pos) != club_int {
+            if ped_current_vehicle(ped).is_some() {
                 return;
             }
 
-            let dist = pos.dist_2d(DELIGHTS_CAGE_CENTER);
-
-            if dist > DELIGHTS_CAGE_PROMPT_RADIUS_M
-                || (pos.z - DELIGHTS_CAGE_CENTER.z).abs() > 1.6
-            {
+            if (pos.z - ppos.z).abs() > 1.8 {
                 return;
             }
 
-            candidates.push((dist, ped, pos));
+            let d = ppos.dist_2d(pos);
+
+            if d > max_range || d < 0.35 {
+                return;
+            }
+
+            if declined.iter().any(|&(p, until)| p == ped && now_ms < until) {
+                return;
+            }
+
+            if !is_ped_male_human(ped) {
+                return;
+            }
+
+            if best.is_none_or(|(_, _, bd)| d < bd) {
+                best = Some((ped, pos, d));
+            }
         });
 
-        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-        let mut result = [0usize; 2];
-
-        for (idx, (_, ped, pos)) in candidates.into_iter().take(2).enumerate() {
-            result[idx] = ped;
-
-            tracing::info!(
-                "intimacy[club-cage]: found performer {} ped={:#x} at ({:.2},{:.2},{:.2})",
-                if idx == 0 { "A" } else { "B" },
-                ped,
-                pos.x,
-                pos.y,
-                pos.z
-            );
-        }
-
-        result
+        best
     } //end of Finds the two existing female cage performers at Delights. Assigns the nearest performer to dancer A and the next to dancer B.
-    player: usize,
-    ppos: Vec3,
-    declined: &[(usize, u64)],
-    now_ms: u64,
-    max_range: f32,
-) -> Option<(usize, Vec3, f32)> {
-    let mut best: Option<(usize, Vec3, f32)> = None;
-    for_each_live_ped(player, |ped, pos, _| {
-        if is_ped_dead_or_dying(ped) {
-            return;
-        }
-        if ped_current_vehicle(ped).is_some() {
-            return;
-        }
-        if (pos.z - ppos.z).abs() > 1.8 {
-            return;
-        }
-        let d = ppos.dist_2d(pos);
-        if d > max_range || d < 0.35 {
-            return;
-        }
-        if declined.iter().any(|&(p, until)| p == ped && now_ms < until) {
-            return;
-        }
-        if !is_ped_male_human(ped) {
-            return;
-        }
-        if best.is_none_or(|(_, _, bd)| d < bd) {
-            best = Some((ped, pos, d));
-        }
-    });
-    best
-}
 
 fn release_crowd_inner(st: &mut StripClubState) {
     for c in st.crowd.drain(..) {
@@ -3190,17 +3201,18 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                             HAS_SCRIPT_WORK.store(true, Ordering::Release);
                         }
                     }
-
-                    set_desired_prompts(
-                        &mut st,
-                        Some(if st.delights_cage_active {
+                        let cage_prompt = if st.delights_cage_active {
                             "Next Cage Dance"
                         } else {
                             "Start Cage Show"
-                        }),
-                        None,
-                        Some("Clock Out"),
-                    );
+                        };
+
+                        set_desired_prompts(
+                            &mut st,
+                            Some(cage_prompt),
+                            None,
+                            Some("Clock Out"),
+                        );
 
                 // NINE1NINE Stage Dance Prompt
                 } else if venue.id == "nine1nine" && near_nine1nine_stage_ground {
@@ -4602,8 +4614,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         || st.phase == ClubPhase::OfferModal
         || st.screen_faded_by_us
         || st.pending_force_fade_in
-        || st.booth_fade_stage != BoothFadeStage::Done;
-        || st.delights_cage_anim_pending
+        || st.booth_fade_stage != BoothFadeStage::Done
+        || st.delights_cage_anim_pending; //delights cage anim
     HAS_SCRIPT_WORK.store(still_busy, Ordering::Release);
 }
 
