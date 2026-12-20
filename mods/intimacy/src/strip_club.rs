@@ -335,6 +335,25 @@ const NINE1NINE_STAGE_DANCE_POS: Vec3 = Vec3::new(-679.38, 497.18, 5.74);
 const NINE1NINE_STAGE_DANCE_YAW_RAD: f32 = -0.79761547;
 const NINE1NINE_STAGE_PROMPT_RADIUS_M: f32 = 4.95; //detection radius for dance prompt on sky platform
 
+// Delights Cabaret cage dance detection
+const DELIGHTS_CAGE_CENTER: Vec3 = Vec3::new(-6369.87, 3587.58, 8.03);
+const DELIGHTS_CAGE_PROMPT_RADIUS_M: f32 = 4.25;
+
+// Delights Cabaret cage performers
+const DELIGHTS_CAGE_DANCER_A_DICT: &str =
+    "scripted@businesses@strip_club@delights@cage_dancers@dancer_a";
+
+const DELIGHTS_CAGE_DANCER_B_DICT: &str =
+    "scripted@businesses@strip_club@delights@cage_dancers@dancer_b";
+
+// Shared looping poses present in both dancer dictionaries.
+// Initial test: A -> B -> C -> repeat.
+const DELIGHTS_CAGE_MOVE_CLIPS: &[&str] = &[
+    "pose_a_idle_v1_ped_00",
+    "pose_b_idle_v1_ped_00",
+    "pose_c_idle_v1_ped_00",
+];
+
 /// Verified `anm_paper` (`data.rpf@0xb07000`, `fxlists.rpf` row 30) 3D flying dollar-bill PTFX!
 /// Uses the game's real 3D cash-bill debris meshes (`ptfx_model_debris_paper_cash_01..04`).
 pub const PTFX_ASSET_ANM_PAPER: u32 = 0x2F7E_8980; // joaat("anm_paper")
@@ -650,6 +669,13 @@ struct StripClubState {
     crowd: Vec<CrowdPatron>,
     last_crowd_log_count: usize,
     pending_stop_crowd: Vec<(usize, u32, u32)>,
+    
+    // Delights Cabaret cage performers
+    delights_cage_peds: [usize; 2],
+    delights_cage_active: bool,
+    delights_cage_move_idx: usize,
+    delights_cage_active_move_idx: Option<usize>,
+    delights_cage_anim_pending: bool,
 
     // Nearby floor patron & active VIP customer
     nearby_patron: Option<(usize, Vec3, f32)>,
@@ -805,6 +831,12 @@ impl StripClubState {
             logged_first_ptfx: false,
             last_stage_sweep_ms: 0,
             last_trespass_refresh_ms: 0,
+            //Delights Cage Dance
+            delights_cage_peds: [0; 2],
+            delights_cage_active: false,
+            delights_cage_move_idx: 0,
+            delights_cage_active_move_idx: None,
+            delights_cage_anim_pending: false,
         }
     }
 }
@@ -1063,6 +1095,13 @@ unsafe fn clear_stage_strippers_and_block_locked(
         let dist = pos.dist_2d(ppos);
         // 44 m covers the full interior from the front door (-698, 1194) to the far main stage (-676, 1222).
         if dist > 44.0 || get_interior_at_coords(pos) != club_int {
+            return;
+        }
+        // Preserve Delights' native cage performers.
+        // They must not be dismissed by the normal raised-stage stripper sweep.
+        if venue.id == "delights_cabaret"
+            && pos.dist_2d(DELIGHTS_CAGE_CENTER) <= DELIGHTS_CAGE_PROMPT_RADIUS_M
+        {
             return;
         }
         let cz_hash = ped_cz_staff_roster_hash_native(ped).unwrap_or(0);
@@ -1839,6 +1878,65 @@ fn queue_lap_move_anim(st: &mut StripClubState, now_ms: u64) {
 
 /// Scans real live male patrons inside the same club floor within `max_range` meters of `ppos`.
 fn scan_nearest_club_patron(
+    /// Finds the two existing female cage performers at Delights.
+    /// Assigns the nearest performer to dancer A and the next to dancer B.
+    fn scan_delights_cage_dancers(
+        player: usize,
+        player_pos: Vec3,
+    ) -> [usize; 2] {
+        let club_int = get_interior_at_coords(player_pos);
+        if club_int == 0 {
+            return [0; 2];
+        }
+
+        let companion = crate::bootycall::active_companion_ped().unwrap_or(0);
+        let mut candidates: Vec<(f32, usize, Vec3)> = Vec::new();
+
+        for_each_live_ped(player, |ped, pos, _| {
+            if ped == player
+                || ped == companion
+                || is_ped_dead_or_dying(ped)
+                || is_ped_male_human(ped)
+                || is_lucia_ped(ped)
+                || ped_current_vehicle(ped).is_some()
+            {
+                return;
+            }
+
+            if get_interior_at_coords(pos) != club_int {
+                return;
+            }
+
+            let dist = pos.dist_2d(DELIGHTS_CAGE_CENTER);
+
+            if dist > DELIGHTS_CAGE_PROMPT_RADIUS_M
+                || (pos.z - DELIGHTS_CAGE_CENTER.z).abs() > 1.6
+            {
+                return;
+            }
+
+            candidates.push((dist, ped, pos));
+        });
+
+        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut result = [0usize; 2];
+
+        for (idx, (_, ped, pos)) in candidates.into_iter().take(2).enumerate() {
+            result[idx] = ped;
+
+            tracing::info!(
+                "intimacy[club-cage]: found performer {} ped={:#x} at ({:.2},{:.2},{:.2})",
+                if idx == 0 { "A" } else { "B" },
+                ped,
+                pos.x,
+                pos.y,
+                pos.z
+            );
+        }
+
+        result
+    } //end of Finds the two existing female cage performers at Delights. Assigns the nearest performer to dancer A and the next to dancer B.
     player: usize,
     ppos: Vec3,
     declined: &[(usize, u64)],
@@ -2970,6 +3068,11 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
     && ppos.z < NINE1NINE_STAGE_DANCE_POS.z
     && ppos.dist_2d(NINE1NINE_STAGE_DANCE_POS)
         <= NINE1NINE_STAGE_PROMPT_RADIUS_M;
+        
+    let near_delights_cage =
+    venue.id == "delights_cabaret"
+    && ppos.dist_2d(DELIGHTS_CAGE_CENTER)
+        <= DELIGHTS_CAGE_PROMPT_RADIUS_M;
 
     // 4) Club Shift State Machine
     match st.phase {
@@ -3043,8 +3146,64 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                 clock_out_inner(&mut st, Some(player), "player clocked out", true, now);
                 return;
             }
-            // NINE1NINE Stage Dance Prompt
-            if venue.id == "nine1nine" && near_nine1nine_stage_ground {
+
+                // Delights Cabaret Cage Dance Prompt
+                if near_delights_cage {
+                    // Detect whether the previously captured performers still exist.
+                    let performers_live = st.delights_cage_peds.iter().all(|&ped| {
+                        ped != 0 && is_ped_live(ped) && !is_ped_dead_or_dying(ped)
+                    });
+
+                    if st.delights_cage_active && !performers_live {
+                        st.delights_cage_active = false;
+                        st.delights_cage_peds = [0; 2];
+                        st.delights_cage_active_move_idx = None;
+                        st.delights_cage_anim_pending = false;
+                    }
+
+                    if p_primary {
+                        if st.delights_cage_active {
+                            // Advance both performers to the next shared pose.
+                            st.delights_cage_move_idx =
+                                (st.delights_cage_move_idx + 1)
+                                    % DELIGHTS_CAGE_MOVE_CLIPS.len();
+                        } else {
+                            // Find the two existing cage performers.
+                            let performers = scan_delights_cage_dancers(player, ppos);
+
+                            if performers[0] == 0 || performers[1] == 0 {
+                                undress::request_toast(
+                                    "DELIGHTS CAGE",
+                                    "Could not find both cage performers.",
+                                    3.0,
+                                );
+                            } else {
+                                st.delights_cage_peds = performers;
+                                st.delights_cage_move_idx = 0;
+                                st.delights_cage_active_move_idx = None;
+                                st.delights_cage_active = true;
+                            }
+                        }
+
+                        if st.delights_cage_active {
+                            st.delights_cage_anim_pending = true;
+                            HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                        }
+                    }
+
+                    set_desired_prompts(
+                        &mut st,
+                        Some(if st.delights_cage_active {
+                            "Next Cage Dance"
+                        } else {
+                            "Start Cage Show"
+                        }),
+                        None,
+                        Some("Clock Out"),
+                    );
+
+                // NINE1NINE Stage Dance Prompt
+                } else if venue.id == "nine1nine" && near_nine1nine_stage_ground {
                 if p_primary
                     && st.pre_stage_return.is_none()
                     && st.pre_booth_return.is_none()
@@ -3410,6 +3569,142 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
         }
     }
+    // Delights Cabaret: stream and play the two cage performers' native clips.
+    // Runs on the script thread. The player is never moved or position-locked.
+    if st.delights_cage_anim_pending && st.delights_cage_active {
+        let [ped_a, ped_b] = st.delights_cage_peds;
+
+        if !is_ped_live(ped_a)
+            || is_ped_dead_or_dying(ped_a)
+            || !is_ped_live(ped_b)
+            || is_ped_dead_or_dying(ped_b)
+        {
+            tracing::warn!(
+                "intimacy[club-cage]: performer ped lost; cancelling pending animation"
+            );
+
+            st.delights_cage_peds = [0; 2];
+            st.delights_cage_active = false;
+            st.delights_cage_anim_pending = false;
+            st.delights_cage_active_move_idx = None;
+        } else {
+            let dict_a = joaat32(DELIGHTS_CAGE_DANCER_A_DICT);
+            let dict_b = joaat32(DELIGHTS_CAGE_DANCER_B_DICT);
+
+            let exists_a = unsafe { does_anim_dict_exist_locked(dict_a) };
+            let exists_b = unsafe { does_anim_dict_exist_locked(dict_b) };
+
+            if !exists_a || !exists_b {
+                tracing::warn!(
+                    "intimacy[club-cage]: animation dictionary missing (A={} B={})",
+                    exists_a,
+                    exists_b
+                );
+
+                st.delights_cage_anim_pending = false;
+                st.delights_cage_active = false;
+            } else {
+                let loaded_a = unsafe { has_anim_dict_loaded_locked(dict_a) };
+                let loaded_b = unsafe { has_anim_dict_loaded_locked(dict_b) };
+
+                if !loaded_a {
+                    unsafe { request_anim_dict_locked(dict_a) };
+                }
+
+                if !loaded_b {
+                    unsafe { request_anim_dict_locked(dict_b) };
+                }
+
+                if loaded_a && loaded_b {
+                    // Stop the previous pose on both performers before changing.
+                    if let Some(old_idx) = st.delights_cage_active_move_idx {
+                        let old_clip =
+                            joaat32(DELIGHTS_CAGE_MOVE_CLIPS[old_idx]);
+
+                        unsafe {
+                            let _ = stop_anim_task_locked(
+                                ped_a, dict_a, old_clip, -4.0
+                            );
+
+                            let _ = stop_anim_task_locked(
+                                ped_b, dict_b, old_clip, -4.0
+                            );
+                        }
+                    }
+
+                    let move_idx =
+                        st.delights_cage_move_idx % DELIGHTS_CAGE_MOVE_CLIPS.len();
+
+                    let clip_name = DELIGHTS_CAGE_MOVE_CLIPS[move_idx];
+                    let clip_hash = joaat32(clip_name);
+
+                    // Loop both dancers independently using their respective dictionaries.
+                    let ok_a = unsafe {
+                        task_scripted_anim_locked(
+                            ped_a,
+                            dict_a,
+                            clip_hash,
+                            -1,
+                            1,
+                            0,
+                            0.28,
+                            0.35,
+                        )
+                    }.is_some();
+
+                    let ok_b = unsafe {
+                        task_scripted_anim_locked(
+                            ped_b,
+                            dict_b,
+                            clip_hash,
+                            -1,
+                            1,
+                            0,
+                            0.28,
+                            0.35,
+                        )
+                    }.is_some();
+
+                    if ok_a && ok_b {
+                        st.delights_cage_active_move_idx = Some(move_idx);
+                        st.delights_cage_anim_pending = false;
+
+                        tracing::info!(
+                            "intimacy[club-cage]: playing '{}' on performer A={:#x} and B={:#x}",
+                            clip_name,
+                            ped_a,
+                            ped_b
+                        );
+                    } else {
+                        // Avoid leaving only one performer running the new pose.
+                        if ok_a {
+                            unsafe {
+                                let _ = stop_anim_task_locked(
+                                    ped_a, dict_a, clip_hash, -4.0
+                                );
+                            }
+                        }
+
+                        if ok_b {
+                            unsafe {
+                                let _ = stop_anim_task_locked(
+                                    ped_b, dict_b, clip_hash, -4.0
+                                );
+                            }
+                        }
+
+                        st.delights_cage_anim_pending = false;
+
+                        tracing::warn!(
+                            "intimacy[club-cage]: scripted animation dispatch failed (A={} B={})",
+                            ok_a,
+                            ok_b
+                        );
+                    }
+                }
+            }
+        }
+    } // End of cage native
 
     // 1) Sync native `CUiPrompt` slots [6..9] when owned by `strip_club`, OR clear them on
     // ownership release / protagonist switch to Jason so `[Y] Clock In at Jack of Hearts` never sticks.
@@ -4308,6 +4603,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         || st.screen_faded_by_us
         || st.pending_force_fade_in
         || st.booth_fade_stage != BoothFadeStage::Done;
+        || st.delights_cage_anim_pending
     HAS_SCRIPT_WORK.store(still_busy, Ordering::Release);
 }
 
