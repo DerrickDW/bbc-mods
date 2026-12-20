@@ -346,8 +346,144 @@ const DELIGHTS_CAGE_DANCER_A_DICT: &str =
 const DELIGHTS_CAGE_DANCER_B_DICT: &str =
     "scripted@businesses@strip_club@delights@cage_dancers@dancer_b";
 
-// Shared looping poses present in both dancer dictionaries.
-// Initial test: A -> B -> C -> repeat.
+#[derive(Clone, Copy)]
+struct CageDanceClip {
+    name: &'static str,
+    duration_ms: u64,
+    looping: bool,
+    end_only: bool,
+}
+
+// Complete native dancer_a dictionary: 70 ped_00 clips.
+const DELIGHTS_CAGE_DANCER_A_CLIPS: &[CageDanceClip] = &[
+    CageDanceClip { name: "alt_enter_base_ped_00", duration_ms: 4967, looping: false, end_only: false },
+    CageDanceClip { name: "alt_trans_pose_a_ped_00", duration_ms: 8600, looping: false, end_only: false },
+    CageDanceClip { name: "alt_trans_pose_b_ped_00", duration_ms: 13467, looping: false, end_only: false },
+    CageDanceClip { name: "pose_a_base_ped_00", duration_ms: 3400, looping: false, end_only: false },
+    CageDanceClip { name: "pose_a_idle_v1_ped_00", duration_ms: 10400, looping: true, end_only: false },
+    CageDanceClip { name: "pose_a_idle_v2_ped_00", duration_ms: 7167, looping: true, end_only: false },
+    CageDanceClip { name: "pose_a_idle_v3_ped_00", duration_ms: 5267, looping: true, end_only: false },
+    CageDanceClip { name: "pose_a_idle_v4_ped_00", duration_ms: 4067, looping: true, end_only: false },
+    CageDanceClip { name: "pose_a_idle_v5_ped_00", duration_ms: 6200, looping: true, end_only: false },
+    CageDanceClip { name: "pose_a_idle_v6_ped_00", duration_ms: 7133, looping: true, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_a_money_01_ped_00", duration_ms: 10200, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_a_money_02_ped_00", duration_ms: 6733, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_a_money_03_ped_00", duration_ms: 7467, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_a_money_04_ped_00", duration_ms: 8433, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_a_money_05_ped_00", duration_ms: 8667, looping: false, end_only: false },
+    CageDanceClip { name: "pose_a_top_down_ped_00", duration_ms: 2433, looping: false, end_only: false },
+    CageDanceClip { name: "pose_a_top_up_ped_00", duration_ms: 2633, looping: false, end_only: false },
+    CageDanceClip { name: "trans_a_to_b_ped_00", duration_ms: 8333, looping: false, end_only: false },
+    CageDanceClip { name: "pose_b_base_ped_00", duration_ms: 3933, looping: false, end_only: false },
+    CageDanceClip { name: "pose_b_idle_v1_ped_00", duration_ms: 6867, looping: true, end_only: false },
+    CageDanceClip { name: "pose_b_idle_v2_ped_00", duration_ms: 8167, looping: true, end_only: false },
+    CageDanceClip { name: "pose_b_idle_v3_ped_00", duration_ms: 9500, looping: true, end_only: false },
+    CageDanceClip { name: "pose_b_idle_v4_ped_00", duration_ms: 4800, looping: true, end_only: false },
+    CageDanceClip { name: "pose_b_idle_v5_ped_00", duration_ms: 7133, looping: true, end_only: false },
+    CageDanceClip { name: "pose_b_idle_v6_ped_00", duration_ms: 9033, looping: true, end_only: false },
+    CageDanceClip { name: "pose_b_idle_v7_ped_00", duration_ms: 4267, looping: true, end_only: false },
+    CageDanceClip { name: "pose_b_idle_v8_ped_00", duration_ms: 6767, looping: true, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_b_money_01_ped_00", duration_ms: 6233, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_b_money_02_ped_00", duration_ms: 8967, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_b_money_03_ped_00", duration_ms: 8033, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_b_money_04_ped_00", duration_ms: 7400, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_b_money_05_ped_00", duration_ms: 9733, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_b_money_06_ped_00", duration_ms: 10400, looping: false, end_only: false },
+    CageDanceClip { name: "pose_b_top_down_ped_00", duration_ms: 5867, looping: false, end_only: false },
+    CageDanceClip { name: "trans_b_to_c_ped_00", duration_ms: 7167, looping: false, end_only: false },
+    CageDanceClip { name: "pose_c_base_ped_00", duration_ms: 4300, looping: false, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v1_ped_00", duration_ms: 10833, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v2_ped_00", duration_ms: 11767, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v3_ped_00", duration_ms: 4500, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v4_ped_00", duration_ms: 7667, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v5_ped_00", duration_ms: 8333, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v6_ped_00", duration_ms: 9367, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v7_ped_00", duration_ms: 9333, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v8_ped_00", duration_ms: 9767, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_top_down_ped_00", duration_ms: 3333, looping: false, end_only: false },
+    CageDanceClip { name: "trans_c_to_d_ped_00", duration_ms: 6833, looping: false, end_only: false },
+    CageDanceClip { name: "pose_d_base_ped_00", duration_ms: 5500, looping: false, end_only: false },
+    CageDanceClip { name: "pose_d_idle_v1_ped_00", duration_ms: 10833, looping: true, end_only: false },
+    CageDanceClip { name: "pose_d_idle_v2_ped_00", duration_ms: 12333, looping: true, end_only: false },
+    CageDanceClip { name: "pose_d_idle_v3_ped_00", duration_ms: 5000, looping: true, end_only: false },
+    CageDanceClip { name: "pose_d_idle_v4_ped_00", duration_ms: 5500, looping: true, end_only: false },
+    CageDanceClip { name: "pose_d_idle_v5_ped_00", duration_ms: 7267, looping: true, end_only: false },
+    CageDanceClip { name: "pose_d_idle_v6_ped_00", duration_ms: 4700, looping: true, end_only: false },
+    CageDanceClip { name: "pose_d_idle_v7_ped_00", duration_ms: 8567, looping: true, end_only: false },
+    CageDanceClip { name: "pose_d_idle_v8_ped_00", duration_ms: 9233, looping: true, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_d_money_01_ped_00", duration_ms: 6167, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_d_money_02_ped_00", duration_ms: 7467, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_d_money_03_ped_00", duration_ms: 6467, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_d_money_04_ped_00", duration_ms: 8833, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_a_pose_d_money_05_ped_00", duration_ms: 6533, looping: false, end_only: false },
+    CageDanceClip { name: "pose_d_top_down_ped_00", duration_ms: 4167, looping: false, end_only: false },
+    CageDanceClip { name: "trans_d_to_a_ped_00", duration_ms: 5333, looping: false, end_only: false },
+    CageDanceClip { name: "trans_a_to_c_ped_00", duration_ms: 9633, looping: false, end_only: false },
+    CageDanceClip { name: "trans_a_to_d_ped_00", duration_ms: 7767, looping: false, end_only: false },
+    CageDanceClip { name: "trans_b_to_a_ped_00", duration_ms: 5500, looping: false, end_only: false },
+    CageDanceClip { name: "trans_b_to_d_ped_00", duration_ms: 6500, looping: false, end_only: false },
+    CageDanceClip { name: "trans_c_to_a_ped_00", duration_ms: 6000, looping: false, end_only: false },
+    CageDanceClip { name: "trans_c_to_b_ped_00", duration_ms: 6367, looping: false, end_only: false },
+    CageDanceClip { name: "trans_d_to_b_ped_00", duration_ms: 5400, looping: false, end_only: false },
+    CageDanceClip { name: "trans_d_to_c_ped_00", duration_ms: 6667, looping: false, end_only: false },
+];
+
+// Complete native dancer_b dictionary: 51 ped_00 clips.
+const DELIGHTS_CAGE_DANCER_B_CLIPS: &[CageDanceClip] = &[
+    CageDanceClip { name: "trans_enter_to_pose_a_and_b_ped_00", duration_ms: 4300, looping: false, end_only: false },
+    CageDanceClip { name: "trans_pose_a_ped_00", duration_ms: 2233, looping: false, end_only: false },
+    CageDanceClip { name: "pose_a_base_ped_00", duration_ms: 6000, looping: false, end_only: false },
+    CageDanceClip { name: "pose_a_idle_v1_ped_00", duration_ms: 13567, looping: true, end_only: false },
+    CageDanceClip { name: "pose_a_idle_v2_ped_00", duration_ms: 6000, looping: true, end_only: false },
+    CageDanceClip { name: "pose_a_idle_v3_ped_00", duration_ms: 6900, looping: true, end_only: false },
+    CageDanceClip { name: "pose_a_idle_v4_ped_00", duration_ms: 7167, looping: true, end_only: false },
+    CageDanceClip { name: "pose_a_idle_v5_ped_00", duration_ms: 11933, looping: true, end_only: false },
+    CageDanceClip { name: "pose_a_idle_v6_ped_00", duration_ms: 10500, looping: true, end_only: false },
+    CageDanceClip { name: "pose_a_idle_v7_ped_00", duration_ms: 12833, looping: true, end_only: false },
+    CageDanceClip { name: "dancer_b_pose_a_money_01_ped_00", duration_ms: 6867, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_b_pose_a_money_02_ped_00", duration_ms: 6167, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_b_pose_a_money_03_ped_00", duration_ms: 7433, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_b_pose_a_money_04_ped_00", duration_ms: 8967, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_b_pose_a_money_05_ped_00", duration_ms: 5833, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_b_pose_a_money_06_ped_00", duration_ms: 8700, looping: false, end_only: false },
+    CageDanceClip { name: "pose_a_top_down_ped_00", duration_ms: 2667, looping: false, end_only: false },
+    CageDanceClip { name: "trans_a_to_b_ped_00", duration_ms: 5067, looping: false, end_only: false },
+    CageDanceClip { name: "trans_pose_b_ped_00", duration_ms: 3867, looping: false, end_only: false },
+    CageDanceClip { name: "pose_b_base_ped_00", duration_ms: 4333, looping: false, end_only: false },
+    CageDanceClip { name: "pose_b_idle_v1_ped_00", duration_ms: 5233, looping: true, end_only: false },
+    CageDanceClip { name: "pose_b_idle_v2_ped_00", duration_ms: 8800, looping: true, end_only: false },
+    CageDanceClip { name: "pose_b_idle_v3_ped_00", duration_ms: 6800, looping: true, end_only: false },
+    CageDanceClip { name: "pose_b_idle_v4_ped_00", duration_ms: 6100, looping: true, end_only: false },
+    CageDanceClip { name: "pose_b_idle_v5_ped_00", duration_ms: 8433, looping: true, end_only: false },
+    CageDanceClip { name: "dancer_b_pose_b_money_01_ped_00", duration_ms: 8200, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_b_pose_b_money_02_ped_00", duration_ms: 7300, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_b_pose_b_money_03_ped_00", duration_ms: 7933, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_b_pose_b_money_04_ped_00", duration_ms: 7433, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_b_pose_b_money_05_ped_00", duration_ms: 10600, looping: false, end_only: false },
+    CageDanceClip { name: "dancer_b_pose_b_money_06_ped_00", duration_ms: 12000, looping: false, end_only: false },
+    CageDanceClip { name: "pose_b_top_down_ped_00", duration_ms: 3933, looping: false, end_only: false },
+    CageDanceClip { name: "pose_b_top_up_ped_00", duration_ms: 4500, looping: false, end_only: false },
+    CageDanceClip { name: "trans_b_to_c_ped_00", duration_ms: 5733, looping: false, end_only: false },
+    CageDanceClip { name: "pose_c_base_ped_00", duration_ms: 4200, looping: false, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v1_ped_00", duration_ms: 8433, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v2_ped_00", duration_ms: 11167, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v3_ped_00", duration_ms: 11667, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v4_ped_00", duration_ms: 15300, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v5_ped_00", duration_ms: 10033, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v6_ped_00", duration_ms: 5200, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_idle_v7_ped_00", duration_ms: 7133, looping: true, end_only: false },
+    CageDanceClip { name: "pose_c_top_down_ped_00", duration_ms: 5333, looping: false, end_only: false },
+    CageDanceClip { name: "trans_c_to_a_ped_00", duration_ms: 10367, looping: false, end_only: false },
+    CageDanceClip { name: "trans_a_to_c_ped_00", duration_ms: 7133, looping: false, end_only: false },
+    CageDanceClip { name: "trans_b_to_a_ped_00", duration_ms: 4567, looping: false, end_only: false },
+    CageDanceClip { name: "trans_c_to_b_ped_00", duration_ms: 5667, looping: false, end_only: false },
+    CageDanceClip { name: "trans_enter_to_pose_c_ped_00", duration_ms: 6900, looping: false, end_only: false },
+    CageDanceClip { name: "trans_pose_a_to_exit_ped_00", duration_ms: 8533, looping: false, end_only: true },
+    CageDanceClip { name: "trans_pose_b_to_sitting_ped_00", duration_ms: 15900, looping: false, end_only: true },
+    CageDanceClip { name: "trans_pose_c_to_exit_ped_00", duration_ms: 6000, looping: false, end_only: true },
+];
+
+// Temporary compatibility for the existing cage dispatcher.
 const DELIGHTS_CAGE_MOVE_CLIPS: &[&str] = &[
     "pose_a_idle_v1_ped_00",
     "pose_b_idle_v1_ped_00",
@@ -1876,66 +2012,79 @@ fn queue_lap_move_anim(st: &mut StripClubState, now_ms: u64) {
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
 
-/// Scans real live male patrons inside the same club floor within `max_range` meters of `ppos`.
-/// Finds the two existing female cage performers at Delights.
-/// Assigns the nearest performer to dancer A and the next to dancer B.
-fn scan_delights_cage_dancers(
-    player: usize,
-    player_pos: Vec3,
-) -> [usize; 2] {
-    let club_int = get_interior_at_coords(player_pos);
-    if club_int == 0 {
-        return [0; 2];
-    }
-
-    let companion = crate::bootycall::active_companion_ped().unwrap_or(0);
-    let mut candidates: Vec<(f32, usize, Vec3)> = Vec::new();
-
-    for_each_live_ped(player, |ped, pos, _| {
-        if ped == player
-            || ped == companion
-            || is_ped_dead_or_dying(ped)
-            || is_ped_male_human(ped)
-            || is_lucia_ped(ped)
-            || ped_current_vehicle(ped).is_some()
-        {
-            return;
+    /// Finds Lucia and one existing female cage performer at Delights.
+    fn scan_delights_cage_dancers(
+        player: usize,
+        player_pos: Vec3,
+    ) -> [usize; 2] {
+        let club_int = get_interior_at_coords(player_pos);
+        if club_int == 0 {
+            return [0; 2];
         }
 
-        if get_interior_at_coords(pos) != club_int {
-            return;
+        let companion = crate::bootycall::active_companion_ped().unwrap_or(0);
+
+        let lucia = if is_lucia_ped(player) {
+            player
+        } else if companion != 0 && is_lucia_ped(companion) {
+            companion
+        } else {
+            tracing::debug!("intimacy[club-cage]: Lucia not found");
+            return [0; 2];
+        };
+
+        let mut candidates: Vec<(f32, usize, Vec3)> = Vec::new();
+
+        for_each_live_ped(player, |ped, pos, _| {
+            if ped == player
+                || ped == companion
+                || ped == lucia
+                || is_ped_dead_or_dying(ped)
+                || is_ped_male_human(ped)
+                || is_lucia_ped(ped)
+                || ped_current_vehicle(ped).is_some()
+            {
+                return;
+            }
+
+            if get_interior_at_coords(pos) != club_int {
+                return;
+            }
+
+            let dist = pos.dist_2d(DELIGHTS_CAGE_CENTER);
+
+            if dist > DELIGHTS_CAGE_PROMPT_RADIUS_M
+                || (pos.z - DELIGHTS_CAGE_CENTER.z).abs() > 1.6
+            {
+                return;
+            }
+
+            candidates.push((dist, ped, pos));
+        });
+
+        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut result = [lucia, 0usize];
+
+        if let Some((_, ped, pos)) = candidates.first() {
+            result[1] = *ped;
+
+            tracing::info!(
+                "intimacy[club-cage]: found performer B ped={:#x} at ({:.2},{:.2},{:.2})",
+                ped,
+                pos.x,
+                pos.y,
+                pos.z
+            );
         }
-
-        let dist = pos.dist_2d(DELIGHTS_CAGE_CENTER);
-
-        if dist > DELIGHTS_CAGE_PROMPT_RADIUS_M
-            || (pos.z - DELIGHTS_CAGE_CENTER.z).abs() > 1.6
-        {
-            return;
-        }
-
-        candidates.push((dist, ped, pos));
-    });
-
-    candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-    let mut result = [0usize; 2];
-
-    for (idx, (_, ped, pos)) in candidates.into_iter().take(2).enumerate() {
-        result[idx] = ped;
 
         tracing::info!(
-            "intimacy[club-cage]: found performer {} ped={:#x} at ({:.2},{:.2},{:.2})",
-            if idx == 0 { "A" } else { "B" },
-            ped,
-            pos.x,
-            pos.y,
-            pos.z
+            "intimacy[club-cage]: Lucia performer A ped={:#x}",
+            lucia
         );
-    }
 
-    result
-}
+        result
+    }
 
     /// Scans real live male patrons inside the same club floor within `max_range` meters of `ppos`.
     fn scan_nearest_club_patron(
