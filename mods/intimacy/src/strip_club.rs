@@ -196,7 +196,7 @@ pub const JACK_OF_HEARTS_STAGE_POLES: &[Vec3] = &[
 ];
 
 /// Verified Jack of Hearts 2nd-floor U-shaped private VIP booths (`levels.rpf`
-/// `nm_19_jack_of_hearts_vip_purchase_antigrief` z=`5.50..8.62` + seated `CScenarioPoint`s):
+/// `levels/americas/gameshapes/americascommon.rpf/americascommon/nm_19_jack_of_hearts_vip_purchase_antigrief` z=`5.50..8.62` + seated `CScenarioPoint`s):
 /// - Booth #1 (East 2F VIP booth): back banquette center `(-678.21, 1228.64, 6.12)` facing SSW
 ///   (`+2.79 rad`, `outward = (-0.344, -0.939)`) directly into open booth center `(-678.6, 1226.5)`.
 /// - Booth #2 (West 2F VIP booth): back banquette center `(-684.06, 1231.40, 6.08)` facing SSW
@@ -218,28 +218,27 @@ pub const JACK_OF_HEARTS_VIP_BOOTHS: &[ClubVipBoothSpec] = &[
     },
 ];
 
-/// seat position should be correct according to where the player sits in the vip. the rest like floor_z, surface_z and heading_rad are estimates
+// scripted@businesses@strip_club@player_private_dance@delights@club_del_ppd.zas
 pub const DELIGHTS_CABARET_VIP_BOOTHS: &[ClubVipBoothSpec] = &[
     ClubVipBoothSpec {
         label: "Private VIP Room",
-        seat_pos: Vec3::new(-6380.75, 3557.48, 7.62),
-        floor_z: 7.12,
-        surface_z: 7.62,
-        heading_rad: 0.0,
+        seat_pos: Vec3::new(-6380.62, 3557.54, 7.689),
+        floor_z: 6.69,
+        surface_z: 7.6,
+        heading_rad: 0.0421,
     },
 ];
 
-/// seat position should be correct according to where the player sits in the vip. the rest like floor_z, surface_z and heading_rad are estimates
+// levels.rpf/levels/americas/gameshapes/americascommon.rpf/americascommon/dn_03b_nine_1_nine_vip_antigrief/all.zmt
 pub const NINE_ONE_NINE_VIP_BOOTHS: &[ClubVipBoothSpec] = &[
     ClubVipBoothSpec {
         label: "VIP Booth",
-        seat_pos: Vec3::new(-671.88, 506.68, 7.56),
-        floor_z: 7.06,
-        surface_z: 7.56,
-        heading_rad: 0.0,
+        seat_pos: Vec3::new(-672.08, 506.63, 7.10),
+        floor_z: 6.63,
+        surface_z: 7.10,
+        heading_rad: 1.796,
     },
 ];
-
 
 pub const CLUB_VENUES: &[ClubVenue] = &[
     ClubVenue {
@@ -291,7 +290,7 @@ pub const CLUB_VENUES: &[ClubVenue] = &[
         // Currently unused by strict arch-key venue detection.
         // Populate when the exterior reference is mapped.
         exterior_pos: Vec3::new(0.0, 0.0, 0.0),
-        interior_radius_m: 48.0,
+        interior_radius_m: 48.0, //this is a total guess
 
         // Temporary test values copied from Jack of Hearts.
         lap_dance_usd: 300,
@@ -332,10 +331,9 @@ const BOOTH_HOLD_RETURN_MS: u64 = 240;
 const BOOTH_FADE_FAILSAFE_MS: u64 = 3_500;
 
 //NINEONENINE Stage Dance Position Coords, vectors are based on one of the dancers.
-const NINE1NINE_STAGE_DANCE_POS: Vec3 =
-    Vec3::new(-679.38, 497.18, 5.74);
+const NINE1NINE_STAGE_DANCE_POS: Vec3 = Vec3::new(-679.38, 497.18, 5.74);
 const NINE1NINE_STAGE_DANCE_YAW_RAD: f32 = -0.79761547;
-const NINE1NINE_STAGE_PROMPT_RADIUS_M: f32 = 1.95;
+const NINE1NINE_STAGE_PROMPT_RADIUS_M: f32 = 4.95; //detection radius for dance prompt on sky platform
 
 /// Verified `anm_paper` (`data.rpf@0xb07000`, `fxlists.rpf` row 30) 3D flying dollar-bill PTFX!
 /// Uses the game's real 3D cash-bill debris meshes (`ptfx_model_debris_paper_cash_01..04`).
