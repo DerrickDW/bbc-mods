@@ -495,7 +495,7 @@ fn log_variants(piece: Piece) {
 
 /// The game's per-thread block. Title code reads it as gs:[0x58] -> [0]; mapped as a DLL by the launcher it sits in
 /// the title's own TLS slot (larp-loader tls.rs redirects those loads), so read that slot.
-fn thread_block() -> usize {
+pub(super) fn thread_block() -> usize {
     let Some(index) = bbc_mods::host::title_tls_index() else { return 0 };
     let tls: usize;
     // SAFETY: reads the TEB's thread-local-storage pointer of the current thread; no memory is touched.

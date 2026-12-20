@@ -10,8 +10,11 @@
 //!    sliders & toggles for all 4 characters (`Mandy`, `Vicky`, `Lucia`, `Jason`) from anywhere.
 
 mod accessory_guard;
+mod live_preview;
 mod body_details;
 mod bones;
+mod char_catalog;
+mod char_mix;
 mod detour;
 mod face_lips;
 mod female_skin_table;
@@ -37,6 +40,227 @@ use std::time::Instant;
 
 use body_core::{BodyDetails, BodyPreset, CharacterSlot, LipSculpt};
 
+struct ShowerOutfitGuard {
+    slot: Option<CharacterSlot>,
+    last_clothed: Vec<wardrobe_naked::WornPiece>,
+    pre_shower: Vec<wardrobe_naked::WornPiece>,
+    restore_until_ms: u64,
+}
+
+static SHOWER_OUTFIT_GUARD: Mutex<ShowerOutfitGuard> = Mutex::new(ShowerOutfitGuard {
+    slot: None,
+    last_clothed: Vec::new(),
+    pre_shower: Vec::new(),
+    restore_until_ms: 0,
+});
+
+fn reset_shower_outfit_guard(clear_last_clothed: bool) {
+    if let Ok(mut g) = SHOWER_OUTFIT_GUARD.lock() {
+        g.pre_shower.clear();
+        g.restore_until_ms = 0;
+        if clear_last_clothed {
+            g.slot = None;
+            g.last_clothed.clear();
+        }
+    }
+}
+
+fn has_active_shower_outfit_restore(slot: CharacterSlot, now_ms: u64) -> bool {
+    let Ok(mut g) = SHOWER_OUTFIT_GUARD.try_lock() else {
+        return false;
+    };
+    if g.slot != Some(slot) || g.pre_shower.is_empty() {
+        return false;
+    }
+    if g.restore_until_ms != 0 && now_ms >= g.restore_until_ms {
+        g.pre_shower.clear();
+        g.restore_until_ms = 0;
+        return false;
+    }
+    g.restore_until_ms != 0 && now_ms < g.restore_until_ms
+}
+
+fn record_clothed_outfit_for_shower(slot: CharacterSlot, cur_worn: &[wardrobe_naked::WornPiece]) {
+    let clothes: Vec<wardrobe_naked::WornPiece> = cur_worn
+        .iter()
+        .copied()
+        .filter(|p| p.item != 0 && wardrobe_naked::FULL_NAKED_STRIP.contains(&p.slot))
+        .collect();
+    if clothes.is_empty() {
+        return;
+    }
+    if let Ok(mut g) = SHOWER_OUTFIT_GUARD.lock() {
+        g.slot = Some(slot);
+        g.last_clothed = clothes;
+    }
+}
+
+fn begin_shower_outfit_guard(slot: CharacterSlot) {
+    if let Ok(mut g) = SHOWER_OUTFIT_GUARD.lock() {
+        if g.slot == Some(slot) && !g.last_clothed.is_empty() {
+            // Always snapshot the latest pre-shower clothed outfit (never reuse a stale
+            // snapshot from an earlier shower if the player changed outfits in between).
+            g.pre_shower = g.last_clothed.clone();
+            g.restore_until_ms = 0;
+            let list: Vec<String> = g
+                .pre_shower
+                .iter()
+                .map(|p| format!("{:#010x}:{:#010x}", p.slot, p.item))
+                .collect();
+            tracing::info!(
+                "vi_body [shower]: snapshotted {} pre-shower outfit piece(s) for {}: [{}]",
+                g.pre_shower.len(),
+                slot.display_name(),
+                list.join(", ")
+            );
+        }
+    }
+}
+
+fn arm_post_shower_outfit_restore(slot: CharacterSlot, now_ms: u64) {
+    if let Ok(mut g) = SHOWER_OUTFIT_GUARD.lock() {
+        if g.slot == Some(slot) && !g.pre_shower.is_empty() {
+            g.restore_until_ms = now_ms.saturating_add(25_000);
+        }
+    }
+}
+
+/// Computes atomic `Step`s to restore the player's exact pre-shower outfit if GTA 6's shower
+/// script fell back to the protagonist's default outfit (e.g., because the pre-shower outfit was
+/// a `DYNAMIC_OUTFIT_XX` or cross-character pin). Never touches hair, makeup, face, or skin tone.
+fn build_shower_outfit_restore_steps_inner(
+    pre_shower: &[wardrobe_naked::WornPiece],
+    cur_worn: &[wardrobe_naked::WornPiece],
+    item_exists_fn: impl Fn(u32) -> bool,
+) -> Vec<wardrobe_naked::Step> {
+    if pre_shower.is_empty() || cur_worn.is_empty() {
+        return Vec::new();
+    }
+    let matches_want = |p: &wardrobe_naked::WornPiece, want: &wardrobe_naked::WornPiece| {
+        p.slot == want.slot
+            && p.item == want.item
+            && (want.variant == 0
+                || p.variant == want.variant
+                || (p.variant == 0 && want.variant == wardrobe_naked::BASE_VARIANT))
+    };
+    let all_present = pre_shower
+        .iter()
+        .all(|want| cur_worn.iter().any(|p| matches_want(p, want)));
+    let extra_garments = cur_worn.iter().any(|p| {
+        p.item != 0
+            && wardrobe_naked::FULL_NAKED_STRIP.contains(&p.slot)
+            && !pre_shower.iter().any(|w| matches_want(p, w))
+    });
+    if all_present && !extra_garments {
+        return Vec::new();
+    }
+    let mut steps = Vec::new();
+    for p in cur_worn {
+        if p.item != 0
+            && wardrobe_naked::FULL_NAKED_STRIP.contains(&p.slot)
+            && !pre_shower.iter().any(|w| matches_want(p, w))
+        {
+            if !steps
+                .iter()
+                .any(|s: &wardrobe_naked::Step| s.item == p.item && !s.add)
+            {
+                steps.push(wardrobe_naked::Step {
+                    item: p.item,
+                    variant: if p.variant != 0 {
+                        p.variant
+                    } else {
+                        wardrobe_naked::BASE_VARIANT
+                    },
+                    add: false,
+                });
+            }
+        }
+    }
+    for want in pre_shower {
+        if want.item == 0 || !item_exists_fn(want.item) {
+            continue;
+        }
+        let already = cur_worn.iter().any(|p| matches_want(p, want));
+        if !already
+            && !steps
+                .iter()
+                .any(|s: &wardrobe_naked::Step| s.item == want.item && s.add)
+        {
+            steps.push(wardrobe_naked::Step {
+                item: want.item,
+                variant: if want.variant != 0 {
+                    want.variant
+                } else {
+                    wardrobe_naked::BASE_VARIANT
+                },
+                add: true,
+            });
+        }
+    }
+    steps
+}
+
+fn take_post_shower_outfit_restore_steps(
+    slot: CharacterSlot,
+    cur_worn: &[wardrobe_naked::WornPiece],
+    now_ms: u64,
+) -> Vec<wardrobe_naked::Step> {
+    let pre = {
+        let Ok(mut g) = SHOWER_OUTFIT_GUARD.lock() else {
+            return Vec::new();
+        };
+        if g.slot != Some(slot) || g.pre_shower.is_empty() {
+            return Vec::new();
+        }
+        if now_ms >= g.restore_until_ms {
+            g.pre_shower.clear();
+            g.restore_until_ms = 0;
+            return Vec::new();
+        }
+        g.pre_shower.clone()
+    };
+    let steps = build_shower_outfit_restore_steps_inner(
+        &pre,
+        cur_worn,
+        wardrobe_naked::item_def_exists,
+    );
+    if !steps.is_empty() {
+        // Extend window cleanly if GTA 6 fires a delayed post-shower default-outfit snap.
+        if let Ok(mut g) = SHOWER_OUTFIT_GUARD.lock() {
+            if g.slot == Some(slot) && !g.pre_shower.is_empty() {
+                g.restore_until_ms = g.restore_until_ms.max(now_ms.saturating_add(12_000));
+            }
+        }
+        let desc: Vec<String> = steps
+            .iter()
+            .map(|s| {
+                format!(
+                    "{}{:#010x}:{:#010x}",
+                    if s.add { "+" } else { "-" },
+                    s.item,
+                    s.variant
+                )
+            })
+            .collect();
+        tracing::info!(
+            "vi_body [shower]: restoring pre-shower outfit ({} step(s)) for {}: [{}]",
+            steps.len(),
+            slot.display_name(),
+            desc.join(", ")
+        );
+    }
+    steps
+}
+
+fn steps_signature(steps: &[wardrobe_naked::Step]) -> u64 {
+    let mut sig: u64 = 0xCBF2_9CE4_8422_2325;
+    for s in steps {
+        sig ^= ((s.item as u64) << 32) | ((s.variant as u64) << 1) | (s.add as u64);
+        sig = sig.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    sig
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct AppliedPedState {
     applied_gen: u64,
@@ -49,12 +273,17 @@ struct AppliedPedState {
     last_skintone_sync_ms: u64,
     last_bodyhair_sync_ms: u64,
     last_groom_sync_ms: u64,
+    last_mix_sync_ms: u64,
+    last_composer_submit_ms: u64,
     hair_pending_stream: bool,
     hair_last_check_ms: u64,
     hair_outfit_sig: u64,
     hair_retry_count: u8,
     persist_mods_outfit_sig: u64,
+    persist_mods_drift_sig: u64,
     persist_mods_retry_count: u8,
+    persist_mods_initial_synced: bool,
+    in_native_shower: bool,
     reload_settled_logged: bool,
 }
 
@@ -393,6 +622,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
         let in_wardrobe = wardrobe_studio::in_wardrobe();
         let on_body_tab = wardrobe_studio::on_body_tab();
         if in_wardrobe {
+            reset_shower_outfit_guard(false);
             let last_req = obody_naked::last_native_req_apply_ms();
             if last_req != 0 && now.saturating_sub(last_req) >= 100 {
                 if let Some(pslot) = player_slot {
@@ -410,15 +640,27 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
             }
         }
         let cur_in_clothing_store = hair_makeup::is_clothing_store_catalog(active_shop_cat);
+        if cur_in_clothing_store {
+            reset_shower_outfit_guard(false);
+        }
         let prev_in_clothing_store =
             PREV_IN_CLOTHING_STORE.swap(cur_in_clothing_store, Ordering::AcqRel);
         if prev_in_clothing_store && !cur_in_clothing_store {
             if let Some(pslot) = player_slot {
                 hair_makeup::adopt_store_earring_on_exit(pslot);
+                if let Some(pp) = player {
+                    let cur = wardrobe_naked::worn_pieces(pp);
+                    if wardrobe_naked::has_any_garment_piece(&cur) {
+                        record_clothed_outfit_for_shower(pslot, &cur);
+                    }
+                }
             }
         }
         let cur_in_salon = hair_makeup::is_salon_catalog(active_shop_cat);
         let prev_in_salon = PREV_IN_SALON.swap(cur_in_salon, Ordering::AcqRel);
+        if !prev_in_salon && cur_in_salon {
+            hair_makeup::remember_salon_hair(player_slot);
+        }
         if prev_in_salon && !cur_in_salon {
             if let Some(pslot) = player_slot {
                 hair_makeup::adopt_salon_grooming_on_exit(pslot);
@@ -430,9 +672,11 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
             if prev_player_ptr != 0 && cur_player_ptr != prev_player_ptr && !in_wardrobe {
                 // Save-reload or protagonist swap spawned a fresh player ped: clear any prior
                 // Wardrobe exit lock, drop transient in-session overrides, and reload persisted
-                // Face Preset + Body Studio grooming, piercings/earrings, and tattoos from disk!
+                // Face Preset + Body Studio grooming, piercings/earrings, tattoos, and char mixes!
                 WARDROBE_EXIT_LOCKED.store(false, Ordering::Release);
                 LAST_WARDROBE_ACTIVE_MS.store(0, Ordering::Release);
+                reset_shower_outfit_guard(true);
+                char_mix::on_save_reloaded();
                 if let Some(pslot) = player_slot {
                     log_player_non_body_pieces("ped_reload", cur_player_ptr, pslot);
                     hair_makeup::clear_live_skin_tone_override(pslot);
@@ -464,6 +708,10 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                 WARDROBE_EXIT_LOCKED.store(false, Ordering::Release);
                 if let (Some(pp), Some(pslot)) = (player, player_slot) {
                     log_player_non_body_pieces("wardrobe_exit_settled", pp, pslot);
+                    let cur = wardrobe_naked::worn_pieces(pp);
+                    if wardrobe_naked::has_any_garment_piece(&cur) {
+                        record_clothed_outfit_for_shower(pslot, &cur);
+                    }
                 }
             }
             still_settling
@@ -533,12 +781,17 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                 last_skintone_sync_ms: 0,
                 last_bodyhair_sync_ms: 0,
                 last_groom_sync_ms: 0,
+                last_mix_sync_ms: 0,
+                last_composer_submit_ms: 0,
                 hair_pending_stream: false,
                 hair_last_check_ms: 0,
                 hair_outfit_sig: 0,
                 hair_retry_count: 0,
                 persist_mods_outfit_sig: 0,
+                persist_mods_drift_sig: 0,
                 persist_mods_retry_count: 0,
+                persist_mods_initial_synced: false,
+                in_native_shower: false,
                 reload_settled_logged: false,
             });
             let mut next = prev_st;
@@ -650,16 +903,23 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                 let need_stock_capture = is_player
                     && (!in_wardrobe || on_body_tab)
                     && hair_makeup::needs_stock_skin_tone(slot);
-                let skintone_due = now.saturating_sub(next.last_skintone_sync_ms) >= skintone_cooldown_ms
-                    || (last_native_req > next.last_skintone_sync_ms && native_req_settled);
+                let own_submit_settled = now.saturating_sub(next.last_composer_submit_ms) >= 450;
+                let native_req_newer_than_submit =
+                    last_native_req > next.last_composer_submit_ms && native_req_settled;
+                let bg_composer_ready = own_submit_settled || native_req_newer_than_submit;
+                let skintone_due = bg_composer_ready
+                    && (now.saturating_sub(next.last_skintone_sync_ms) >= skintone_cooldown_ms
+                        || (last_native_req > next.last_skintone_sync_ms && native_req_settled));
                 let check_skintone = allow_bg_persist
+                    && !char_mix::has_pending_mix_apply(now)
                     && want_skintone.is_some_and(|(st_item, _)| {
                         st_item != 0
                             && !hair_makeup::has_pending_skintone_apply(now)
                             && skintone_due
                     });
-                let bodyhair_due = now.saturating_sub(next.last_bodyhair_sync_ms) >= skintone_cooldown_ms
-                    || (last_native_req > next.last_bodyhair_sync_ms && native_req_settled);
+                let bodyhair_due = bg_composer_ready
+                    && (now.saturating_sub(next.last_bodyhair_sync_ms) >= skintone_cooldown_ms
+                        || (last_native_req > next.last_bodyhair_sync_ms && native_req_settled));
                 let check_bodyhair = allow_bg_persist
                     && slot.is_male()
                     && (want_details.chest_hair_removed
@@ -668,10 +928,15 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                         || want_details.full_body_hair_removed)
                     && !hair_makeup::has_pending_bodyhair_apply()
                     && bodyhair_due;
-                let groom_due = now.saturating_sub(next.last_groom_sync_ms) >= 450
-                    || (last_native_req > next.last_groom_sync_ms && native_req_settled);
-                let persist_mods_due = now.saturating_sub(next.last_groom_sync_ms) >= skintone_cooldown_ms
-                    || (last_native_req > next.last_groom_sync_ms && native_req_settled);
+                let groom_due = bg_composer_ready
+                    && (now.saturating_sub(next.last_groom_sync_ms) >= 450
+                        || (last_native_req > next.last_groom_sync_ms && native_req_settled));
+                let shower_restore_active = is_player && has_active_shower_outfit_restore(slot, now);
+                let persist_mods_due = next.in_native_shower
+                    || (bg_composer_ready
+                        && (shower_restore_active
+                            || now.saturating_sub(next.last_groom_sync_ms) >= skintone_cooldown_ms
+                            || (last_native_req > next.last_groom_sync_ms && native_req_settled)));
                 let check_wardrobe_groom = in_wardrobe
                     && allow_bg_persist
                     && !hair_makeup::has_pending_groom_apply(now)
@@ -702,6 +967,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     post_wardrobe_sync_active,
                     persistent_mods_active,
                     acc_reload_restore_active,
+                    currently_in_native_shower,
                 ) =
                     if need_stock_capture
                         || check_skintone
@@ -712,138 +978,224 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                         || check_acc_reload_restore
                     {
                         let cur_worn = wardrobe_naked::worn_pieces(row.ped);
-                        if is_player
+                        // Detect when GTA 6 natively strips `player_ped` 100% naked for an in-world
+                        // activity such as taking a Shower (NOT our Wardrobe "Naked" outfit).
+                        // Stay 100% hands-off while showering so GTA 6's shower script cleanly
+                        // washes off makeup AND preserves the player's exact pre-shower outfit!
+                        let in_shower_now = is_player
                             && !in_wardrobe
                             && !wardrobe_exiting
-                            && !next.reload_settled_logged
-                            && now.saturating_sub(next.first_seen_ms) >= 2200
-                            && (last_native_req == 0 || now.saturating_sub(last_native_req) >= 600)
+                            && !wardrobe_naked::is_committed_naked()
+                            && !cur_worn.is_empty()
+                            && !wardrobe_naked::has_any_garment_piece(&cur_worn);
+                        let just_entered_shower = in_shower_now && !next.in_native_shower;
+                        let just_exited_shower = !in_shower_now && next.in_native_shower;
+                        next.in_native_shower = in_shower_now;
+                        if just_entered_shower {
+                            begin_shower_outfit_guard(slot);
+                        } else if just_exited_shower {
+                            arm_post_shower_outfit_restore(slot, now);
+                        } else if is_player
+                            && !in_wardrobe
+                            && !wardrobe_exiting
+                            && !in_shower_now
+                            && !has_active_shower_outfit_restore(slot, now)
+                            && wardrobe_naked::has_any_garment_piece(&cur_worn)
                         {
-                            next.reload_settled_logged = true;
-                            log_player_non_body_pieces("ped_reload_settled", row.ped, slot);
+                            record_clothed_outfit_for_shower(slot, &cur_worn);
                         }
-                        if need_stock_capture {
-                            hair_makeup::record_stock_skin_tone_if_unset(
-                                slot,
-                                &cur_worn,
-                                want_skintone.map(|(it, _)| it),
-                            );
-                        }
-                        let st_chg = if check_skintone {
-                            let st_item = want_skintone.map(|(it, _)| it).unwrap_or(0);
-                            !cur_worn.iter().any(|p| {
-                                p.slot == body_details::SLOT_SKINTONE && p.item == st_item
-                            }) && wardrobe_naked::item_def_exists(st_item)
+                        if in_shower_now {
+                            (false, false, Vec::new(), false, false, false, true)
                         } else {
-                            false
-                        };
-                        let bh_chg = if check_bodyhair {
-                            let need_strip_both_upper = want_details.chest_hair_removed
-                                && want_details.arm_hair_removed
-                                && cur_worn.iter().any(|p| {
-                                    matches!(
-                                        p.slot,
-                                        body_details::SLOT_CHEST_HAIR
-                                            | body_details::SLOT_CHEST_HAIR_COLOR
-                                    )
-                                });
-                            let need_arm_carrier = want_details.chest_hair_removed
-                                && !want_details.arm_hair_removed
-                                && !cur_worn.iter().any(|p| {
-                                    p.slot == body_details::SLOT_CHEST_HAIR
-                                        && p.item == body_details::ITEM_MR1_CHEST_HAIR_STOCK
-                                })
-                                && wardrobe_naked::item_def_exists(
-                                    body_details::ITEM_MR1_CHEST_HAIR_STOCK,
-                                );
-                            let need_strip_other = cur_worn.iter().any(|p| {
-                                (want_details.leg_hair_removed
-                                    && matches!(
-                                        p.slot,
-                                        body_details::SLOT_LEG_HAIR
-                                            | body_details::SLOT_LEG_HAIR_COLOR
-                                    ))
-                                    || (want_details.full_body_hair_removed
-                                        && p.slot == body_details::SLOT_FULL_BODY_HAIR)
-                            });
-                            need_strip_both_upper || need_arm_carrier || need_strip_other
-                        } else {
-                            false
-                        };
-                        let (mut groom_steps, post_sync, persist_active) = if check_wardrobe_groom {
-                            (
-                                hair_makeup::build_wardrobe_groom_restore_steps(slot, &cur_worn),
-                                false,
-                                false,
-                            )
-                        } else if check_post_wardrobe_sync {
-                            let steps = hair_makeup::build_post_wardrobe_player_sync_steps(
-                                slot, &cur_worn, now,
-                            );
-                            let active = !steps.is_empty();
-                            (steps, active, false)
-                        } else if check_persistent_mods {
-                            if is_player && !cur_in_clothing_store {
-                                hair_makeup::observe_player_body_mods(slot, &cur_worn);
-                            }
-                            let cur_sig = hair_makeup::clothing_outfit_sig(&cur_worn);
-                            let clothing_changed = next.persist_mods_outfit_sig != 0
-                                && next.persist_mods_outfit_sig != cur_sig;
-                            if clothing_changed
-                                || (last_native_req > next.last_groom_sync_ms && native_req_settled)
+                            if is_player
+                                && !in_wardrobe
+                                && !wardrobe_exiting
+                                && !next.reload_settled_logged
+                                && now.saturating_sub(next.first_seen_ms) >= 2200
+                                && (last_native_req == 0 || now.saturating_sub(last_native_req) >= 600)
                             {
-                                next.persist_mods_retry_count = 0;
+                                next.reload_settled_logged = true;
+                                log_player_non_body_pieces("ped_reload_settled", row.ped, slot);
                             }
-                            let steps = if next.persist_mods_retry_count < 4
-                                && hair_makeup::has_persistent_body_mods(slot)
-                            {
-                                hair_makeup::build_persistent_body_mods_restore_steps(
+                            if need_stock_capture {
+                                hair_makeup::record_stock_skin_tone_if_unset(
                                     slot,
                                     &cur_worn,
-                                    cur_in_clothing_store,
-                                    clothing_changed,
-                                )
+                                    want_skintone.map(|(it, _)| it),
+                                );
+                            }
+                            let st_chg = if check_skintone {
+                                let st_item = want_skintone.map(|(it, _)| it).unwrap_or(0);
+                                !cur_worn.iter().any(|p| {
+                                    p.slot == body_details::SLOT_SKINTONE && p.item == st_item
+                                }) && wardrobe_naked::item_def_exists(st_item)
                             } else {
-                                Vec::new()
+                                false
                             };
-                            if steps.is_empty() {
-                                next.persist_mods_outfit_sig = cur_sig;
-                                if next.persist_mods_retry_count < 4 {
+                            let bh_chg = if check_bodyhair {
+                                let need_strip_both_upper = want_details.chest_hair_removed
+                                    && want_details.arm_hair_removed
+                                    && cur_worn.iter().any(|p| {
+                                        matches!(
+                                            p.slot,
+                                            body_details::SLOT_CHEST_HAIR
+                                                | body_details::SLOT_CHEST_HAIR_COLOR
+                                        )
+                                    });
+                                let need_arm_carrier = want_details.chest_hair_removed
+                                    && !want_details.arm_hair_removed
+                                    && !cur_worn.iter().any(|p| {
+                                        p.slot == body_details::SLOT_CHEST_HAIR
+                                            && p.item == body_details::ITEM_MR1_CHEST_HAIR_STOCK
+                                    })
+                                    && wardrobe_naked::item_def_exists(
+                                        body_details::ITEM_MR1_CHEST_HAIR_STOCK,
+                                    );
+                                let need_strip_other = cur_worn.iter().any(|p| {
+                                    (want_details.leg_hair_removed
+                                        && matches!(
+                                            p.slot,
+                                            body_details::SLOT_LEG_HAIR
+                                                | body_details::SLOT_LEG_HAIR_COLOR
+                                        ))
+                                        || (want_details.full_body_hair_removed
+                                            && p.slot == body_details::SLOT_FULL_BODY_HAIR)
+                                });
+                                need_strip_both_upper || need_arm_carrier || need_strip_other
+                            } else {
+                                false
+                            };
+                            let (mut groom_steps, post_sync, persist_active) = if check_wardrobe_groom {
+                                (
+                                    hair_makeup::build_wardrobe_groom_restore_steps(slot, &cur_worn),
+                                    false,
+                                    false,
+                                )
+                            } else if check_post_wardrobe_sync {
+                                let steps = hair_makeup::build_post_wardrobe_player_sync_steps(
+                                    slot, &cur_worn, now,
+                                );
+                                let active = !steps.is_empty();
+                                if !active {
+                                    next.persist_mods_outfit_sig =
+                                        hair_makeup::clothing_outfit_sig(&cur_worn);
+                                    next.persist_mods_initial_synced = true;
+                                    next.last_groom_sync_ms = now;
+                                }
+                                (steps, active, false)
+                            } else if check_persistent_mods {
+                                let cur_sig = hair_makeup::clothing_outfit_sig(&cur_worn);
+                                let clothing_changed = just_exited_shower
+                                    || (next.persist_mods_outfit_sig != 0
+                                        && next.persist_mods_outfit_sig != cur_sig);
+                                if !next.persist_mods_initial_synced && is_player && !cur_in_clothing_store {
+                                    hair_makeup::observe_player_body_mods(slot, &cur_worn);
+                                }
+                                if clothing_changed {
+                                    next.persist_mods_retry_count = 0;
+                                    next.persist_mods_drift_sig = 0;
+                                }
+                                // Grooming (hair/makeup/nails) restores ONLY on initial post-reload
+                                // sync so Salon, Mirror, and Shower edits are never fought.
+                                // Tattoos & Piercings are checked on EVERY settled freeroam tick
+                                // (regardless of `clothing_changed`) so GTA 6's Stage 2 post-shower
+                                // pass (`REQ_ATTACH mode=1`, which keeps clothes while wiping all
+                                // `IsBodySlot == 1` tattoos/piercings) is caught immediately!
+                                let restore_grooming = !next.persist_mods_initial_synced;
+                                let raw_steps = if hair_makeup::has_persistent_body_mods(slot) {
+                                    hair_makeup::build_persistent_body_mods_restore_steps(
+                                        slot,
+                                        &cur_worn,
+                                        cur_in_clothing_store,
+                                        clothing_changed,
+                                        restore_grooming,
+                                    )
+                                } else {
+                                    Vec::new()
+                                };
+                                let drift_sig = if raw_steps.is_empty() {
+                                    0
+                                } else {
+                                    steps_signature(&raw_steps)
+                                };
+                                if drift_sig != 0 && drift_sig != next.persist_mods_drift_sig {
+                                    next.persist_mods_drift_sig = drift_sig;
                                     next.persist_mods_retry_count = 0;
                                 }
-                                next.last_groom_sync_ms = now;
-                            } else if next.persist_mods_outfit_sig == 0 {
-                                next.persist_mods_outfit_sig = cur_sig;
-                            }
-                            let active = !steps.is_empty();
-                            (steps, false, active)
-                        } else {
-                            (Vec::new(), false, false)
-                        };
-                        let acc_reload_active = if check_acc_reload_restore {
-                            let acc_steps = accessory_guard::build_post_reload_restore_steps(
-                                row.ped, &cur_worn, now,
-                            );
-                            let active = !acc_steps.is_empty();
-                            for s in acc_steps {
-                                if !groom_steps.iter().any(|g| g.item == s.item && g.add == s.add) {
-                                    groom_steps.push(s);
+                                let steps = if next.persist_mods_retry_count < 4 {
+                                    raw_steps
+                                } else {
+                                    Vec::new()
+                                };
+                                if steps.is_empty() {
+                                    next.persist_mods_outfit_sig = cur_sig;
+                                    next.persist_mods_initial_synced = true;
+                                    if drift_sig == 0 {
+                                        next.persist_mods_drift_sig = 0;
+                                        next.persist_mods_retry_count = 0;
+                                    }
+                                    if is_player
+                                        && !clothing_changed
+                                        && now.saturating_sub(next.last_groom_sync_ms) >= 600
+                                    {
+                                        let _ = hair_makeup::adopt_native_freeroam_changes(
+                                            slot,
+                                            &cur_worn,
+                                            cur_in_clothing_store,
+                                        );
+                                    }
+                                    next.last_groom_sync_ms = now;
+                                    (Vec::new(), false, false)
+                                } else {
+                                    if next.persist_mods_outfit_sig == 0 {
+                                        next.persist_mods_outfit_sig = cur_sig;
+                                    }
+                                    (steps, false, true)
+                                }
+                            } else {
+                                (Vec::new(), false, false)
+                            };
+                            let acc_reload_active = if check_acc_reload_restore {
+                                let acc_steps = accessory_guard::build_post_reload_restore_steps(
+                                    row.ped, &cur_worn, now,
+                                );
+                                let active = !acc_steps.is_empty();
+                                for s in acc_steps {
+                                    if !groom_steps.iter().any(|g| g.item == s.item && g.add == s.add) {
+                                        groom_steps.push(s);
+                                    }
+                                }
+                                active
+                            } else {
+                                false
+                            };
+                            if is_player
+                                && !in_wardrobe
+                                && !wardrobe_exiting
+                                && !cur_in_clothing_store
+                                && !wardrobe_naked::is_committed_naked()
+                                && has_active_shower_outfit_restore(slot, now)
+                            {
+                                let shower_steps =
+                                    take_post_shower_outfit_restore_steps(slot, &cur_worn, now);
+                                for s in shower_steps {
+                                    if !groom_steps.iter().any(|g| g.item == s.item && g.add == s.add) {
+                                        groom_steps.push(s);
+                                    }
                                 }
                             }
-                            active
-                        } else {
-                            false
-                        };
-                        (
-                            st_chg,
-                            bh_chg,
-                            groom_steps,
-                            post_sync,
-                            persist_active,
-                            acc_reload_active,
-                        )
+                            (
+                                st_chg,
+                                bh_chg,
+                                groom_steps,
+                                post_sync,
+                                persist_active,
+                                acc_reload_active,
+                                false,
+                            )
+                        }
                     } else {
-                        (false, false, Vec::new(), false, false, false)
+                        (false, false, Vec::new(), false, false, false, next.in_native_shower)
                     };
                 let groom_restored = !groom_restore_steps.is_empty();
 
@@ -860,6 +1212,8 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     body_core::ArmpitHairStyle::Default
                 );
                 if allow_bg_persist
+                    && bg_composer_ready
+                    && !currently_in_native_shower
                     && !hair_changed
                     && (next.hair_pending_stream || has_explicit_hair_style)
                 {
@@ -891,11 +1245,18 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     allow_live_edit && (tier_changed || skin_changed || hair_changed || app_changed);
                 let persist_needed =
                     allow_bg_persist && (bodyhair_persist || skintone_changed || hair_drift_reapply || groom_restored);
+                let mut composer_submitted_this_tick = false;
 
                 if live_edit_needed || persist_needed {
                     let need_skin_refresh = allow_live_edit && (tier_changed || skin_changed);
                     let need_hair_refresh = (allow_live_edit && hair_changed) || bodyhair_persist;
                     let need_app_refresh = allow_live_edit && app_changed;
+                    // Join a cached face to a pending player refresh only. Keep all
+                    // preview, exit, explicit edit and native shop gates intact.
+                    let restore_player_face = is_player && persist_needed && !live_edit_needed
+                        && !in_wardrobe && !wardrobe_exiting && !currently_in_native_shower
+                        && !cur_in_clothing_store && !cur_in_salon && !cur_in_tattoo_parlor
+                        && !on_body_tab && !wardrobe_naked::is_committed_naked();
                     match wardrobe_naked::sync_body_details_on_ped(
                         row.ped,
                         slot,
@@ -905,8 +1266,11 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                         need_app_refresh,
                         if skintone_changed { want_skintone } else { None },
                         &groom_restore_steps,
+                        restore_player_face,
                     ) {
                         Ok(wardrobe_naked::BodyDetailsSync::Applied) => {
+                            composer_submitted_this_tick = true;
+                            next.last_composer_submit_ms = now;
                             tracing::info!(
                                 "vi_body [composer]: slot={} ped={:#x} player={is_player} tier={}->{} skin_chg={need_skin_refresh} hair_chg={need_hair_refresh} hair_reapply={hair_drift_reapply} app_chg={need_app_refresh} skintone_chg={skintone_changed} groom_steps={} Ok",
                                 slot.display_name(),
@@ -932,6 +1296,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                             }
                             if post_wardrobe_sync_active {
                                 hair_makeup::mark_post_wardrobe_sync_attempted(slot, now);
+                                next.persist_mods_initial_synced = true;
                             }
                             if persistent_mods_active {
                                 next.persist_mods_retry_count =
@@ -959,6 +1324,8 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                             next.hair_retry_count = 0;
                         }
                         Ok(wardrobe_naked::BodyDetailsSync::PendingStream) => {
+                            composer_submitted_this_tick = true;
+                            next.last_composer_submit_ms = now;
                             if live_edit_needed {
                                 if need_skin_refresh || need_app_refresh {
                                     next.tier = want_tier;
@@ -975,6 +1342,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                             }
                             if post_wardrobe_sync_active {
                                 hair_makeup::mark_post_wardrobe_sync_attempted(slot, now);
+                                next.persist_mods_initial_synced = true;
                             }
                             if persistent_mods_active {
                                 next.persist_mods_retry_count =
@@ -988,6 +1356,57 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                             next.hair_retry_count = next.hair_retry_count.saturating_add(1);
                         }
                         Err(_) => {}
+                    }
+                }
+
+                // Persistent Character Mix & Match sync (Face / Hair / Body) across Wardrobe
+                // outfit switches, Wardrobe exit -> player ped handoff, and full save reloads.
+                // Runs strictly under `allow_bg_persist` and NEVER on the same tick / within 450ms
+                // of `sync_body_details_on_ped` so two async `put_pieces_atomic` requests never
+                // race and overwrite each other from stale `worn(ped)` snapshots!
+                let composer_settled_for_mix = !composer_submitted_this_tick
+                    && now.saturating_sub(next.last_composer_submit_ms) >= 450;
+                let mix_due = composer_settled_for_mix
+                    && (now.saturating_sub(next.last_mix_sync_ms) >= 650
+                        || (last_native_req > next.last_mix_sync_ms && native_req_settled));
+                if allow_bg_persist
+                    && !currently_in_native_shower
+                    && state::is_enabled()
+                    && !on_body_tab
+                    && !cur_in_salon
+                    && !cur_in_tattoo_parlor
+                    && !char_mix::has_pending_mix_apply(now)
+                    && mix_due
+                    && (!char_mix::persisted_mix(slot).is_empty()
+                        || (is_player && char_mix::has_pending_stock_restore(slot)))
+                {
+                    let mix_worn = wardrobe_naked::worn_pieces(row.ped);
+                    let mix_in_shower = is_player
+                        && !in_wardrobe
+                        && !wardrobe_exiting
+                        && !wardrobe_naked::is_committed_naked()
+                        && !mix_worn.is_empty()
+                        && !wardrobe_naked::has_any_garment_piece(&mix_worn);
+                    if mix_in_shower {
+                        if !next.in_native_shower {
+                            begin_shower_outfit_guard(slot);
+                        }
+                        next.in_native_shower = true;
+                    } else {
+                        match char_mix::ensure_persisted_mix_on_ped(
+                            slot, row.ped, &mix_worn, now, is_player,
+                        ) {
+                            Ok(applied) => {
+                                next.last_mix_sync_ms = now;
+                                if applied > 0 {
+                                    next.last_composer_submit_ms = now;
+                                }
+                            }
+                            Err(()) => {
+                                // Still streaming source character pack — recheck in ~250ms.
+                                next.last_mix_sync_ms = now.saturating_sub(400);
+                            }
+                        }
                     }
                 }
             }
@@ -1016,6 +1435,7 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         rva::TLS_INDEX.store(tls_index, Ordering::Release);
         let root = state::init();
         hair_makeup::init_persistent_body_mods();
+        char_mix::init_persistent_char_mix();
         morphs::update_desired_tiers();
         body_details::update_desired_details();
         let has_sdk = sdk::init();
@@ -1037,6 +1457,7 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         obody_naked::install(base);
         obody_ui::install(base);
         accessory_guard::install(base);
+        live_preview::install(base);
         mod_settings::register_all();
 
         match unsafe {
@@ -1075,12 +1496,17 @@ mod tests {
             last_skintone_sync_ms: 0,
             last_bodyhair_sync_ms: 0,
             last_groom_sync_ms: 0,
+            last_mix_sync_ms: 0,
+            last_composer_submit_ms: 0,
             hair_pending_stream: false,
             hair_last_check_ms: 0,
             hair_outfit_sig: 0,
             hair_retry_count: 0,
             persist_mods_outfit_sig: 0,
+            persist_mods_drift_sig: 0,
             persist_mods_retry_count: 0,
+            persist_mods_initial_synced: false,
+            in_native_shower: false,
             reload_settled_logged: false,
         }
     }
@@ -1253,5 +1679,103 @@ mod tests {
         assert!(is_wardrobe_exit_settling(false, true, false, false, 1000, 3000, 3599));
         // Releases cleanly once SHOP_MENU closed, preview ped despawned, >=1500ms & >=600ms elapsed.
         assert!(!is_wardrobe_exit_settling(false, true, false, false, 2000, 2900, 3500));
+    }
+
+    #[test]
+    fn shower_outfit_restore_replaces_default_fallback_with_exact_pre_shower_clothes() {
+        let pre_shower = vec![
+            wardrobe_naked::WornPiece {
+                item: 0x191C_995C,
+                variant: wardrobe_naked::BASE_VARIANT,
+                slot: 0x768B_C00A, // Undies (bikini bottom)
+            },
+            wardrobe_naked::WornPiece {
+                item: 0x662D_9BF7,
+                variant: wardrobe_naked::BASE_VARIANT,
+                slot: 0xA997_270C, // Bras (bikini top)
+            },
+            wardrobe_naked::WornPiece {
+                item: 0xDC09_F658,
+                variant: wardrobe_naked::BASE_VARIANT,
+                slot: 0xD7C6_BADD, // Shoes
+            },
+        ];
+        // After shower, GTA 6 fell back to Default Lucia Outfit (t-shirt + pants + default shoes)
+        // and washed off makeup (no makeup worn).
+        let after_shower_default = vec![
+            wardrobe_naked::WornPiece {
+                item: 0xAAAA_0001,
+                variant: wardrobe_naked::BASE_VARIANT,
+                slot: 0xB717_4333, // T-shirt
+            },
+            wardrobe_naked::WornPiece {
+                item: 0xAAAA_0002,
+                variant: wardrobe_naked::BASE_VARIANT,
+                slot: 0x1D4C_528A, // Pants
+            },
+            wardrobe_naked::WornPiece {
+                item: 0xAAAA_0003,
+                variant: wardrobe_naked::BASE_VARIANT,
+                slot: 0xD7C6_BADD, // Default sneakers
+            },
+            wardrobe_naked::WornPiece {
+                item: 0xBBBB_0001,
+                variant: wardrobe_naked::BASE_VARIANT,
+                slot: 0x864B_03AE, // Hair (must NOT be touched)
+            },
+        ];
+
+        let steps = build_shower_outfit_restore_steps_inner(&pre_shower, &after_shower_default, |_| true);
+        assert!(steps.iter().any(|s| s.item == 0xAAAA_0001 && !s.add));
+        assert!(steps.iter().any(|s| s.item == 0xAAAA_0002 && !s.add));
+        assert!(steps.iter().any(|s| s.item == 0xAAAA_0003 && !s.add));
+        assert!(steps.iter().any(|s| s.item == 0x191C_995C && s.add));
+        assert!(steps.iter().any(|s| s.item == 0x662D_9BF7 && s.add));
+        assert!(steps.iter().any(|s| s.item == 0xDC09_F658 && s.add));
+        assert!(!steps.iter().any(|s| s.item == 0xBBBB_0001));
+
+        // Once pre-shower clothes are worn, restore is a clean no-op.
+        assert!(build_shower_outfit_restore_steps_inner(&pre_shower, &pre_shower, |_| true).is_empty());
+
+        // Color/swatch variant drift on the same item hash also restores cleanly.
+        let pre_with_swatch = vec![wardrobe_naked::WornPiece {
+            item: 0x3009_898D,
+            variant: 0x1E2F_0834,
+            slot: 0xD7C6_BADD,
+        }];
+        let cur_wrong_swatch = vec![wardrobe_naked::WornPiece {
+            item: 0x3009_898D,
+            variant: wardrobe_naked::BASE_VARIANT,
+            slot: 0xD7C6_BADD,
+        }];
+        let swatch_steps =
+            build_shower_outfit_restore_steps_inner(&pre_with_swatch, &cur_wrong_swatch, |_| true);
+        assert!(swatch_steps.iter().any(|s| s.item == 0x3009_898D && !s.add));
+        assert!(swatch_steps
+            .iter()
+            .any(|s| s.item == 0x3009_898D && s.variant == 0x1E2F_0834 && s.add));
+    }
+
+    #[test]
+    fn steps_signature_changes_when_new_wipe_occurs() {
+        let s1 = vec![wardrobe_naked::Step {
+            item: 0x871D_1C92,
+            variant: wardrobe_naked::BASE_VARIANT,
+            add: true,
+        }];
+        let s2 = vec![
+            wardrobe_naked::Step {
+                item: 0x871D_1C92,
+                variant: wardrobe_naked::BASE_VARIANT,
+                add: true,
+            },
+            wardrobe_naked::Step {
+                item: 0x213E_2D8D,
+                variant: wardrobe_naked::BASE_VARIANT,
+                add: true,
+            },
+        ];
+        assert_ne!(steps_signature(&s1), 0);
+        assert_ne!(steps_signature(&s1), steps_signature(&s2));
     }
 }

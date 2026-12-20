@@ -1,3 +1,43 @@
+## BBC Mods v0.7.62 + BBC Mod Manager v0.3.62
+
+### Body Studio v1.5.0
+
+- **Character Swap** lets you choose a compatible face, hair and body independently.
+- Body Studio now groups its controls into nine categories.
+
+1. Presets
+2. Character Swap
+3. Face, Skin & Eyes
+4. Hair, Brows & Lashes
+5. Makeup, Lips & Nails
+6. Piercings & Grills
+7. Tattoos
+8. Body Shape & Morphs
+9. Skin Details & Body Hair
+
+- Live previews keep more of the character's appearance while switching clothes. Hair, grooming, tattoos, piercings and accessories restore more reliably across outfit changes and reloads.
+- Body and face presets have safer save, rename and delete handling. OBody improves navigation, save errors and retries. [Full Body Studio notes](https://github.com/fxceless/VICBBE/releases/tag/v1.5.0)
+- **Known issue.** On wardrobe exit, Lucia may briefly appear without hair or Jason's new hair may appear a moment late.
+
+### Wardrobe v1.0.5
+
+**Mandy and Vicki Outfit Unequip Options** work across the 33 outfit and piece entries. Select a fully worn outfit again to take it off. In a mixed outfit, select a worn piece again to take off just that piece. Hovering previews the item. Other clothing and saved combinations stay in place.
+
+- Compatible clothing can be mixed without the incorrect padlock and disabled Wear action. Choosing a regular outfit releases the previous custom pieces instead of immediately putting them back on.
+- Mixed outfits can be saved and recalled. Opening the wardrobe keeps your current selection. Choosing Naked stops the wardrobe from repeatedly restoring pinned clothing.
+
+### Fappages and Salon Plus
+
+- **Fappages** starts Lucia's listing on Paused. You can still activate it from the phone. Repeated client notification banners in free roam have been disabled.
+- **Fappages memory use** stays lower when switching listings. The app reuses VIP labels instead of allocating another set on every switch.
+- **Salon Plus** allows five seconds for salon and mirror exit animations to finish saving hair and makeup before it restores the saved look.
+
+### Updating
+
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.62**. Updating the manager app itself is a separate step.
+
+---
+
 ## BBC Mods v0.7.61 + BBC Mod Manager v0.3.61 — Patch Notes
 
 ### VI CBBE — Body Studio & VI OBody v1.4.5 (`mods/vi_body.dll`)

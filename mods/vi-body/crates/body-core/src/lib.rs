@@ -2849,6 +2849,15 @@ pub struct FacePreset {
     /// grills, and head tattoos.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub grooming: BTreeMap<String, String>,
+    /// Optional mixed character 3D Face/Head `mm3_64` model key (`"0x..."`, `None` = stock).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub char_face_key: Option<String>,
+    /// Optional mixed character signature Hair `mm3_64` model key (`"0x..."`, `None` = stock/salon).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub char_hair_key: Option<String>,
+    /// Optional mixed character Body `mm3_64` model key (`"0x..."`, `None` = stock).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub char_body_key: Option<String>,
 }
 
 impl Default for FacePreset {
@@ -2875,6 +2884,9 @@ impl FacePreset {
             eye_color: EyeColor::Default,
             lips: LipSculpt::default(),
             grooming: BTreeMap::new(),
+            char_face_key: None,
+            char_hair_key: None,
+            char_body_key: None,
         }
     }
 
@@ -2906,6 +2918,9 @@ impl FacePreset {
             eye_color: draft.details.eye_color,
             lips: draft.lips,
             grooming,
+            char_face_key: None,
+            char_hair_key: None,
+            char_body_key: None,
         }
     }
 
@@ -2917,6 +2932,9 @@ impl FacePreset {
             && matches!(self.eye_color, EyeColor::Default)
             && self.lips.is_neutral()
             && self.grooming.is_empty()
+            && self.char_face_key.is_none()
+            && self.char_hair_key.is_none()
+            && self.char_body_key.is_none()
     }
 
     #[inline]
@@ -3192,6 +3210,31 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
         p.set_morph("gcweightupperarm", 0.65);
         p.set_morph("gcweightback", 0.80);
         out.push(("thick_soft_curves".into(), p));
+    }
+
+    // 5b. NPC: Raina (Plus-Size XXL-Fit — fr1 counterpart fitted to 100% of regular Wardrobe clothes)
+    {
+        let mut p = BodyPreset::stock("NPC: Raina (Plus-Size XXL-Fit)", BodyGender::Female);
+        p.author = "VI Body Studio (fr1 Plus-Size Fit)".into();
+        p.description = "Plus-size XXL female proportions inspired by Raina (cs_raina_koleva) built on Lucia's fr1 rig with Heavy normal maps so 100% of regular Wardrobe clothes refit cleanly.".into();
+        p.uncapped = true;
+        p.normal_tier = NormalTier::Heavy;
+        p.set_morph("gcbreasts", 1.35);
+        p.set_morph("gcweightchest", 1.20);
+        p.set_morph("gcbutt", 0.45);
+        p.set_morph("gcweightbutt", 1.30);
+        p.set_morph("gchipwidth", 1.15);
+        p.set_morph("gcweighthip", 1.35);
+        p.set_morph("gcweightthigh", 1.35);
+        p.set_morph("gcweightcalf", 1.10);
+        p.set_morph("gcweightbelly", 1.25);
+        p.set_morph("gcweightmuffin", 1.20);
+        p.set_morph("gcweightupperarm", 1.05);
+        p.set_morph("gcweightforearm", 0.90);
+        p.set_morph("gcweightback", 1.15);
+        p.set_morph("gcweightshoulder", 0.90);
+        p.set_morph("gcweightneck", 0.85);
+        out.push(("lucia_npc_raina_plus_size".into(), p));
     }
 
     // 6. Fit Fantasy Body v3 - Preset (Female, imported from Skyrim CBBE 3BBB Body Amazing)
@@ -3639,6 +3682,80 @@ pub fn builtin_starter_presets() -> Vec<(String, BodyPreset)> {
         out.push(("jason_npc_linebacker_male".into(), p));
     }
 
+    // 21. NPC: Heavy Extreme (Exact retail common.rpf PED_BODYSHAPE_HEAVY_EXTREME, mr1 clothes-fitted)
+    {
+        let mut p = BodyPreset::stock("NPC: Heavy Extreme (Plus-Size)", BodyGender::Male);
+        p.author = "Rockstar the Xbox title (PED_BODYSHAPE_HEAVY_EXTREME)".into();
+        p.description = "Exact retail PED_BODYSHAPE_HEAVY_EXTREME build (1.0 across all 12 weight channels + Heavy normal maps) on Jason's mr1 rig — fits 100% of regular Wardrobe clothes.".into();
+        p.normal_tier = NormalTier::Heavy;
+        p.set_morph("gcweightback", 1.00);
+        p.set_morph("gcweightbelly", 1.00);
+        p.set_morph("gcweightbutt", 1.00);
+        p.set_morph("gcweightcalf", 1.00);
+        p.set_morph("gcweightchest", 1.00);
+        p.set_morph("gcweightforearm", 1.00);
+        p.set_morph("gcweighthip", 1.00);
+        p.set_morph("gcweightmuffin", 1.00);
+        p.set_morph("gcweightneck", 1.00);
+        p.set_morph("gcweightshoulder", 1.00);
+        p.set_morph("gcweightthigh", 1.00);
+        p.set_morph("gcweightupperarm", 1.00);
+        out.push(("jason_npc_heavy_extreme".into(), p));
+    }
+
+    // 22. NPC: Nate (Heavy XXL-Fit — mr1 counterpart fitted to 100% of regular Wardrobe clothes)
+    {
+        let mut p = BodyPreset::stock("NPC: Nate (Heavy XXL-Fit)", BodyGender::Male);
+        p.author = "VI Body Studio (mr1 Nate XXL-Fit)".into();
+        p.description = "Soft, broad XXL proportions inspired by Nate Bozer (cs_nate_bozer) built on Jason's mr1 rig with Heavy normal maps so 100% of regular Wardrobe clothes refit cleanly.".into();
+        p.uncapped = true;
+        p.normal_tier = NormalTier::Heavy;
+        p.set_morph("gcweightbelly", 1.45);
+        p.set_morph("gcweightmuffin", 1.35);
+        p.set_morph("gcweightchest", 1.30);
+        p.set_morph("gcweightback", 1.30);
+        p.set_morph("gcweightshoulder", 1.15);
+        p.set_morph("gcweightneck", 1.15);
+        p.set_morph("gcweightupperarm", 1.25);
+        p.set_morph("gcweightforearm", 1.15);
+        p.set_morph("gcweighthip", 1.30);
+        p.set_morph("gcweightbutt", 1.25);
+        p.set_morph("gcweightthigh", 1.30);
+        p.set_morph("gcweightcalf", 1.15);
+        p.set_morph("gcmuscleshoulder", 0.15);
+        p.set_morph("gcmuscleback", 0.15);
+        p.set_morph("gcchestheight", -0.25);
+        out.push(("jason_npc_nate_heavy".into(), p));
+    }
+
+    // 23. NPC: Francisco (Stocky Big-Fit — mr1 counterpart fitted to 100% of regular Wardrobe clothes)
+    {
+        let mut p = BodyPreset::stock("NPC: Francisco (Big Stocky-Fit)", BodyGender::Male);
+        p.author = "VI Body Studio (mr1 Francisco Big-Fit)".into();
+        p.description = "Thick, wide-shouldered stocky heavy build inspired by Francisco Delgado (cs_francisco_delgado) built on Jason's mr1 rig with Heavy normal maps so 100% of regular Wardrobe clothes refit cleanly.".into();
+        p.uncapped = true;
+        p.normal_tier = NormalTier::Heavy;
+        p.set_morph("gcweightbelly", 1.30);
+        p.set_morph("gcweightmuffin", 1.20);
+        p.set_morph("gcweightchest", 1.25);
+        p.set_morph("gcweightback", 1.30);
+        p.set_morph("gcweightshoulder", 1.30);
+        p.set_morph("gcweightneck", 1.25);
+        p.set_morph("gcweightupperarm", 1.20);
+        p.set_morph("gcweightforearm", 1.15);
+        p.set_morph("gcweighthip", 1.15);
+        p.set_morph("gcweightbutt", 1.15);
+        p.set_morph("gcweightthigh", 1.20);
+        p.set_morph("gcweightcalf", 1.10);
+        p.set_morph("gcmuscleshoulder", 0.50);
+        p.set_morph("gcmuscleback", 0.50);
+        p.set_morph("gcmusclechest", 0.45);
+        p.set_morph("gcmuscleupperarm", 0.45);
+        p.set_morph("gcmuscleneck", 0.55);
+        p.set_morph("gcmusclethigh", 0.45);
+        out.push(("jason_npc_francisco_heavy".into(), p));
+    }
+
     out
 }
 
@@ -3829,7 +3946,9 @@ impl BodyStore {
         let has_male = existing.values().any(|p| p.gender == BodyGender::Male);
         let jason_npc_marker = self.root.join(".seeded_jason_npcs_v1");
         let need_jason_npcs = !jason_npc_marker.is_file();
-        if !has_female || !has_male || need_jason_npcs {
+        let heavy_npc_marker = self.root.join(".seeded_heavy_npcs_v1");
+        let need_heavy_npcs = !heavy_npc_marker.is_file();
+        if !has_female || !has_male || need_jason_npcs || need_heavy_npcs {
             const JASON_NPC_SLUGS: &[&str] = &[
                 "jason_steroid_bodybuilder_lv5",
                 "jason_npc_manny_muscles",
@@ -3840,16 +3959,26 @@ impl BodyStore {
                 "jason_npc_boobie_ike",
                 "jason_npc_linebacker_male",
             ];
+            const HEAVY_NPC_SLUGS: &[&str] = &[
+                "jason_npc_heavy_extreme",
+                "jason_npc_nate_heavy",
+                "jason_npc_francisco_heavy",
+                "lucia_npc_raina_plus_size",
+            ];
             for (slug, preset) in builtin_starter_presets() {
                 let want = (preset.gender == BodyGender::Female && !has_female)
                     || (preset.gender == BodyGender::Male && !has_male)
-                    || (need_jason_npcs && JASON_NPC_SLUGS.contains(&slug.as_str()));
+                    || (need_jason_npcs && JASON_NPC_SLUGS.contains(&slug.as_str()))
+                    || (need_heavy_npcs && HEAVY_NPC_SLUGS.contains(&slug.as_str()));
                 if want && !existing.contains_key(&slug) {
                     let _ = self.save_preset(&slug, &preset);
                 }
             }
             if need_jason_npcs {
                 let _ = fs::write(&jason_npc_marker, "1\n");
+            }
+            if need_heavy_npcs {
+                let _ = fs::write(&heavy_npc_marker, "1\n");
             }
         }
         if !self.assignments_path().is_file() {
@@ -4266,10 +4395,14 @@ mod tests {
         assert!(male_count >= 5, "should seed all male starter presets additively");
         assert!(loaded.contains_key("jason_shredded_athletic"));
         assert!(loaded.contains_key("jason_hung_alpha"));
+        assert!(loaded.contains_key("jason_npc_nate_heavy"));
+        assert!(loaded.contains_key("jason_npc_francisco_heavy"));
+        assert!(loaded.contains_key("jason_npc_heavy_extreme"));
+        assert!(loaded.contains_key("lucia_npc_raina_plus_size"));
         assert_eq!(
             loaded.values().filter(|p| p.gender == BodyGender::Female).count(),
-            1,
-            "should not touch or re-seed female presets when female presets already exist"
+            2,
+            "should preserve custom female preset and add only the additive plus-size NPC starter without re-seeding old female starters"
         );
 
         let _ = fs::remove_dir_all(&dir);

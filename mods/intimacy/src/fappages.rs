@@ -909,9 +909,9 @@ static LUCIA_MODE: AtomicBool = AtomicBool::new(false);
 /// `true` = Lucia takes paying incall clients on Fappages (earns real cash);
 /// `false` = legacy "Hire Male Escorts" mode (Lucia pays cash).
 static LUCIA_CLIENT_MODE: AtomicBool = AtomicBool::new(true);
-static LUCIA_LISTING_TIER: AtomicU8 = AtomicU8::new(LuciaListingTier::Standard as u8);
-static LAST_CLIENT_PING_MS: AtomicU64 = AtomicU64::new(0);
-static NEXT_CLIENT_PING_IDX: AtomicU32 = AtomicU32::new(1);
+/// Default to `Paused` so players aren't unsolicitedly opted into escort mode until they open
+/// Fappages on Lucia's phone. Ambient freeroam banner spam is also disabled completely.
+static LUCIA_LISTING_TIER: AtomicU8 = AtomicU8::new(LuciaListingTier::Paused as u8);
 
 #[inline]
 pub fn is_lucia_mode() -> bool {
@@ -1915,37 +1915,50 @@ fn sync_roster_for_protagonist(is_lucia: bool) {
             bbc_mods::pause_entries::set_label(TXT_AD_SUBTITLE_BASE + idx, Some(sub));
             bbc_mods::pause_entries::set_label(TXT_AD_BODY_BASE + idx, Some(body));
         } else if client_mode && tier == LuciaListingTier::VipHighRoller {
-            let rate = effective_ad_rate(i);
-            let kind = FAPPAGES_LUCIA_CLIENT_KINDS[i];
-            if let Ok(hl) = std::ffi::CString::new(format!(
-                "{} — {} (+${rate} VIP{})",
-                ad.display_name.to_uppercase(),
-                kind.short_label().to_uppercase(),
-                if kind == ClientRequestKind::PoleShow { " + TIPS" } else { "" }
-            )) {
-                bbc_mods::pause_entries::set_label(TXT_AD_HEADLINE_BASE + idx, Some(Box::leak(hl.into_boxed_c_str())));
-            }
-            if let Ok(sub) = std::ffi::CString::new(format!(
-                "VIP Request: {}  |  Pays +${rate} Cash  |  Ready Now",
-                kind.short_label()
-            )) {
-                bbc_mods::pause_entries::set_label(TXT_AD_SUBTITLE_BASE + idx, Some(Box::leak(sub.into_boxed_c_str())));
-            }
-            if let Ok(body) = std::ffi::CString::new(format!(
-                "~g~[ACCEPT VIP CLIENT — EARN +${rate}] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~VIP HIGH-ROLLER REQUEST >> {}~s~~n~~n~{} saw your VIP Fappages listing and is ready to come over to your apartment right now for a {} — paying ~g~+${rate} cash~s~{}.",
-                kind.short_label().to_uppercase(),
-                ad.display_name,
-                kind.short_label(),
-                if kind == ClientRequestKind::PoleShow {
-                    " plus live 3D cash tips at your pole (and +$250 if upgraded to full VIP)"
-                } else if kind == ClientRequestKind::LapDance {
-                    " (plus +$250 if upgraded to a full VIP session)"
-                } else {
-                    " straight into your wallet on completion"
-                }
-            )) {
-                bbc_mods::pause_entries::set_label(TXT_AD_BODY_BASE + idx, Some(Box::leak(body.into_boxed_c_str())));
-            }
+            // Allocate VIP label CStrings at most once per process (zero heap leak on repeated switches).
+            static VIP_LABELS: std::sync::OnceLock<Vec<(std::ffi::CString, std::ffi::CString, std::ffi::CString)>> =
+                std::sync::OnceLock::new();
+            let vip_table = VIP_LABELS.get_or_init(|| {
+                FAPPAGES_LUCIA_CLIENT_ADS
+                    .iter()
+                    .enumerate()
+                    .map(|(slot_i, slot_ad)| {
+                        let rate = FAPPAGES_LUCIA_CLIENT_VIP_RATES[slot_i];
+                        let kind = FAPPAGES_LUCIA_CLIENT_KINDS[slot_i];
+                        let hl = std::ffi::CString::new(format!(
+                            "{} — {} (+${rate} VIP{})",
+                            slot_ad.display_name.to_uppercase(),
+                            kind.short_label().to_uppercase(),
+                            if kind == ClientRequestKind::PoleShow { " + TIPS" } else { "" }
+                        ))
+                        .unwrap_or_else(|_| slot_ad.headline_cstr.to_owned());
+                        let sub = std::ffi::CString::new(format!(
+                            "VIP Request: {}  |  Pays +${rate} Cash  |  Ready Now",
+                            kind.short_label()
+                        ))
+                        .unwrap_or_else(|_| slot_ad.subtitle_cstr.to_owned());
+                        let body = std::ffi::CString::new(format!(
+                            "~g~[ACCEPT VIP CLIENT — EARN +${rate}] Press ~INPUT_CELLPHONE_SELECT~ (A / Enter) to Reply on WhatUp!~s~~n~~n~~b~VIP HIGH-ROLLER REQUEST >> {}~s~~n~~n~{} saw your VIP Fappages listing and is ready to come over to your apartment right now for a {} — paying ~g~+${rate} cash~s~{}.",
+                            kind.short_label().to_uppercase(),
+                            slot_ad.display_name,
+                            kind.short_label(),
+                            if kind == ClientRequestKind::PoleShow {
+                                " plus live 3D cash tips at your pole (and +$250 if upgraded to full VIP)"
+                            } else if kind == ClientRequestKind::LapDance {
+                                " (plus +$250 if upgraded to a full VIP session)"
+                            } else {
+                                " straight into your wallet on completion"
+                            }
+                        ))
+                        .unwrap_or_else(|_| slot_ad.body_cstr.to_owned());
+                        (hl, sub, body)
+                    })
+                    .collect()
+            });
+            let (hl, sub, body) = &vip_table[i];
+            bbc_mods::pause_entries::set_label(TXT_AD_HEADLINE_BASE + idx, Some(hl.as_c_str()));
+            bbc_mods::pause_entries::set_label(TXT_AD_SUBTITLE_BASE + idx, Some(sub.as_c_str()));
+            bbc_mods::pause_entries::set_label(TXT_AD_BODY_BASE + idx, Some(body.as_c_str()));
         } else {
             bbc_mods::pause_entries::set_label(TXT_AD_HEADLINE_BASE + idx, Some(ad.headline_cstr));
             bbc_mods::pause_entries::set_label(TXT_AD_SUBTITLE_BASE + idx, Some(ad.subtitle_cstr));
@@ -2754,48 +2767,8 @@ pub fn tick() {
         };
         LUCIA_LISTING_TIER.store(new_tier as u8, Ordering::Release);
         sync_roster_for_protagonist(is_lucia_mode());
-        LAST_CLIENT_PING_MS.store(crate::now_ms(), Ordering::Release);
         crate::undress::request_toast("FAPPAGES LISTING", new_tier.status_label(), 4.0);
         tracing::info!("intimacy/fappages: Lucia listing tier updated -> {new_tier:?}");
-    }
-
-    // Periodic incoming Fappages client notification pings while Lucia's listing is Online in free-roam.
-    if is_lucia_client_mode_active()
-        && lucia_listing_tier() != LuciaListingTier::Paused
-        && !is_cellphone_active()
-        && !crate::is_scene_active()
-        && !crate::native_ui::is_modal_open()
-        && crate::bootycall::active_companion_ped().is_none()
-        && !crate::escort::is_active_dance_or_solicit_fast()
-        && !crate::strip_club::is_on_shift()
-    {
-        let now = crate::now_ms();
-        let last = LAST_CLIENT_PING_MS.load(Ordering::Relaxed);
-        if last == 0 {
-            // Wait ~45s after first entering free-roam before the first ambient ping.
-            LAST_CLIENT_PING_MS.store(now.saturating_sub(65_000), Ordering::Relaxed);
-        } else if now.saturating_sub(last) >= 110_000 {
-            LAST_CLIENT_PING_MS.store(now, Ordering::Release);
-            let slot = 1 + ((NEXT_CLIENT_PING_IDX.fetch_add(1, Ordering::Relaxed) as usize) % (AD_COUNT - 1));
-            let ad = &FAPPAGES_LUCIA_CLIENT_ADS[slot];
-            let kind = FAPPAGES_LUCIA_CLIENT_KINDS[slot];
-            let rate = effective_ad_rate(slot);
-            crate::rva::play_text_alert_sound();
-            crate::undress::request_toast(
-                "FAPPAGES CLIENT REQUEST",
-                &format!(
-                    "{} wants a {} at your apartment (+${rate}). Open Fappages on your phone to accept!",
-                    ad.display_name,
-                    kind.short_label()
-                ),
-                5.0,
-            );
-            tracing::info!(
-                "intimacy/fappages: incoming client alert -> '{}' ({:?}, +${rate})",
-                ad.display_name,
-                kind
-            );
-        }
     }
 
     // Flush deferred detail-view DataModel notifications safely from main thread (`tid != ui_owner_tid`).

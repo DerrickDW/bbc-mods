@@ -554,7 +554,10 @@ pub fn tick_locked(ped: usize) {
                 pp.restore_attempts = 0;
                 pp.next_restore_ms = now.saturating_add(1800);
             } else {
-                pp.capture_after_shop_until_ms = now.saturating_add(2400);
+                // Allow a generous 5 s settle window after Salon / Mirror exits so chair-exit
+                // animations always finish committing the player's new hairstyle/makeup before
+                // retention resumes.
+                pp.capture_after_shop_until_ms = now.saturating_add(5000);
             }
         }
         if any_preview_alive {

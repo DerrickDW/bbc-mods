@@ -62,11 +62,11 @@ const RVA_PLAYER_PED: usize = 0x0AB5_6E38;
 const RVA_COMP_MUL: usize = 0x0ABB_EECC;
 const RVA_COMP_TABLE: usize = 0x0ABB_EED8;
 const RVA_COMP_POOL: usize = 0x0ABB_EEE8;
+mod saved_outfits;
 
 const SUBCATS_ENTRY: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54];
 const PUSH_EVENT_ENTRY: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54];
 const PUT_PIECE_ENTRY: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56];
-
 // Catalog & UI hashes.
 const CAT_WARDROBE: u32 = 0xD1F7_F979;
 const NODE_WARDROBE: u32 = 0x8B4A_FEEF;
@@ -739,7 +739,8 @@ struct Step {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum NativeTab {
     Unknown,
-    Full,        // Outfits / One Pieces
+    Outfits,     // Outfits / Saved Outfits (managed by saved_outfits)
+    OnePieces,   // One Pieces
     Tops,        // Tops
     Bottoms,     // Bottoms
     Footwear,    // Footwear
@@ -783,16 +784,26 @@ struct Pin {
     topless: bool,
 }
 
+struct NativeSelection {
+    tab: NativeTab,
+    ped: usize,
+    before: Vec<WornPiece>,
+    applied: bool,
+    selected_ms: u64,
+}
+
 struct WardrobeState {
     in_wardrobe: bool,
     on_mv_tab: bool,
     preview_dirty: bool,
     preview_applied: bool,
     focused_idx: usize,
+    last_mv_commit: Option<(usize, u64, bool)>,
     cur_shop_tab: u32,
     cur_native_tab: NativeTab,
     tab_bar_visible: bool,
-    last_native_select_ms: u64,
+    selection: Option<NativeSelection>,
+    outfit_select_ms: Option<u64>,
     native_hover_ms: u64,
     last_tab_switch_ms: u64,
     mv_tab_idx: u32,
@@ -801,6 +812,7 @@ struct WardrobeState {
     committed_worn: Vec<WornPiece>,
     native_baseline: Vec<WornPiece>,
     pins: Vec<Pin>,
+    slot_pins: Vec<(u32, Vec<Pin>)>,
     reapply_pins_at: Option<u64>,
     restore_needed: bool,
     restore_since_ms: u64,
@@ -812,6 +824,7 @@ struct WardrobeState {
     reapply_mv_budget: u8,
     last_reapply_ms: u64,
     last_apply_done_ms: u64,
+    last_slot_equip_ms: u64,
     pending: Option<PendingAction>,
     queue: VecDeque<(usize, Vec<Step>)>,
 }
@@ -846,10 +859,12 @@ static STATE: Mutex<WardrobeState> = Mutex::new(WardrobeState {
     preview_dirty: false,
     preview_applied: false,
     focused_idx: 0,
+    last_mv_commit: None,
     cur_shop_tab: u32::MAX,
     cur_native_tab: NativeTab::Unknown,
     tab_bar_visible: true,
-    last_native_select_ms: 0,
+    selection: None,
+    outfit_select_ms: None,
     native_hover_ms: 0,
     last_tab_switch_ms: 0,
     mv_tab_idx: u32::MAX,
@@ -858,6 +873,7 @@ static STATE: Mutex<WardrobeState> = Mutex::new(WardrobeState {
     committed_worn: Vec::new(),
     native_baseline: Vec::new(),
     pins: Vec::new(),
+    slot_pins: Vec::new(),
     reapply_pins_at: None,
     restore_needed: false,
     restore_since_ms: 0,
@@ -869,6 +885,7 @@ static STATE: Mutex<WardrobeState> = Mutex::new(WardrobeState {
     reapply_mv_budget: 0,
     last_reapply_ms: 0,
     last_apply_done_ms: 0,
+    last_slot_equip_ms: 0,
     pending: None,
     queue: VecDeque::new(),
 });
@@ -1069,16 +1086,28 @@ fn rewrite_pins_ini(existing: &str, character: &str, pins: &[Pin]) -> String {
     out
 }
 
-fn save_pins_to_disk(character: &str, pins: &[Pin]) {
-    let Some(path) = wardrobe_pins_path() else { return };
+fn save_pins_to_disk(character: &str, pins: &[Pin]) -> bool {
+    let Some(path) = wardrobe_pins_path() else { return false };
     let _held = PINS_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let existing = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            wlog(format!("failed to read {}: {e}", path.display()));
+            return false;
+        }
+    };
     let updated = rewrite_pins_ini(&existing, character, pins);
+    if existing == updated {
+        return true;
+    }
     if let Err(e) = std::fs::write(&path, updated) {
         wlog(format!("failed to write {}: {e}", path.display()));
+        false
     } else {
         let kept = pins.iter().filter(|p| !p.pieces.is_empty() || p.topless).count();
         wlog(format!("saved {kept} pin(s) for [{character}] to wardrobe-pins.ini"));
+        true
     }
 }
 
@@ -1089,6 +1118,29 @@ fn load_pins_from_disk(character: &str) -> Vec<Pin> {
         return Vec::new();
     };
     parse_pins_ini(&text, character)
+}
+
+fn slot_section_key(character: &str, slot_hash: u32) -> String {
+    format!("{character}.slot.{slot_hash:08x}")
+}
+
+fn canonical_pins_signature(pins: &[Pin]) -> Vec<(String, bool, Vec<(u32, u32, u32)>)> {
+    let mut sig: Vec<(String, bool, Vec<(u32, u32, u32)>)> = pins
+        .iter()
+        .filter(|p| !p.pieces.is_empty() || p.topless)
+        .map(|p| {
+            let mut pieces = p.pieces.clone();
+            pieces.sort_unstable();
+            pieces.dedup();
+            (strip_tag_for(p.strip_slots), p.topless, pieces)
+        })
+        .collect();
+    sig.sort_unstable();
+    sig
+}
+
+fn pins_equivalent(a: &[Pin], b: &[Pin]) -> bool {
+    canonical_pins_signature(a) == canonical_pins_signature(b)
 }
 
 fn request_packs_for_pins(pins: &[Pin]) {
@@ -1123,11 +1175,16 @@ fn request_packs_for_pins(pins: &[Pin]) {
 fn arm_saved_pins_for_active_character(reason: &str) {
     let who = active_female_key();
     let loaded = load_pins_from_disk(who);
+    let bindings = saved_outfits::read_bindings(who);
     let now = ms() as u64;
     let has_pins = !loaded.is_empty();
     {
         let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        st.selection = None;
+        st.outfit_select_ms = None;
         st.pins = loaded;
+        st.slot_pins = bindings;
+        EDIT_REQUESTED.store(has_pins, Ordering::Release);
         st.native_baseline.clear();
         st.reapply_pins_at = if has_pins { Some(now.saturating_add(450)) } else { None };
         st.restore_needed = has_pins;
@@ -1193,7 +1250,6 @@ pub(crate) fn note_lucia_ped(ped: usize, caller_rva: u64) {
         }
     }
     if !IN_APPLY.load(Ordering::Relaxed) {
-        let mut save_after: Option<(&'static str, Vec<Pin>)> = None;
         if let Ok(mut st) = STATE.try_lock() {
             if st.in_wardrobe && st.on_mv_tab && st.active_mv.is_some() && st.reapply_mv_budget > 0 {
                 // When hovering or selecting on "Mandy and Vicki", the game's wardrobe script
@@ -1203,17 +1259,14 @@ pub(crate) fn note_lucia_ped(ped: usize, caller_rva: u64) {
                 st.reapply_mv_at = Some(now + 40);
                 HAS_WORK.store(true, Ordering::Release);
             } else if st.in_wardrobe && !st.on_mv_tab && !st.pins.is_empty() {
-                // If the game just dressed `player_ped` right after a native Select press (e.g. a
-                // flat tab like Outfits where `tab_bar_visible` stays true), unpin conflicting slots
-                // immediately so `build_pin_steps` never strips the newly equipped native piece.
-                if is_player
-                    && st.last_native_select_ms != 0
-                    && now.saturating_sub(st.last_native_select_ms) <= 600
-                {
-                    st.last_native_select_ms = 0;
-                    let tab = st.cur_native_tab;
-                    if unpin_for_tab(&mut st, tab, "native commit on player_ped") {
-                        save_after = Some((active_female_key(), st.pins.clone()));
+                if is_player {
+                    // A native garment may be accepted without replacing a pin
+                    // (e.g. pants with only a top pinned). Observe that too.
+                    if matches!(st.cur_native_tab, NativeTab::Tops | NativeTab::Bottoms) {
+                        wlog(format!("native player apply {:?} caller={caller_rva:x}", st.cur_native_tab));
+                    }
+                    if let Some(sel) = &mut st.selection {
+                        sel.applied |= sel.ped == ped && now.saturating_sub(sel.selected_ms) <= 1500;
                     }
                 }
                 if !st.pins.is_empty() {
@@ -1242,9 +1295,6 @@ pub(crate) fn note_lucia_ped(ped: usize, caller_rva: u64) {
                     HAS_WORK.store(true, Ordering::Release);
                 }
             }
-        }
-        if let Some((who, pins)) = save_after {
-            save_pins_to_disk(who, &pins);
         }
     }
 }
@@ -1853,8 +1903,10 @@ fn classify_native_tab_idx(idx: usize, tops_idx: Option<usize>, orig_kids: usize
         return NativeTab::Unknown;
     }
     let tops = tops_idx.unwrap_or(2);
-    if idx < tops {
-        NativeTab::Full
+    if idx == 0 {
+        NativeTab::Outfits
+    } else if idx < tops {
+        NativeTab::OnePieces
     } else if idx == tops {
         NativeTab::Tops
     } else if idx == tops + 1 {
@@ -1873,7 +1925,7 @@ fn native_tab_for_idx(tab_idx: u32) -> NativeTab {
 
 fn native_tab_for_hash(tab_hash: u32) -> NativeTab {
     if tab_hash == NODE_OUTFITS {
-        return NativeTab::Full;
+        return NativeTab::Outfits;
     }
     if tab_hash == NODE_TOPS {
         return NativeTab::Tops;
@@ -1905,7 +1957,7 @@ const BOTTOM_PRIMARY_SLOTS: &[u32] = &[
 
 fn pin_conflicts_tab(pin: &Pin, tab: NativeTab) -> bool {
     match tab {
-        NativeTab::Full => true,
+        NativeTab::Outfits | NativeTab::OnePieces => true,
         NativeTab::Tops => pin.topless || pin.strip_slots.iter().any(|s| TOP_PRIMARY_SLOTS.contains(s)),
         NativeTab::Bottoms => pin.strip_slots.iter().any(|s| BOTTOM_PRIMARY_SLOTS.contains(s)),
         NativeTab::Footwear => pin.strip_slots.iter().any(|s| FOOTWEAR_SLOTS.contains(s)),
@@ -1913,21 +1965,16 @@ fn pin_conflicts_tab(pin: &Pin, tab: NativeTab) -> bool {
     }
 }
 
-fn unpin_for_tab(st: &mut WardrobeState, tab: NativeTab, reason: &str) -> bool {
-    if st.pins.is_empty() || matches!(tab, NativeTab::Unknown | NativeTab::Accessories) {
-        return false;
-    }
-    let before = st.pins.len();
-    st.pins.retain(|pin| !pin_conflicts_tab(pin, tab));
-    if st.pins.len() != before {
-        wlog(format!(
-            "unpinned {} group(s) for {tab:?} ({reason}, {} pin(s) left)",
-            before - st.pins.len(),
-            st.pins.len()
-        ));
-        return true;
-    }
-    false
+// A click can be a category, a locked row, or a preview. Only the actual
+// player wearing a changed native item after APPLY_OUTFIT confirms replacement.
+fn confirmed_replacement(pin: &Pin, sel: &NativeSelection, ped: usize, cur: &[WornPiece]) -> bool {
+    sel.applied && sel.ped == ped && pin_can_be_edited_on_tab(pin, sel.tab)
+        && cur.iter().any(|w| {
+            pin.strip_slots.contains(&w.slot)
+                && !sel.before.contains(w)
+                && !is_mv_item(w.item)
+                && !pin.pieces.iter().any(|&(item, var, _)| (item, var) == (w.item, w.variant))
+        })
 }
 
 fn update_native_baseline(st: &mut WardrobeState, cur: &[WornPiece]) {
@@ -2079,7 +2126,11 @@ fn enter_mv_tab() {
         }
         let cur = snap_ped.map(worn).unwrap_or_default();
         update_native_baseline(&mut st, &cur);
+        st.selection = None;
+        st.outfit_select_ms = None;
         st.committed_worn = cur;
+        st.last_mv_commit = None;
+        toggle::labels(&st.committed_worn);
         wlog(format!(
             "entered 'Mandy and Vicki' tab (cur_tab={}, mv_tab={}, snap_ped={:#x}, snapshot={} worn pieces, pins={})",
             st.cur_shop_tab,
@@ -2207,6 +2258,40 @@ fn leave_mv_tab(restore_if_dirty: bool, reason: &str) {
     }
 }
 
+static CLOTHING_REVISION: AtomicU32 = AtomicU32::new(0);
+static EDIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+// Body Studio calls with 1 only on confirmed selection, 0 to poll for a later equip.
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_wardrobe_naked_v1(commit: u32) -> u32 {
+    if commit == 1 && BASE.load(Ordering::Acquire) != 0 && player_ped().is_some_and(on_lucias_model) {
+        {
+            let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            st.pins.clear();
+            st.committed_worn.clear();
+            st.native_baseline.clear();
+            st.pending = None;
+            st.queue.clear();
+            st.active_mv = None;
+            st.reapply_pins_at = None;
+            st.reapply_mv_at = None;
+            st.reapply_mv_budget = 0;
+            st.preview_dirty = false;
+            st.preview_applied = false;
+            st.restore_needed = false;
+            st.last_slot_equip_ms = 0;
+            st.selection = None;
+            st.outfit_select_ms = None;
+            RESTORE_PENDING.store(false, Ordering::Release);
+            EDIT_REQUESTED.store(false, Ordering::Release);
+        }
+        let who = active_female_key();
+        let saved = save_pins_to_disk(who, &[]);
+        wlog(format!("Naked selected [{who}] released active pins persisted={saved}"));
+    }
+    CLOTHING_REVISION.load(Ordering::Acquire)
+}
+
 fn queue_entry(idx: usize, commit: bool) {
     if idx >= MV_CATALOG.len() {
         return;
@@ -2216,25 +2301,58 @@ fn queue_entry(idx: usize, commit: bool) {
     let mut pins_to_save: Option<Vec<Pin>> = None;
     {
         let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if !st.on_mv_tab || !st.in_wardrobe { return; }
+        if commit && toggle::duplicate(st.last_mv_commit, idx, now) {
+            return;
+        }
+        // Refocusing the just-confirmed row must not preview it back on.
+        if !commit && st.focused_idx == idx
+            && st.active_mv.as_ref().is_some_and(|(i,_,done)| *i == idx && *done)
+        {
+            return;
+        }
         st.focused_idx = idx;
-        let target = predicted_worn(&st.committed_worn, entry);
+        let worn = toggle::worn_entry(&st.committed_worn, entry);
+        let removing = commit && worn;
+        let target = if removing {
+            toggle::without(&st.committed_worn, entry)
+        } else if worn {
+            st.committed_worn.clone()
+        } else {
+            predicted_worn(&st.committed_worn, entry)
+        };
         if commit {
             st.preview_dirty = false;
             st.preview_applied = false;
-            record_pins(&mut st, entry);
+            st.selection = None;
+            st.outfit_select_ms = None;
+            st.last_mv_commit = Some((idx, now, removing));
+            if removing {
+                toggle::release(&mut st.pins, entry);
+                st.reapply_pins_at = None;
+                wlog(format!("removed {} ({} active pins remain)", entry.label.to_string_lossy(), st.pins.len()));
+            } else {
+                record_pins(&mut st, entry);
+            }
+            toggle::labels(&target);
+            st.last_slot_equip_ms = 0;
+            CLOTHING_REVISION.fetch_add(1, Ordering::Release);
+            EDIT_REQUESTED.store(true, Ordering::Release);
             st.committed_worn = target.clone();
             st.restore_needed = false;
             RESTORE_PENDING.store(false, Ordering::Release);
             pins_to_save = Some(st.pins.clone());
-            // Clear any conflicting Undress taken slots (both stripped slots and all slots worn in target)
-            // so Undress never strips the newly equipped or restored outfit pieces.
-            let mut clear_slots: Vec<u32> = entry.strip_slots.to_vec();
-            for w in &target {
-                if FULL_OUTFIT_STRIP.contains(&w.slot) && !clear_slots.contains(&w.slot) {
-                    clear_slots.push(w.slot);
+            // Equipping clears conflicting taken slots. A removal must leave
+            // unrelated slots alone, especially on a full custom outfit row.
+            if !removing {
+                let mut clear_slots: Vec<u32> = entry.strip_slots.to_vec();
+                for w in &target {
+                    if FULL_OUTFIT_STRIP.contains(&w.slot) && !clear_slots.contains(&w.slot) {
+                        clear_slots.push(w.slot);
+                    }
                 }
+                crate::undress::clear_taken_for_slots(&clear_slots);
             }
-            crate::undress::clear_taken_for_slots(&clear_slots);
         } else {
             st.preview_dirty = true;
         }
@@ -2245,7 +2363,16 @@ fn queue_entry(idx: usize, commit: bool) {
         // Debounce uncommitted hover previews by 140 ms so tapping RB/LB past "Mandy and Vicki"
         // never fires a stray preview onto the player ped; commits apply immediately (0 ms).
         let apply_at = if commit { now } else { now.saturating_add(140) };
-        st.pending = Some(PendingAction::ApplyEntry { idx, target, commit, since_ms: now, apply_at, pack_asked: false });
+        st.pending = Some(if removing {
+            // Removing a row does not require loading the pack it came from.
+            // A just-submitted hover can still be in flight. Use the same
+            // settlement guard as Back so that the diff sees the finished look.
+            PendingAction::RestoreCommitted {
+                not_before_ms: st.last_apply_done_ms.saturating_add(320),
+            }
+        } else {
+            PendingAction::ApplyEntry { idx, target, commit, since_ms: now, apply_at, pack_asked: false }
+        });
         HAS_WORK.store(true, Ordering::Release);
     }
     if let Some(pins) = pins_to_save {
@@ -2266,6 +2393,14 @@ unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: 
             let default_tab = TREE.lock().unwrap_or_else(|e| e.into_inner()).orig_kids as u32;
             {
                 let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+                let opening = !st.in_wardrobe || st.wardrobe_exit_ms != 0;
+                if opening {
+                    st.selection = None;
+                    st.outfit_select_ms = None;
+                    if is_female && tab_enabled && !st.pins.is_empty() {
+                        EDIT_REQUESTED.store(true, Ordering::Release);
+                    }
+                }
                 st.in_wardrobe = true;
                 st.wardrobe_root_ms = now;
                 st.wardrobe_exit_ms = 0;
@@ -2403,6 +2538,10 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
             {
                 let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
                 if st.in_wardrobe {
+                    if !st.selection.as_ref().is_some_and(|s| s.applied) {
+                        st.selection = None;
+                        st.outfit_select_ms = None;
+                    }
                     st.wardrobe_exit_ms = ms() as u64;
                     HAS_WORK.store(true, Ordering::Release);
                 }
@@ -2416,6 +2555,7 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                 let mut action: i8 = 0;
                 {
                     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+                    st.outfit_select_ms = None;
                     st.cur_shop_tab = ev[1];
                     if resolved_tab != NativeTab::Unknown {
                         st.cur_native_tab = resolved_tab;
@@ -2446,6 +2586,7 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                 let is_female = player_ped().is_some_and(on_lucias_model) && MV_TAB_ON.load(Ordering::Relaxed);
                 let (action, prev_tab, next_tab, vis) = {
                     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+                    st.outfit_select_ms = None;
                     st.last_tab_switch_ms = now;
                     if st.mv_tab_idx == u32::MAX && default_orig > 0 {
                         st.mv_tab_idx = default_orig;
@@ -2518,32 +2659,32 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                         if !st.tab_bar_visible || (past_open_settle && (ev[1] != 0 || st.native_hover_ms != 0)) {
                             st.native_hover_ms = now;
                         }
+                        if st.last_slot_equip_ms != 0 && now.saturating_sub(st.last_slot_equip_ms) > 350 {
+                            st.last_slot_equip_ms = 0;
+                        }
                     }
-                    // Player explicitly selected a native wardrobe item (e.g. Denim Shorts in Bottoms):
-                    // unpin conflicting Mandy/Vicki slots even if the chosen item was in `baseline_native`.
                     let is_native_select = (ev[0] == EV_ITEM_SELECTED && ev[2] == 0)
                         || (matches!(ev[0], EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION)
                             && (is_select_hk(ev[1]) || is_select_hk(ev[2])));
                     if is_native_select {
-                        let now = ms() as u64;
-                        let mut save_after: Option<Vec<Pin>> = None;
-                        {
+                        if let Some(ped) = player_ped().filter(|&p| on_lucias_model(p)) {
                             let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-                            st.last_native_select_ms = now;
-                            if !st.tab_bar_visible {
-                                // Inside a subcategory list (e.g. Bottoms -> Shorts): Select commits immediately.
-                                let tab = st.cur_native_tab;
-                                if unpin_for_tab(&mut st, tab, "native item selected") {
-                                    save_after = Some(st.pins.clone());
-                                }
-                                if !st.pins.is_empty() {
-                                    st.reapply_pins_at = Some(now + 120);
+                            let tab = st.cur_native_tab;
+                            // A full outfit doesn't use the single-piece replacement
+                            // logic. Pair this choice with the service commit.
+                            st.outfit_select_ms = (st.in_wardrobe && !st.on_mv_tab
+                                && st.wardrobe_exit_ms == 0 && tab == NativeTab::Outfits)
+                                .then(|| ms() as u64);
+                            if st.in_wardrobe && st.wardrobe_exit_ms == 0
+                                && st.pins.iter().any(|p| pin_can_be_edited_on_tab(p, tab))
+                            {
+                                let before = worn(ped);
+                                if !before.is_empty() {
+                                    st.selection = Some(NativeSelection { tab, ped, before, applied: false, selected_ms: ms() as u64 });
+                                    st.reapply_pins_at = Some((ms() as u64).saturating_add(280));
                                     HAS_WORK.store(true, Ordering::Release);
                                 }
                             }
-                        }
-                        if let Some(pins) = save_after {
-                            save_pins_to_disk(active_female_key(), &pins);
                         }
                     }
                 }
@@ -2683,7 +2824,7 @@ fn build_target_steps(ped: usize, target: &[WornPiece], _topless: bool) -> Vec<S
 
 /// Called from `undress_log::lock_seen` on a game script thread. Virtually free when idle.
 pub(crate) fn tick() {
-    let has_work = HAS_WORK.load(Ordering::Acquire);
+    let has_work = HAS_WORK.load(Ordering::Acquire) || EDIT_REQUESTED.load(Ordering::Acquire);
     let restore_pending = RESTORE_PENDING.load(Ordering::Acquire);
     if (!has_work && !restore_pending) || IN_TICK.with(|f| f.get()) {
         return;
@@ -2719,7 +2860,7 @@ fn pin_can_be_edited_on_tab(pin: &Pin, tab: NativeTab) -> bool {
             .strip_slots
             .iter()
             .any(|s| ACCESSORY_SLOT_GROUPS.iter().any(|g| g.contains(s))),
-        NativeTab::Unknown => false,
+        NativeTab::Unknown | NativeTab::Outfits => false,
         other => pin_conflicts_tab(pin, other),
     }
 }
@@ -2735,6 +2876,14 @@ fn pin_has_new_native(pin: &Pin, cur: &[WornPiece]) -> bool {
 
 fn build_pin_steps(ped: usize, pins: &[Pin], yield_tab: NativeTab) -> Vec<Step> {
     let cur = worn(ped);
+    let mut steps = plan_pin_steps(&cur, pins, yield_tab, item_def_exists);
+    if !steps.is_empty() {
+        ensure_own_nipples(&cur, &mut steps);
+    }
+    steps
+}
+
+fn plan_pin_steps(cur: &[WornPiece], pins: &[Pin], yield_tab: NativeTab, loaded: impl Fn(u32) -> bool) -> Vec<Step> {
     let mut steps: Vec<Step> = Vec::new();
     for pin in pins {
         // Yield cleanly while browsing a conflicting native wardrobe tab on `preview_ped` (e.g.
@@ -2744,14 +2893,14 @@ fn build_pin_steps(ped: usize, pins: &[Pin], yield_tab: NativeTab) -> Vec<Step> 
         if pin_conflicts_tab(pin, yield_tab) {
             continue;
         }
-        if yield_tab == NativeTab::Accessories && pin_can_be_edited_on_tab(pin, yield_tab) && pin_has_new_native(pin, &cur) {
+        if yield_tab == NativeTab::Accessories && pin_can_be_edited_on_tab(pin, yield_tab) && pin_has_new_native(pin, cur) {
             continue;
         }
         // Only apply a pin whose pieces are loaded (avoids retrying unloaded packs).
-        if !pin.pieces.iter().all(|&(item, _, _)| item_def_exists(item)) {
+        if !pin.pieces.iter().all(|&(item, _, _)| loaded(item)) {
             continue;
         }
-        for w in &cur {
+        for w in cur {
             if pin.strip_slots.contains(&w.slot)
                 && !pin.pieces.iter().any(|&(item, var, _)| item == w.item && var == w.variant)
                 && !steps.iter().any(|s| !s.add && s.item == w.item)
@@ -2767,13 +2916,15 @@ fn build_pin_steps(ped: usize, pins: &[Pin], yield_tab: NativeTab) -> Vec<Step> 
             }
         }
     }
-    if !steps.is_empty() {
-        ensure_own_nipples(&cur, &mut steps);
-    }
     steps
 }
 
+#[path = "wardrobe/preview.rs"]
+mod preview;
+mod toggle;
+
 fn work(now: u64) {
+    let edit = EDIT_REQUESTED.swap(false, Ordering::AcqRel);
     let Some(ped) = player_ped() else {
         HAS_WORK.store(false, Ordering::Relaxed);
         return;
@@ -2789,6 +2940,10 @@ fn work(now: u64) {
         // Jason back to Lucia/Mandy/Vicki restores saved outfits immediately.
         HAS_WORK.store(false, Ordering::Relaxed);
         return;
+    }
+
+    if edit {
+        saved_outfits::sync_changed_mix();
     }
 
     // 1. Expand pending preview/commit/restore action once required item defs are loaded,
@@ -2950,15 +3105,24 @@ fn work(now: u64) {
                 if now >= at && now.saturating_sub(st.last_reapply_ms) >= 90 {
                     st.reapply_pins_at = None;
                     let p_cur = worn(ped);
-                    let edit_tab = st.cur_native_tab;
-                    let before = st.pins.len();
-                    st.pins.retain(|pin| !(pin_can_be_edited_on_tab(pin, edit_tab) && pin_has_new_native(pin, &p_cur)));
-                    if st.pins.len() != before {
-                        wlog(format!(
-                            "unpinned {} group(s) on {edit_tab:?}: player committed new native piece(s)",
-                            before - st.pins.len()
-                        ));
-                        save_pins_after = Some((active_female_key(), st.pins.clone()));
+                    if matches!(st.cur_native_tab, NativeTab::Tops | NativeTab::Bottoms) {
+                        let pieces: Vec<_> = p_cur.iter()
+                            .filter(|w| TOP_PRIMARY_SLOTS.contains(&w.slot) || BOTTOM_PRIMARY_SLOTS.contains(&w.slot))
+                            .map(|w| (w.slot, w.item, w.variant))
+                            .collect();
+                        wlog(format!("native worn {:?} pieces={pieces:x?}", st.cur_native_tab));
+                    }
+                    // A preview can finish before the player request starts.
+                    // Keep the click available for the player callback. Expiry
+                    // only discards stale intent, never authorizes a replacement.
+                    if let Some(sel) = st.selection.take_if(|s| s.applied || now.saturating_sub(s.selected_ms) > 1500) {
+                        let before = st.pins.len();
+                        st.pins.retain(|pin| !confirmed_replacement(pin, &sel, ped, &p_cur));
+                        let removed = before - st.pins.len();
+                        wlog(format!("selection {:?} player_apply={} confirmed_replacements={removed}", sel.tab, sel.applied));
+                        if removed != 0 {
+                            save_pins_after = Some((active_female_key(), st.pins.clone()));
+                        }
                     }
                     update_native_baseline(&mut st, &p_cur);
                     if !st.pins.is_empty() {
@@ -2969,11 +3133,15 @@ fn work(now: u64) {
                         // player's committed Mandy/Vicki outfit stays visible immediately!
                         let actively_browsing_native = !st.tab_bar_visible
                             || (st.native_hover_ms != 0 && now.saturating_sub(st.native_hover_ms) <= 1500);
-                        let preview_yield_tab = if st.wardrobe_exit_ms == 0 && actively_browsing_native {
-                            st.cur_native_tab
-                        } else {
-                            NativeTab::Unknown
-                        };
+                        let just_equipped_saved_slot = st.cur_native_tab == NativeTab::Outfits
+                            && st.last_slot_equip_ms != 0
+                            && now.saturating_sub(st.last_slot_equip_ms) <= 2000;
+                        let preview_yield_tab =
+                            if st.wardrobe_exit_ms == 0 && actively_browsing_native && !just_equipped_saved_slot {
+                                st.cur_native_tab
+                            } else {
+                                NativeTab::Unknown
+                            };
                         let mut queued_any = false;
                         for &p in &peds {
                             let yield_tab = if p == ped { NativeTab::Unknown } else { preview_yield_tab };
@@ -3162,6 +3330,7 @@ pub fn install(base: usize) {
         tracing::warn!("wardrobe: push_event hook NOT placed: {e}");
         return;
     }
+    saved_outfits::install(base);
     bbc_mods::switches::register(bbc_mods::switches::Switch {
         group: "Undress",
         key: "wardrobe.mv_tab",
@@ -3226,6 +3395,47 @@ mod tests {
     }
 
     #[test]
+    fn rejected_selection_or_preview_cannot_clear_pins() {
+        let pin = Pin { pieces: vec![(0x191c_995c, BASE_VARIANT, SLOT_UNDIES)],
+            strip_slots: UNDIES_PIECE_STRIP, baseline_native: vec![123], topless: false };
+        let original = WornPiece { item: 0x191c_995c, variant: BASE_VARIANT, slot: SLOT_UNDIES };
+        let shorts = WornPiece { item: 123, variant: BASE_VARIANT, slot: SLOT_SHORTS };
+        let mut sel = NativeSelection { tab: NativeTab::Bottoms, ped: 42, before: vec![original], applied: false, selected_ms: 0 };
+        assert!(!confirmed_replacement(&pin, &sel, 42, &[shorts]));
+        sel.applied = true;
+        assert!(!confirmed_replacement(&pin, &sel, 43, &[shorts]));
+        assert!(!confirmed_replacement(&pin, &sel, 42, &[original]));
+        assert!(!confirmed_replacement(&pin, &sel, 42, &[]));
+        assert!(confirmed_replacement(&pin, &sel, 42, &[shorts]));
+        sel.tab = NativeTab::Tops;
+        assert!(!confirmed_replacement(&pin, &sel, 42, &[shorts]));
+    }
+
+    #[test]
+    fn native_pants_replace_only_the_bikini_bottom() {
+        let pins = parse_pins_ini(
+            "[lucia]\npin = bra|0|662d9bf7:44e21c90:a997270c\npin = undies|0|191c995c:44e21c90:768bc00a\n",
+            "lucia",
+        );
+        assert_eq!(pins.len(), 2);
+        let top = WornPiece { item: 0x662d_9bf7, variant: BASE_VARIANT, slot: SLOT_BRAS };
+        let bottom = WornPiece { item: 0x191c_995c, variant: BASE_VARIANT, slot: SLOT_UNDIES };
+        let pants = WornPiece { item: 0x1234_5678, variant: BASE_VARIANT, slot: SLOT_PANTS };
+        let mut sel = NativeSelection {
+            tab: classify_native_tab_idx(3, Some(2), 7),
+            ped: 42, before: vec![top, bottom], applied: false, selected_ms: 0,
+        };
+        let current = [top, pants];
+        assert!(pins.iter().all(|p| !confirmed_replacement(p, &sel, 42, &current)));
+        sel.applied = true;
+        let remaining: Vec<_> = pins.iter()
+            .filter(|p| !confirmed_replacement(p, &sel, 42, &current)).collect();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].pieces[0].0, top.item);
+        assert!(!pin_conflicts_tab(remaining[0], NativeTab::Bottoms));
+    }
+
+    #[test]
     fn vanilla_top_commit_never_unpins_mandy_shorts() {
         let shorts_pin = Pin {
             pieces: vec![(0xf7b4_7268, BASE_VARIANT, SLOT_SHORTS)],
@@ -3249,5 +3459,51 @@ mod tests {
         assert!(!(pin_can_be_edited_on_tab(&shorts_pin, NativeTab::Tops) && pin_has_new_native(&shorts_pin, &p_cur)));
         // On NativeTab::Bottoms, selecting vanilla shorts DOES unpin the Shorts pin.
         assert!(pin_can_be_edited_on_tab(&shorts_pin, NativeTab::Bottoms) && pin_has_new_native(&shorts_pin, &p_cur));
+        // On NativeTab::Outfits (Saved Outfits), neither pin is blindly unpinned by generic Select/hover.
+        assert!(!pin_can_be_edited_on_tab(&top_pin, NativeTab::Outfits));
+        assert!(!pin_can_be_edited_on_tab(&shorts_pin, NativeTab::Outfits));
+    }
+
+    #[test]
+    fn saved_outfit_slot_pins_ini_roundtrip_and_equivalence() {
+        let bikini_pins = vec![
+            Pin {
+                pieces: vec![(0x662d_9bf7, BASE_VARIANT, SLOT_BRAS)],
+                strip_slots: BRA_PIECE_STRIP,
+                baseline_native: vec![0x28d0_0594],
+                topless: false,
+            },
+            Pin {
+                pieces: vec![(0x191c_995c, BASE_VARIANT, SLOT_UNDIES)],
+                strip_slots: UNDIES_PIECE_STRIP,
+                baseline_native: vec![0x7bfe_b245],
+                topless: false,
+            },
+        ];
+        let vicki_pins = vec![Pin {
+            pieces: vec![(0x4a3a_9b7b, BASE_VARIANT, SLOT_BRAS)],
+            strip_slots: BRA_PIECE_STRIP,
+            baseline_native: Vec::new(),
+            topless: false,
+        }];
+        let slot1 = slot_section_key("lucia", 0xca63_79ea);
+        let slot2 = slot_section_key("lucia", 0x9dc7_a0b3);
+
+        let t1 = rewrite_pins_ini("", "lucia", &bikini_pins);
+        let t2 = rewrite_pins_ini(&t1, &slot1, &bikini_pins);
+        let t3 = rewrite_pins_ini(&t2, &slot2, &vicki_pins);
+
+        let loaded_s1 = parse_pins_ini(&t3, &slot1);
+        let loaded_s2 = parse_pins_ini(&t3, &slot2);
+        // `pins_equivalent` must match even though `baseline_native` is not persisted to disk.
+        assert!(pins_equivalent(&bikini_pins, &loaded_s1));
+        assert!(pins_equivalent(&vicki_pins, &loaded_s2));
+        assert!(!pins_equivalent(&bikini_pins, &loaded_s2));
+
+        // Overwriting slot1 with a pure vanilla outfit removes only slot1, keeping slot2 & [lucia].
+        let t4 = rewrite_pins_ini(&t3, &slot1, &[]);
+        assert!(parse_pins_ini(&t4, &slot1).is_empty());
+        assert!(pins_equivalent(&vicki_pins, &parse_pins_ini(&t4, &slot2)));
+        assert!(pins_equivalent(&bikini_pins, &parse_pins_ini(&t4, "lucia")));
     }
 }

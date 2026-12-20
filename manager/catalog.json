@@ -1,5 +1,5 @@
 {
-  "version": "0.7.61",
+  "version": "0.7.62",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -33,10 +33,10 @@
     {
       "id": "undress-wardrobe",
       "name": "Undress, Character Swap & Wardrobe",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "tag": "WARDROBE",
       "always_on": false,
-      "description": "Adds a dedicated CLOTHES tab to the loadout wheel (WEAPONS | ITEMS | CLOTHES — cycle with RB/Q, toggle Top, Bra/Pasties, Bottoms, Underwear, Shoes, and Accessories live with A/Cross/Enter or D-pad Down; works in both Hold and Hold & Release loadout modes), lets Lucia play as herself, Mandy, or Vicki under Pause Menu > Mod Settings > Undress (preserving each character's own body shape, skin, nipples/areolas, and exact skin-tone-matched genitals for Lucia, Mandy, and Vicki), includes a 1-click Mandy Skin & Areola Texture Patch below (with automatic backup & restore), and adds a 'Mandy and Vicki' mix-and-match tab with 33 outfits & pieces to Lucia/Mandy/Vicki's safehouse wardrobe.",
+      "description": "Adds a dedicated CLOTHES tab to the loadout wheel (WEAPONS | ITEMS | CLOTHES — cycle with RB/Q, toggle Top, Bra/Pasties, Bottoms, Underwear, Shoes, and Accessories live with A/Cross/Enter or D-pad Down; works in both Hold and Hold & Release loadout modes), lets Lucia play as herself, Mandy, or Vicki under Pause Menu > Mod Settings > Undress (preserving each character's own body shape, skin, nipples/areolas, and exact skin-tone-matched genitals for Lucia, Mandy, and Vicki), includes a 1-click Mandy Skin & Areola Texture Patch below (with automatic backup & restore), and adds a 'Mandy and Vicki' mix-and-match tab with 33 outfits & pieces to Lucia/Mandy/Vicki's safehouse wardrobe. Select a fully worn Mandy and Vicki outfit or individual piece again to take it off without deleting saved combinations.",
       "switches": [
         {
           "key": "undress.on",
@@ -48,7 +48,7 @@
         {
           "key": "wardrobe.mv_tab",
           "label": "Mandy & Vicki Wardrobe Tab",
-          "help": "Adds a 'Mandy and Vicki' mix-and-match tab (33 outfits & pieces) to Lucia/Mandy/Vicki's safehouse wardrobe.",
+          "help": "Adds a 'Mandy and Vicki' mix-and-match tab (33 outfits & pieces) to Lucia/Mandy/Vicki's safehouse wardrobe. Select a worn outfit or piece again to unequip it.",
           "needs": null,
           "default_on": true
         }
@@ -219,7 +219,7 @@
     {
       "id": "salon-plus",
       "name": "Salon Plus — Retain Hairstyles & Makeup + All Styles at Every Salon",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "tag": "WARDROBE",
       "always_on": false,
       "description": "Standalone universal plugin (mods/salon_plus.dll) that retains your salon and Body Studio hairstyles, hair colors, facial hair, and makeup after sleeping, showering, freshening up, or using 'Get Dressed', and unlocks all hairstyles, hair colors, makeup, and facial hair styles offered across the map at every salon, hair salon, and barbershop.",
@@ -243,10 +243,10 @@
     {
       "id": "vi-body",
       "name": "VI CBBE — Body Studio, OBody NPC Switcher & Naked Wardrobe",
-      "version": "1.4.5",
+      "version": "1.5.0",
       "tag": "BODY",
       "always_on": false,
-      "description": "Supports Lucia, Mandy, Vicki, Jason, and all Female World NPCs via VI OBody with strict male/female preset & slider isolation (standalone repo: github.com/fxceless/VICBBE). NEW in v1.4.0: Complete Hair, Makeup, Facepaint, Tattoos, Piercings, Grillz, Ethnicity, Body Skin Shade & Eye Color Studio inside Safehouse Wardrobe BODY STUDIO with the native Salon face-zoom camera — 231 female / 257 male hairstyles (player + NPC), fully mix-and-match makeup & nails (eyeshadow, eyeliner, face, blush, lipstick, gloss, lip liner, 305 brow colors, lashes, fingernails & toenails), gender-isolated 3D lip sculpting, native Layer-0 facepaint (15 styles, 21 RGB colors, 4 PBR finishes — renders cleanly underneath all makeup), separated earrings & piercings, teeth/grillz with live mouth-open preview, 8-zone full-body tattoos, 6 ethnic head sets + 6 body skin shades + 132 skin tones + 13 iris eye colors (with full head-to-toe & nude anatomy matching + full Mandy-Areola-Patcher compatibility across Lucia, Mandy & Vicky), Jason Bodybuilder Lv5 & jacked male body types, and independent named Face Presets. Also includes Body Sweat & Body Oil, Lucia Bodybuilder Lv4/Lv5, Calf Bone, Cellulite/Stretchmarks/Tanlines, 3D Pubic/Armpit Hair, VI OBody, OUTFITS -> Naked for all 4 characters, starter presets, and VI-Body-Preset-Installer.exe. Apply the 1-click Mandy Areola Patch below once for Mandy's matching chest areolas (required for both VI CBBE and VISF).",
+      "description": "Body Studio now groups the controls into nine categories, including Character Swap. Mix compatible faces, hair, and body options with live previews. Includes separate face and body presets, makeup, piercings and grills, tattoos, body details, VI OBody, grooming and accessory persistence, starter presets, and VI-Body-Preset-Installer.exe. Use the Mandy Areola Patch below for the matching Mandy textures. Standalone project at github.com/fxceless/VICBBE.",
       "switches": [
         {
           "key": "vi_body.enabled",
@@ -281,7 +281,7 @@
     {
       "id": "intimacy",
       "name": "VISF — VI Sex Framework (WIP)",
-      "version": "0.1.23",
+      "version": "0.1.24",
       "tag": "WIP",
       "always_on": false,
       "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for an Xbox title supporting BOTH playable protagonists (Jason & Lucia — including Jason <-> Lucia mutual intimacy & Character-Swapped Mandy & Vicki; standalone repo: github.com/fxceless/VISF). NEW in v0.1.23 (Standalone v0.1.21-wip): (1) Dedicated SFM First-Person POV Pack (sfm_pov_pack — 7 first-person positions: Doggy POV, Kneeling Blowjob POV, Mating Press POV, Cowgirl Ride POV, Reverse Cowgirl POV, Prone Bone POV, Standing Rear POV) alongside all 14 untouched 3rd-person packs (142 total positions across 15 packs), with scoped auto-POV camera & automatic upper-body/chest-hair hide/restore that activates ONLY inside first-person packs and immediately restores 3rd-person Orbit + upper body on exit. (2) Whole-Pack Skipping Hotkeys: jump whole animation packs mid-scene via Backslash/Insert (Next Pack) & Delete (Prev Pack) on keyboard or LB+X / L1+Square (Next) & LB+A / L1+Cross (Prev) on controller. Also includes Lucia Reversed Escort/Stripper Incall App & Apartment Pole/Floor/Lap-Dance Shows with 3D Cash Tips, DualSense Support & Thrust-Impact Haptics, Native Jack of Hearts Strip Club Job, Jason <-> Lucia Mutual Intimacy, Club & Street Flirting ('Rizz'), Pester v2 (50 Unique Women + 50 AI Portraits), Lucia Street Escort & Street Twerk (T / LB + D-Pad Down), Playable Lucia Support, Jason's Mandy (Pipework + Bootycall), 10 female Fappages escorts, Real Crib Furniture across 15 safehouses, Public Walls, Parked Car Sex & Open Pickup Truck Beds, and customizable KB+M & controller keybinds. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. 1-CLICK PATCHERS BELOW: Apply Pester & Fappages UI Patch + Apply Mandy Areola Patch.",

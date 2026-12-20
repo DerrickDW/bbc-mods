@@ -12,7 +12,7 @@
 //!   fixing both 1-piece `OutfitDef`s and non-`BASE_VARIANT` pieces so every option applies cleanly
 //!   on BOTH the real player ped AND the Safehouse Wardrobe preview clone ped.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::mem::size_of;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -172,6 +172,7 @@ const SLOT_LEG_HAIR_COLOR: u32 = body_details::SLOT_LEG_HAIR_COLOR;     // Jason
 const SLOT_FULL_BODY_HAIR: u32 = body_details::SLOT_FULL_BODY_HAIR;     // joaat("bodyhair") — Jason full body hair (male-only here)
 const SLOT_SKINTONE: u32 = body_details::SLOT_SKINTONE; // native unisex CSkinTone wardrobe slot (123 retail shades)
 const TAG_KEY_SKIN_TONE: u32 = 0x0D6D_E047;         // ItemDef tag key -> CSkinTone hash (`27a7a4ef`)
+const TAG_KEY_ETHNICITY: u32 = 0x6BA0_D406;         // ItemDef tag key -> ethnicity (`joaat("ethnicity")`)
 
 const MAKEUP_PRESET_SLOTS: &[u32] = &[
     SLOT_MAKEUP_FACEFULL,
@@ -433,11 +434,86 @@ struct HairMakeupState {
     /// boundary slots (e.g. `0xB249C93B` Left/Right Arm or `0x12926679` Head/Chest).
     tattoo_zone_slots: HashMap<GroomCategory, Vec<u32>>,
     tattoo_zone_items: HashMap<GroomCategory, HashSet<u32>>,
-    pending: Option<PendingGroomApply>,
+    pending: VecDeque<PendingGroomApply>,
     retries: u8,
 }
 
+impl PendingGroomApply {
+    fn category(&self) -> Option<GroomCategory> {
+        match self {
+            Self::SetOption { cat, .. } | Self::RestoreCategory { cat, .. } => Some(*cat),
+            _ => None,
+        }
+    }
+
+    fn replaces(&self, old: &Self) -> bool {
+        match self {
+            Self::SetOption { cat, .. } | Self::RestoreCategory { cat, .. } =>
+                old.category() == Some(*cat),
+            Self::ClearAllBodyHair { .. } => matches!(old, Self::ClearAllBodyHair { .. })
+                || matches!(old.category(), Some(GroomCategory::ChestHair | GroomCategory::LegHair | GroomCategory::FullBodyHair)),
+            Self::ApplySnapshot { face_only, .. } => {
+                if !face_only { return true; }
+                match old {
+                    Self::ClearAllBodyHair { .. } => false,
+                    Self::ApplySnapshot { face_only, .. } => *face_only,
+                    _ => old.category().is_some_and(crate::wardrobe_studio::is_face_groom_category),
+                }
+            }
+        }
+    }
+}
+
+impl HairMakeupState {
+    fn enqueue(&mut self, edit: PendingGroomApply) {
+        // A retry belongs to the current job, not to the last slider moved.
+        if self.pending.front().is_none_or(|front| edit.replaces(front)) {
+            self.retries = 0;
+        }
+        self.pending.retain(|prev| !edit.replaces(prev));
+        self.pending.push_back(edit);
+    }
+
+    // A snapshot or group reset can resync many sliders. Preserve choices
+    // made after that job, including temporary options prepended to a list.
+    fn sync_applied(&mut self, sync: impl FnOnce(&mut Self)) {
+        let newer: Vec<_> = self.pending.iter().skip(1).filter_map(|p| {
+            let cat = p.category()?;
+            Some((cat, idx_val(self, cat), self.prepends.get(&cat).cloned()))
+        }).collect();
+        sync(self);
+        for (cat, index, prepend) in newer {
+            set_idx(self, cat, index);
+            if let Some(opt) = prepend { self.prepends.insert(cat, opt); }
+            else { self.prepends.remove(&cat); }
+        }
+    }
+}
+
 static STATE: Mutex<Option<HairMakeupState>> = Mutex::new(None);
+
+#[derive(Clone, Copy)]
+struct SalonHair {
+    slot: CharacterSlot,
+    ped: usize,
+    item: u32,
+}
+
+static SALON_ENTRY: Mutex<Option<SalonHair>> = Mutex::new(None);
+
+pub fn remember_salon_hair(slot: Option<CharacterSlot>) {
+    let entry = slot.and_then(|slot| {
+        let ped = rva::local_player_ped()?;
+        let item = wardrobe_naked::worn_pieces(ped).into_iter()
+            .find(|p| p.slot == SLOT_HAIR && p.item != 0)?.item;
+        Some(SalonHair { slot, ped, item })
+    });
+    *SALON_ENTRY.lock().unwrap_or_else(|e| e.into_inner()) = entry;
+}
+
+fn salon_replaced_hair(entry: Option<SalonHair>, slot: CharacterSlot, ped: usize, item: u32) -> bool {
+    item != 0 && entry.is_some_and(|old| old.ped == ped && old.slot == slot && old.item != item)
+}
 
 /// Per-character live `SLOT_SKINTONE` (`0x2B7F_9BC8`) override chosen in Body Studio:
 /// - `u64::MAX`: no live override (defer to assigned `FacePreset.grooming` / `BodySkinShade`).
@@ -551,12 +627,12 @@ pub fn has_pending_skintone_apply(now_ms: u64) -> bool {
     STATE
         .try_lock()
         .ok()
-        .and_then(|g| g.as_ref().and_then(|st| st.pending.as_ref()).map(|p| matches!(
+        .and_then(|g| g.as_ref().map(|st| st.pending.iter().any(|p| matches!(
             p,
             PendingGroomApply::SetOption { cat: GroomCategory::SkinTone, .. }
                 | PendingGroomApply::RestoreCategory { cat: GroomCategory::SkinTone, .. }
                 | PendingGroomApply::ApplySnapshot { .. }
-        )))
+        ))))
         .unwrap_or(false)
 }
 
@@ -566,7 +642,7 @@ pub fn has_pending_bodyhair_apply() -> bool {
     STATE
         .try_lock()
         .ok()
-        .and_then(|g| g.as_ref().and_then(|st| st.pending.as_ref()).map(|p| matches!(
+        .and_then(|g| g.as_ref().map(|st| st.pending.iter().any(|p| matches!(
             p,
             PendingGroomApply::ClearAllBodyHair { .. }
                 | PendingGroomApply::SetOption {
@@ -582,7 +658,7 @@ pub fn has_pending_bodyhair_apply() -> bool {
                     ..
                 }
                 | PendingGroomApply::ApplySnapshot { .. }
-        )))
+        ))))
         .unwrap_or(false)
 }
 
@@ -600,7 +676,7 @@ pub fn has_pending_groom_apply(now_ms: u64) -> bool {
     STATE
         .try_lock()
         .ok()
-        .and_then(|g| g.as_ref().map(|st| st.pending.is_some()))
+        .and_then(|g| g.as_ref().map(|st| !st.pending.is_empty()))
         .unwrap_or(false)
 }
 
@@ -743,6 +819,19 @@ fn parse_pair_hex(s: &str) -> Option<(u32, u32)> {
     Some((a, b))
 }
 
+/// Inserts a tattoo `(item, variant, slot)` while evicting any other tracked tattoo occupying the
+/// exact same native GTA 6 slot (`sl != 0`), preventing two tattoos sharing one slot (e.g.
+/// `TattooLeftLeg` + `TattooRightLeg` both on `0xd53acc89`) from fighting each other every 500ms.
+fn insert_tattoo_exclusive(map: &mut HashMap<u32, (u32, u32)>, item: u32, var: u32, slot: u32) {
+    if item == 0 {
+        return;
+    }
+    if slot != 0 {
+        map.retain(|&k, &mut (_, s)| k == item || s != slot);
+    }
+    map.insert(item, (var, slot));
+}
+
 fn merge_persisted_body_mods(
     face_grooming: &BTreeMap<String, String>,
     disk: &PersistentBodyMods,
@@ -768,7 +857,7 @@ fn merge_persisted_body_mods(
             out.piercings.insert(sl, (it, var));
         } else {
             // Head tattoos saved inside FacePreset.grooming (`slot_hex -> item_hex:variant_hex`).
-            out.tattoos.insert(it, (var, sl));
+            insert_tattoo_exclusive(&mut out.tattoos, it, var, sl);
         }
     }
     // 2. Overlay explicit Body Studio edits & removals from `grooming_state.json` (includes all
@@ -789,10 +878,10 @@ fn merge_persisted_body_mods(
             out.removed_tattoos.insert(rem);
         }
     }
-    for (&it, &val) in &disk.tattoos {
+    for (&it, &(vr, sl)) in &disk.tattoos {
         if it != 0 {
             out.removed_tattoos.remove(&it);
-            out.tattoos.insert(it, val);
+            insert_tattoo_exclusive(&mut out.tattoos, it, vr, sl);
         }
     }
     out
@@ -864,7 +953,7 @@ fn serialize_disk_mods(arr: &[PersistentBodyMods; 4]) -> String {
         );
     }
     let mut root = serde_json::Map::new();
-    root.insert("schema_version".to_owned(), serde_json::Value::from(1u32));
+    root.insert("schema_version".to_owned(), serde_json::Value::from(2u32));
     root.insert("characters".to_owned(), serde_json::Value::Object(chars));
     serde_json::to_string_pretty(&serde_json::Value::Object(root)).unwrap_or_default()
 }
@@ -874,6 +963,10 @@ fn deserialize_disk_mods(text: &str) -> [PersistentBodyMods; 4] {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(text) else {
         return out;
     };
+    let schema_ver = val
+        .get("schema_version")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(1);
     let Some(chars) = val.get("characters").and_then(|v| v.as_object()) else {
         return out;
     };
@@ -923,11 +1016,16 @@ fn deserialize_disk_mods(text: &str) -> [PersistentBodyMods; 4] {
             }
         }
         if let Some(arr) = obj.get("removed_tattoos").and_then(|v| v.as_array()) {
-            for v in arr {
-                if let Some(it) = v.as_str().and_then(parse_hex_u32) {
-                    if it != 0 {
-                        dst.tattoos.remove(&it);
-                        dst.removed_tattoos.insert(it);
+            // Auto-heal bloated `v1.4.5` (`schema_version == 1`) files where editing a Body Studio
+            // tattoo zone accidentally dumped the entire zone's catalog into `removed_tattoos`.
+            let bloated_v1 = schema_ver < 2 && arr.len() > 8;
+            if !bloated_v1 {
+                for v in arr {
+                    if let Some(it) = v.as_str().and_then(parse_hex_u32) {
+                        if it != 0 {
+                            dst.tattoos.remove(&it);
+                            dst.removed_tattoos.insert(it);
+                        }
                     }
                 }
             }
@@ -1038,7 +1136,7 @@ pub fn sync_face_preset_saved(slot: CharacterSlot, grooming: &BTreeMap<String, S
                 d.piercings.insert(sl, (it, var));
             } else {
                 d.removed_tattoos.remove(&it);
-                d.tattoos.insert(it, (var, sl));
+                insert_tattoo_exclusive(&mut d.tattoos, it, var, sl);
             }
         }
     }
@@ -1162,9 +1260,9 @@ pub fn resync_persistent_body_mods_from_ped(slot: CharacterSlot) {
 /// beard, makeup, brows, lashes, nails) on Salon exit so native haircuts are never reverted to an
 /// older Body Studio or FacePreset look.
 pub fn adopt_salon_grooming_on_exit(slot: CharacterSlot) {
-    let worn = rva::local_player_ped()
-        .map(wardrobe_naked::worn_pieces)
-        .unwrap_or_default();
+    let entry = SALON_ENTRY.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let Some(ped) = rva::local_player_ped() else { return };
+    let worn = wardrobe_naked::worn_pieces(ped);
     if worn.is_empty() {
         return;
     }
@@ -1180,7 +1278,12 @@ pub fn adopt_salon_grooming_on_exit(slot: CharacterSlot) {
     if cur_groom.is_empty() {
         return;
     }
+    let item = cur_groom.get(&SLOT_HAIR).map_or(0, |v| v.0);
+    if salon_replaced_hair(entry, slot, ped, item) {
+        crate::char_mix::clear_character_hair_selection(slot);
+    }
     let mut changed = false;
+    let mut cleared_slots = Vec::new();
     if let Ok(mut disk) = DISK_BODY_MODS.lock() {
         let d = &mut disk[slot_idx(slot)];
         for (&sl, &val) in &cur_groom {
@@ -1191,8 +1294,13 @@ pub fn adopt_salon_grooming_on_exit(slot: CharacterSlot) {
         }
         // Clear any previously tracked makeup/beard/nail slot the player removed at the Salon.
         for (&sl, val) in d.grooming.iter_mut() {
-            if val.0 != 0 && !cur_groom.contains_key(&sl) && (MAKEUP_PRESET_SLOTS.contains(&sl) || matches!(sl, SLOT_BEARD | SLOT_BEARDCOLOR | SLOT_FINGERNAILS | SLOT_TOENAILS)) {
+            if val.0 != 0
+                && !cur_groom.contains_key(&sl)
+                && (MAKEUP_PRESET_SLOTS.contains(&sl)
+                    || matches!(sl, SLOT_BEARD | SLOT_BEARDCOLOR | SLOT_FINGERNAILS | SLOT_TOENAILS))
+            {
                 *val = (0, 0);
+                cleared_slots.push(sl);
                 changed = true;
             }
         }
@@ -1202,10 +1310,158 @@ pub fn adopt_salon_grooming_on_exit(slot: CharacterSlot) {
         for (&sl, &val) in &cur_groom {
             pm.grooming.insert(sl, val);
         }
+        for &sl in &cleared_slots {
+            pm.grooming.insert(sl, (0, 0));
+        }
+        for (&sl, val) in pm.grooming.iter_mut() {
+            if val.0 != 0
+                && !cur_groom.contains_key(&sl)
+                && (MAKEUP_PRESET_SLOTS.contains(&sl)
+                    || matches!(sl, SLOT_BEARD | SLOT_BEARDCOLOR | SLOT_FINGERNAILS | SLOT_TOENAILS))
+            {
+                *val = (0, 0);
+            }
+        }
     }
     if changed {
         save_disk_body_mods();
     }
+}
+
+/// Adopts intentional native freeroam changes to hair, makeup, beard, nails, piercings, or tattoos
+/// that occur while the player's clothing outfit did NOT change (`!clothing_changed`) — such as
+/// changing hair/makeup at a Salon, Barbershop, or Safehouse Bathroom Mirror, washing off makeup
+/// in the Shower, or buying/removing tattoos at a Tattoo Parlor.
+///
+/// Updates BOTH `PERSISTENT_BODY_MODS` and `DISK_BODY_MODS` (`grooming_state.json`) so native
+/// in-game customization and showering are never reverted, while still persisting across future
+/// Wardrobe outfit switches and save reloads!
+pub fn adopt_native_freeroam_changes(
+    slot: CharacterSlot,
+    cur_worn: &[WornPiece],
+    in_clothing_store: bool,
+) -> bool {
+    if cur_worn.is_empty() {
+        return false;
+    }
+    let (known_items, known_slots) = known_tattoo_items_and_slots();
+    let mut cur_groom: HashMap<u32, (u32, u32)> = HashMap::new();
+    let mut cur_piercings: HashMap<u32, (u32, u32)> = HashMap::new();
+    let mut cur_tattoos: HashMap<u32, (u32, u32)> = HashMap::new();
+
+    for p in cur_worn {
+        if p.item == 0 {
+            continue;
+        }
+        if p.slot != SLOT_SKINTONE && WARDROBE_PROTECTED_SLOTS.contains(&p.slot) {
+            cur_groom.insert(p.slot, (p.item, resolve_persist_variant(p.item, p.variant)));
+        } else if PIERCING_SLOTS.contains(&p.slot) {
+            cur_piercings.insert(p.slot, (p.item, resolve_persist_variant(p.item, p.variant)));
+        } else if is_tattoo_worn_piece_with(
+            p.item,
+            p.variant,
+            p.slot,
+            &known_items,
+            &known_slots,
+            item_has_tattoo_tag,
+        ) {
+            cur_tattoos.insert(p.item, (resolve_persist_variant(p.item, p.variant), p.slot));
+        }
+    }
+
+    let mut hair_changed_natively = false;
+    let mut disk_changed = false;
+    let mut updated_groom: Vec<(u32, (u32, u32))> = Vec::new();
+    let mut added_tats: Vec<(u32, (u32, u32))> = Vec::new();
+    let mut updated_piercings: Vec<(u32, (u32, u32))> = Vec::new();
+
+    if let Ok(mut arr) = PERSISTENT_BODY_MODS.lock() {
+        let pm = &mut arr[slot_idx(slot)];
+
+        // 1. Grooming slots (Hair, HairColor, Beard, Makeup, Brows, Lashes, Nails, TeethGrills):
+        //    - Any slot currently tracked in `pm.grooming` that changed OR was washed off / removed
+        //      on the ped adopts the live ped state immediately!
+        //    - Any makeup / hair / beard / nail piece newly added natively on the ped is adopted.
+        let tracked_g_slots: Vec<u32> = pm.grooming.keys().copied().collect();
+        for sl in tracked_g_slots {
+            let prev = pm.grooming.get(&sl).copied().unwrap_or((0, 0));
+            let now_val = cur_groom.get(&sl).copied().unwrap_or((0, 0));
+            if prev.0 != now_val.0 || (now_val.0 != 0 && prev.1 != now_val.1) {
+                if sl == SLOT_HAIR && now_val.0 != 0 {
+                    hair_changed_natively = true;
+                }
+                pm.grooming.insert(sl, now_val);
+                updated_groom.push((sl, now_val));
+            }
+        }
+        for (&sl, &val) in &cur_groom {
+            if !pm.grooming.contains_key(&sl)
+                && (MAKEUP_PRESET_SLOTS.contains(&sl)
+                    || matches!(sl, SLOT_HAIR | SLOT_HAIRCOLOR | SLOT_BEARD | SLOT_BEARDCOLOR | SLOT_FINGERNAILS | SLOT_TOENAILS))
+            {
+                pm.grooming.insert(sl, val);
+                updated_groom.push((sl, val));
+            }
+        }
+
+        // 2. Tattoos: adopt newly added tattoos (e.g. bought at a Tattoo Parlor), while NEVER
+        //    auto-deleting persisted tattoos in freeroam (showers/cutscenes/streaming can briefly
+        //    omit tattoos; explicit removal is handled by Body Studio and Tattoo Parlor exit).
+        for (&it, &(vr, sl)) in &cur_tattoos {
+            if pm.tattoos.get(&it) != Some(&(vr, sl)) {
+                pm.removed_tattoos.remove(&it);
+                insert_tattoo_exclusive(&mut pm.tattoos, it, vr, sl);
+                added_tats.push((it, (vr, sl)));
+            }
+        }
+
+        // 3. Piercings (only when NOT browsing inside a Clothing Store where previewing shirts/hats
+        //    can transiently swap an earring): adopt newly equipped/swapped piercings.
+        if !in_clothing_store {
+            for (&sl, &val) in &cur_piercings {
+                if pm.piercings.get(&sl) != Some(&val) {
+                    pm.piercings.insert(sl, val);
+                    updated_piercings.push((sl, val));
+                }
+            }
+        }
+    }
+
+    if !updated_groom.is_empty()
+        || !added_tats.is_empty()
+        || !updated_piercings.is_empty()
+    {
+        if let Ok(mut disk) = DISK_BODY_MODS.lock() {
+            let d = &mut disk[slot_idx(slot)];
+            for (sl, val) in updated_groom {
+                // Only write to disk if slot was already tracked or is an explicit edit/removal
+                // (prevents polluting fresh players' disk state with stock default hair on boot).
+                if d.grooming.contains_key(&sl) || MAKEUP_PRESET_SLOTS.contains(&sl) || val.0 == 0 {
+                    d.grooming.insert(sl, val);
+                    disk_changed = true;
+                }
+            }
+            for (it, (vr, sl)) in added_tats {
+                if d.removed_tattoos.remove(&it) || !d.tattoos.is_empty() {
+                    insert_tattoo_exclusive(&mut d.tattoos, it, vr, sl);
+                    disk_changed = true;
+                }
+            }
+            for (sl, val) in updated_piercings {
+                if d.piercings.contains_key(&sl) {
+                    d.piercings.insert(sl, val);
+                    disk_changed = true;
+                }
+            }
+        }
+        if disk_changed {
+            save_disk_body_mods();
+        }
+    }
+    if hair_changed_natively {
+        crate::char_mix::clear_character_hair_selection(slot);
+    }
+    disk_changed
 }
 
 /// Adopts a newly purchased/equipped native Clothing Store earring (`SLOT_PIERCING_COMBO`) when
@@ -1319,6 +1575,7 @@ fn build_persistent_body_mods_restore_steps_inner(
     cur_worn: &[WornPiece],
     in_clothing_store: bool,
     clothing_changed: bool,
+    restore_grooming: bool,
     is_body_slot_fn: impl Fn(u32) -> bool,
     item_exists_fn: impl Fn(u32) -> bool,
 ) -> Vec<Step> {
@@ -1326,13 +1583,20 @@ fn build_persistent_body_mods_restore_steps_inner(
         return Vec::new();
     }
     // 1. Restore persisted Body Studio / FacePreset grooming (Hair, HairColor, Beard, BeardColor,
-    //    Makeup, Lips, Brows, Lashes, Nails, Teeth/Grills) across reloads and outfit switches.
-    let mut steps = build_wardrobe_groom_restore_steps_inner(
-        &mods.grooming,
-        cur_worn,
-        |sl| WARDROBE_PROTECTED_SLOTS.contains(&sl) && is_body_slot_fn(sl),
-        &item_exists_fn,
-    );
+    //    Makeup, Lips, Brows, Lashes, Nails, Teeth/Grills) ONLY on initial post-reload sync
+    //    (`restore_grooming == true`). In freeroam after initial sync, GTA 6 preserves `IsBodySlot == 1`
+    //    hair/makeup across outfit switches natively, while Salon, Barbershop, Bathroom Mirror,
+    //    and Shower intentionally modify/wash off hair & makeup — never revert those!
+    let mut steps = if restore_grooming {
+        build_wardrobe_groom_restore_steps_inner(
+            &mods.grooming,
+            cur_worn,
+            |sl| WARDROBE_PROTECTED_SLOTS.contains(&sl) && is_body_slot_fn(sl),
+            &item_exists_fn,
+        )
+    } else {
+        Vec::new()
+    };
     // 2. Inside a Clothing Store when the outfit itself did NOT change and the ped is currently
     //    wearing a DIFFERENT non-empty Clothing Store earring (`SLOT_PIERCING_COMBO`), assume the
     //    player is manually trying on / buying earrings in the store and don't fight them.
@@ -1373,6 +1637,7 @@ pub fn build_persistent_body_mods_restore_steps(
     cur_worn: &[WornPiece],
     in_clothing_store: bool,
     clothing_changed: bool,
+    restore_grooming: bool,
 ) -> Vec<Step> {
     let snapshot = PERSISTENT_BODY_MODS
         .try_lock()
@@ -1386,6 +1651,7 @@ pub fn build_persistent_body_mods_restore_steps(
         cur_worn,
         in_clothing_store,
         clothing_changed,
+        restore_grooming,
         wardrobe_naked::is_body_slot,
         wardrobe_naked::item_def_exists,
     )
@@ -1663,7 +1929,7 @@ fn update_wardrobe_guard_after_edit(
                 if it != 0 {
                     let var = if vr != 0 { vr } else { BASE_VARIANT };
                     pm.removed_tattoos.remove(&it);
-                    pm.tattoos.insert(it, (var, sl));
+                    insert_tattoo_exclusive(&mut pm.tattoos, it, var, sl);
                     changed = true;
                 }
             }
@@ -1739,7 +2005,7 @@ fn update_wardrobe_guard_after_edit(
             if it != 0 {
                 let var = if vr != 0 { vr } else { BASE_VARIANT };
                 guard.removed_items.remove(&it);
-                guard.added_items.insert(it, (var, sl));
+                insert_tattoo_exclusive(&mut guard.added_items, it, var, sl);
             }
         }
         return;
@@ -1861,6 +2127,150 @@ fn build_wardrobe_groom_restore_steps_inner(
     steps
 }
 
+// Closing the menu moves the guard to POST_WARDROBE_PLAYER_SYNC. Read the
+// current snapshot here without consuming the scheduled verification, even
+// before run_after_ms. The native game is already composing its own outfit.
+pub(crate) fn handoff_hair_steps(
+    slot: CharacterSlot,
+    current: &[WornPiece],
+    now: u64,
+) -> Option<Vec<Step>> {
+    let choice = {
+        let guard = WARDROBE_GROOM_GUARD.try_lock().ok()?;
+        if let Some(g) = guard.as_ref() {
+            handoff_hair_choice(slot, g.slot, &g.pieces, &g.dirty_edits)?
+        } else {
+            drop(guard);
+            if !crate::WARDROBE_EXIT_LOCKED.load(Ordering::Acquire)
+                || wardrobe_studio::in_wardrobe()
+            {
+                return None;
+            }
+            let pending = POST_WARDROBE_PLAYER_SYNC.try_lock().ok()?;
+            let p = pending.as_ref().filter(|p| p.retries_left > 0 && now < p.expires_ms)?;
+            handoff_hair_choice(slot, p.slot, &p.pieces, &p.dirty_edits)?
+        }
+    };
+    Some(load_hair_plan(Some(choice.0), choice.1, current, |sl, it, v| {
+        item_def_slot(it) == Some(sl) && variant_valid(it, v)
+    }))
+}
+
+type HairChoice = ((u32, u32), Option<(u32, u32)>);
+
+fn handoff_hair_choice(
+    slot: CharacterSlot,
+    owner: CharacterSlot,
+    pieces: &HashMap<u32, (u32, u32)>,
+    edits: &HashMap<u32, (u32, u32)>,
+) -> Option<HairChoice> {
+    if slot != owner || !matches!(slot, CharacterSlot::Lucia | CharacterSlot::Jason) {
+        return None;
+    }
+    // Jason's unchanged look already transfers correctly. Only carry his
+    // explicit hairstyle or color edit across this additional native path.
+    if slot == CharacterSlot::Jason
+        && !edits.contains_key(&SLOT_HAIR) && !edits.contains_key(&SLOT_HAIRCOLOR)
+    {
+        return None;
+    }
+    let get = |sl| edits.get(&sl).or_else(|| pieces.get(&sl)).copied().filter(|p| p.0 != 0);
+    Some((get(SLOT_HAIR)?, get(SLOT_HAIRCOLOR)))
+}
+
+#[cfg(test)]
+mod handoff_tests {
+    use super::*;
+    use CharacterSlot::{Jason, Lucia};
+
+    #[test]
+    fn hair_passes_to_the_same_character_and_explicit_clear_wins() {
+        let pieces = HashMap::from([(SLOT_HAIR, (11, 3)), (SLOT_HAIRCOLOR, (12, 8))]);
+        let mut edits = HashMap::new();
+        assert_eq!(handoff_hair_choice(Lucia, Lucia, &pieces, &edits), Some(((11, 3), Some((12, 8)))));
+        assert_eq!(handoff_hair_choice(Jason, Lucia, &pieces, &edits), None);
+        edits.insert(SLOT_HAIR, (0, 0));
+        assert_eq!(handoff_hair_choice(Lucia, Lucia, &pieces, &edits), None);
+    }
+
+    #[test]
+    fn jason_requires_an_actual_hair_edit_and_uses_the_last_one() {
+        let pieces = HashMap::from([(SLOT_HAIR, (10, 1))]);
+        let mut edits = HashMap::from([(SLOT_TEETH_GRILLS, (23, 1))]);
+        assert_eq!(handoff_hair_choice(Jason, Jason, &pieces, &edits), None);
+        edits.insert(SLOT_HAIR, (0x317d_a28b, BASE_VARIANT));
+        edits.insert(SLOT_HAIR, (0xc81a_2fcb, BASE_VARIANT));
+        assert_eq!(handoff_hair_choice(Jason, Jason, &pieces, &edits),
+            Some(((0xc81a_2fcb, BASE_VARIANT), None)));
+        assert_eq!(handoff_hair_choice(Lucia, Jason, &pieces, &edits), None);
+    }
+}
+
+// The save-load builder runs before the wardrobe guard exists. Use only
+// affirmative, validated choices. A missing or zero style cannot delete hair,
+// and a color alone must not be paired with an unrelated base-game style.
+pub(crate) fn saved_hair_steps(slot: CharacterSlot, current: &[WornPiece]) -> Vec<Step> {
+    let (hair, color) = {
+        let Ok(all) = PERSISTENT_BODY_MODS.try_lock() else { return Vec::new() };
+        let groom = &all[slot_idx(slot)].grooming;
+        (groom.get(&SLOT_HAIR).copied(), groom.get(&SLOT_HAIRCOLOR).copied())
+    };
+    load_hair_plan(hair, color, current, |sl, it, v| {
+        item_def_slot(it) == Some(sl) && variant_valid(it, v)
+    })
+}
+
+fn load_hair_plan(
+    hair: Option<(u32, u32)>,
+    color: Option<(u32, u32)>,
+    current: &[WornPiece],
+    valid: impl Fn(u32, u32, u32) -> bool,
+) -> Vec<Step> {
+    let mut targets = HashMap::new();
+    for (sl, choice) in [(SLOT_HAIR, hair), (SLOT_HAIRCOLOR, color)] {
+        let Some((it, vr)) = choice.filter(|p| p.0 != 0) else { continue };
+        let vr = if vr == 0 { BASE_VARIANT } else { vr };
+        if valid(sl, it, vr) {
+            targets.insert(sl, (it, vr));
+        }
+    }
+    if !targets.contains_key(&SLOT_HAIR) {
+        return Vec::new();
+    }
+    build_wardrobe_groom_restore_steps_inner(&targets, current, |_| true, |_| true)
+}
+
+#[cfg(test)]
+mod load_tests {
+    use super::*;
+
+    #[test]
+    fn missing_or_invalid_hair_leaves_the_load_alone() {
+        let old = [WornPiece { item: 7, variant: 1, slot: SLOT_HAIR }];
+        for hair in [None, Some((0, 1)), Some((10, 33))] {
+            assert!(load_hair_plan(hair, Some((20, 1)), &old, |_, _, v| v == 1).is_empty());
+        }
+    }
+
+    #[test]
+    fn add_missing_style_and_color_without_changing_any_other_piece() {
+        let old = [WornPiece { item: 7, variant: 1, slot: SLOT_BROWS }];
+        for style in [0xc370_5dc9, 0x4fb4_048f] {
+            let steps = load_hair_plan(Some((style, 0)), Some((20, 1)), &old, |_, _, _| true);
+            assert_eq!(steps.len(), 2);
+            assert!(steps.iter().all(|s| s.add));
+            assert!(steps.iter().any(|s| s.item == style && s.variant == BASE_VARIANT));
+            assert!(steps.iter().any(|s| s.item == 20 && s.variant == 1));
+        }
+    }
+
+    #[test]
+    fn no_reapply_on_matching_hair_or_invalid_color() {
+        let old = [WornPiece { item: 7, variant: 1, slot: SLOT_HAIR }];
+        assert!(load_hair_plan(Some((7, 1)), Some((20, 3)), &old, |sl, _, _| sl == SLOT_HAIR).is_empty());
+    }
+}
+
 /// Computes atomic grooming, piercing/earring, and tattoo restore steps if the game's Wardrobe
 /// reverted any protected piece on `cur_worn` (used for the onscreen Wardrobe preview ped while
 /// Safehouse / Car Wardrobe is open).
@@ -1930,7 +2340,7 @@ fn append_explicit_item_sync_steps(
             }
         }
     }
-    for (&it, &(vr, _sl)) in added_items {
+    for (&it, &(vr, sl)) in added_items {
         if it == 0 || !item_exists_fn(it) {
             continue;
         }
@@ -1939,6 +2349,21 @@ fn append_explicit_item_sync_steps(
             p.item == it && (p.variant == v || p.variant == 0 || v == BASE_VARIANT)
         });
         if !already && !steps.iter().any(|s| s.item == it && s.add) {
+            // Remove any conflicting tattoo occupying the exact same tattoo slot before adding,
+            // so GTA 6's `CPedDecoration` baker never flickers between two items in one slot.
+            if sl != 0 {
+                for p in cur_worn.iter().filter(|p| p.slot == sl && p.item != 0 && p.item != it) {
+                    if !added_items.contains_key(&p.item)
+                        && !steps.iter().any(|s| s.item == p.item && !s.add)
+                    {
+                        steps.push(Step {
+                            item: p.item,
+                            variant: p.variant,
+                            add: false,
+                        });
+                    }
+                }
+            }
             steps.push(Step {
                 item: it,
                 variant: v,
@@ -2055,16 +2480,25 @@ pub fn selected_item(cat: GroomCategory) -> u32 {
 }
 
 /// Resolves the desired persistent `SLOT_SKINTONE` (`0x2B7F_9BC8`) `(item, variant)` for `slot`:
-/// 1. Live Body Studio choice (persists immediately when switching Wardrobe tabs to change clothes).
-/// 2. Assigned `FacePreset.grooming["0x2b7f9bc8"]` (persists across save reloads & game restarts).
-/// 3. `BodySkinShade` / `HeadEthnicity` default native `CSkinTone` item (when ethnicity/shade is set).
+/// 1. When a non-stock `Character Face` is active and the user hasn't manually overridden `Skin Tone`
+///    or `Body Skin Shade` afterwards, returns that character's auto-matched `SLOT_SKINTONE` (never
+///    letting a stale `HeadEthnicity` or old Face Preset skin tone clobber the swapped face).
+/// 2. Live Body Studio choice (persists immediately when switching Wardrobe tabs to change clothes).
+/// 3. Assigned `FacePreset.grooming["0x2b7f9bc8"]` (persists across save reloads & game restarts).
+/// 4. `BodySkinShade` / `HeadEthnicity` default native `CSkinTone` item (when ethnicity/shade is set).
 pub fn desired_skin_tone_piece(slot: CharacterSlot, details: &BodyDetails) -> Option<(u32, u32)> {
+    if crate::char_mix::is_face_mixed(slot) && !crate::char_mix::has_manual_skin_override(slot) {
+        return crate::char_mix::active_face_skin_tone_piece(slot);
+    }
     let live = LIVE_SKIN_TONE_OVERRIDE[slot_idx(slot)].load(Ordering::Acquire);
     if live == 0 {
         return None; // User explicitly selected Default/stock skin tone.
     }
     if live != u64::MAX {
         return unpack_piece(live);
+    }
+    if let Some(saved) = crate::char_mix::manual_skin_override_item(slot) {
+        return Some(saved);
     }
     if let Some(saved) = state::assigned_face_skin_tone(slot) {
         return Some(saved);
@@ -2110,7 +2544,7 @@ fn with_state<R>(f: impl FnOnce(&mut HairMakeupState) -> R) -> R {
         last_applied: HashMap::new(),
         tattoo_zone_slots: HashMap::new(),
         tattoo_zone_items: HashMap::new(),
-        pending: None,
+        pending: VecDeque::new(),
         retries: 0,
     });
     f(st)
@@ -2136,6 +2570,128 @@ fn item_def_ptr(item: u32) -> Option<usize> {
 fn item_def_slot(item: u32) -> Option<u32> {
     let def = item_def_ptr(item)?;
     unsafe { rd::<u32>(def + 0x18) }
+}
+
+pub(crate) fn item_def_slot_pub(item: u32) -> Option<u32> {
+    item_def_slot(item)
+}
+
+pub(crate) fn resolve_valid_variant_pub(item: u32, preferred: u32) -> Option<u32> {
+    resolve_valid_variant(item, preferred)
+}
+
+pub(crate) fn has_explicit_groom_slot(slot: CharacterSlot, sl: u32) -> bool {
+    DISK_BODY_MODS
+        .lock()
+        .ok()
+        .is_some_and(|d| d[slot_idx(slot)].grooming.contains_key(&sl))
+}
+
+pub(crate) fn has_explicit_skin_tone(slot: CharacterSlot) -> bool {
+    let live = LIVE_SKIN_TONE_OVERRIDE[slot_idx(slot)].load(Ordering::Acquire);
+    if live != u64::MAX && live != 0 {
+        return true;
+    }
+    state::assigned_face_skin_tone(slot).is_some()
+}
+
+pub(crate) fn record_external_hair_piece(slot: CharacterSlot, item: u32, variant: u32) {
+    let var = if variant != 0 { variant } else { BASE_VARIANT };
+    if let Ok(mut disk) = DISK_BODY_MODS.lock() {
+        if item != 0 {
+            disk[slot_idx(slot)].grooming.insert(SLOT_HAIR, (item, var));
+        } else {
+            disk[slot_idx(slot)].grooming.remove(&SLOT_HAIR);
+        }
+    }
+    if let Ok(mut arr) = PERSISTENT_BODY_MODS.lock() {
+        if item != 0 {
+            arr[slot_idx(slot)].grooming.insert(SLOT_HAIR, (item, var));
+        } else {
+            arr[slot_idx(slot)].grooming.remove(&SLOT_HAIR);
+        }
+    }
+    if let Ok(mut g) = WARDROBE_GROOM_GUARD.lock() {
+        if let Some(guard) = g.as_mut().filter(|guard| guard.slot == slot) {
+            if item != 0 {
+                guard.pieces.insert(SLOT_HAIR, (item, var));
+                guard.dirty_edits.insert(SLOT_HAIR, (item, var));
+            } else {
+                guard.pieces.remove(&SLOT_HAIR);
+                guard.dirty_edits.remove(&SLOT_HAIR);
+            }
+        }
+    }
+    save_disk_body_mods();
+}
+
+/// Synchronizes `WARDROBE_GROOM_GUARD` for any protected grooming slots (`SLOT_BROWS`,
+/// `SLOT_LASHES`, `SLOT_HAIR`, `SLOT_HAIRCOLOR`) intentionally updated by `char_mix`, so the
+/// Wardrobe grooming guard never fights or reverts a freshly swapped character face/hair 190ms
+/// later.
+pub(crate) fn sync_wardrobe_guard_slots(slot: CharacterSlot, pieces: &[(u32, u32, u32)]) {
+    if pieces.is_empty() {
+        return;
+    }
+    if let Ok(mut g) = WARDROBE_GROOM_GUARD.lock() {
+        if let Some(guard) = g.as_mut().filter(|guard| guard.slot == slot) {
+            for &(it, vr, sl) in pieces {
+                if sl != SLOT_SKINTONE && WARDROBE_PROTECTED_SLOTS.contains(&sl) {
+                    let var = if vr != 0 { vr } else { BASE_VARIANT };
+                    if it != 0 {
+                        guard.pieces.insert(sl, (it, var));
+                    } else {
+                        guard.pieces.remove(&sl);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Strictly reads the first `TAG_KEY_RIG` (`0x3A57_A0FC`) tag entry on `item` (walking `+0x04`
+/// parent up to depth 5 ONLY while `TAG_KEY_RIG` is absent on the child).
+/// Returns `(found_rig_tag, has_fr1_female, has_mr1_male)`.
+/// Non-standard body rigs (`mb1` `0xEC84_26CF`, `fb1` `0x5810_34CE`, `mo1` `0x69BF_94F9`,
+/// `fo1` `0x5C0B_DD1F`, `mk1` `0xDF3D_37B1`, `mi1` `0x63C8_CA33`) return `(true, false, false)`.
+pub(crate) fn item_def_rig_strict_pub(mut item: u32) -> (bool, bool, bool) {
+    for _ in 0..6 {
+        let Some(def) = item_def_ptr(item) else {
+            break;
+        };
+        let tag_count = unsafe { rd::<u16>(def + 0x38) }.unwrap_or(0) as usize;
+        let tags_ptr = unsafe { rd::<usize>(def + 0x30) }.unwrap_or(0);
+        if tag_count > 0 && tag_count <= 256 && is_valid_ptr(tags_ptr) {
+            for i in 0..tag_count {
+                let entry = tags_ptr + i * 0x18;
+                let key = unsafe { rd::<u32>(entry) }.unwrap_or(0);
+                if key == TAG_KEY_RIG {
+                    let val_count = unsafe { rd::<u32>(entry + 0x0C) }.unwrap_or(0) as usize;
+                    let vals_ptr = unsafe { rd::<usize>(entry + 0x10) }.unwrap_or(0);
+                    if val_count > 0 && val_count <= 64 && is_valid_ptr(vals_ptr) {
+                        let mut has_f = false;
+                        let mut has_m = false;
+                        for j in 0..val_count {
+                            if let Some(v) = unsafe { rd::<u32>(vals_ptr + j * 4) } {
+                                if v == TAG_RIG_FEMALE {
+                                    has_f = true;
+                                } else if v == TAG_RIG_MALE {
+                                    has_m = true;
+                                }
+                            }
+                        }
+                        return (true, has_f, has_m);
+                    }
+                }
+            }
+        }
+        let parent = unsafe { rd::<u32>(def + 0x04) }.unwrap_or(0);
+        if parent == 0 || parent == item {
+            break;
+        }
+        item = parent;
+    }
+    (false, false, false)
 }
 
 fn variant_valid(item: u32, variant: u32) -> bool {
@@ -2234,6 +2790,46 @@ fn item_def_rig_flags(mut item: u32) -> (bool, bool) {
     (false, false)
 }
 
+/// Reads the exact `albedo_hash` (`u64`) for `(item, variant)` directly from `ItemDef + 0x0C/+0x10`
+/// (stride `0xB8`, `+0x10` = `albedo_hash` written to `[piece_desc + 0x18]`), walking `+0x04` parent
+/// up to depth 5 — verified directly against `LookupPieceDesc` (`0x143E4AB30..0x143E4AC60`).
+pub(crate) fn item_def_variant_albedo_pub(mut item: u32, variant: u32) -> u64 {
+    let want_var = if variant != 0 { variant } else { BASE_VARIANT };
+    for _ in 0..6 {
+        let Some(def) = item_def_ptr(item) else {
+            break;
+        };
+        let vc = unsafe { rd::<i32>(def + 0x0C) }.unwrap_or(0);
+        let vp = unsafe { rd::<usize>(def + 0x10) }.unwrap_or(0);
+        if vc > 0 && is_valid_ptr(vp) {
+            let n = (vc as usize).min(64);
+            let mut fallback = 0u64;
+            for i in 0..n {
+                let vent = vp + i * 0xB8;
+                let vh = unsafe { rd::<u32>(vent) }.unwrap_or(0);
+                let alb = unsafe { rd::<u64>(vent + 0x10) }.unwrap_or(0);
+                if alb != 0 {
+                    if vh == want_var {
+                        return alb;
+                    }
+                    if fallback == 0 {
+                        fallback = alb;
+                    }
+                }
+            }
+            if fallback != 0 {
+                return fallback;
+            }
+        }
+        let parent = unsafe { rd::<u32>(def + 0x04) }.unwrap_or(0);
+        if parent == 0 || parent == item {
+            break;
+        }
+        item = parent;
+    }
+    0
+}
+
 /// Reads the first non-zero `drawable_guid` from `ItemDef + 0x0C/+0x10` (stride `0xB8`,
 /// `+0x08` = `u64 drawable_guid`, verified at `0x143E4AC3E`), walking `+0x04` parent up to depth 5.
 fn item_def_drawable_guid(mut item: u32) -> u64 {
@@ -2259,6 +2855,99 @@ fn item_def_drawable_guid(mut item: u32) -> u64 {
         item = parent;
     }
     0
+}
+
+pub(crate) fn item_def_skin_tone_hash_pub(item: u32) -> Option<u32> {
+    item_def_skin_tone_hash(item)
+}
+
+/// Reads the first `TAG_KEY_ETHNICITY` (`0x6BA0_D406`) tag on `item` (walking `+0x04` parent up to
+/// depth 5) and maps known GTA 6 ethnicity hashes to `HeadEthnicity` as a fallback when a swapped
+/// character's `look_0` carries neither a `SLOT_SKINTONE` piece nor `TAG_KEY_SKIN_TONE`.
+pub(crate) fn item_def_ethnicity_pub(mut item: u32) -> Option<body_core::HeadEthnicity> {
+    use body_core::HeadEthnicity;
+    use crate::bones::joaat32;
+    const ETH_AFR: u32 = joaat32("African");
+    const ETH_BLK: u32 = joaat32("Black");
+    const ETH_AFR_SHORT: u32 = joaat32("AFR");
+    const ETH_CAU: u32 = joaat32("Caucasian");
+    const ETH_WHT: u32 = joaat32("White");
+    const ETH_CAU_SHORT: u32 = joaat32("CAU");
+    const ETH_LAT: u32 = joaat32("Latino");
+    const ETH_HIS: u32 = joaat32("Hispanic");
+    const ETH_LAT_SHORT: u32 = joaat32("LAT");
+    const ETH_ASI: u32 = joaat32("Asian");
+    const ETH_EASI: u32 = joaat32("EastAsian");
+    const ETH_ASI_SHORT: u32 = joaat32("ASI");
+    const ETH_MEA: u32 = joaat32("MiddleEastern");
+    const ETH_MEA_SHORT: u32 = joaat32("MEA");
+    const ETH_SAS: u32 = joaat32("SouthAsian");
+    const ETH_IND: u32 = joaat32("Indian");
+    const ETH_SAS_SHORT: u32 = joaat32("SAS");
+
+    for _ in 0..6 {
+        let def = item_def_ptr(item)?;
+        let tag_count = unsafe { rd::<u16>(def + 0x38) }.unwrap_or(0) as usize;
+        let tags_ptr = unsafe { rd::<usize>(def + 0x30) }.unwrap_or(0);
+        if tag_count > 0 && tag_count <= 256 && is_valid_ptr(tags_ptr) {
+            for i in 0..tag_count {
+                let entry = tags_ptr + i * 0x18;
+                let key = unsafe { rd::<u32>(entry) }.unwrap_or(0);
+                if key == TAG_KEY_ETHNICITY {
+                    let val_count = unsafe { rd::<u32>(entry + 0x0C) }.unwrap_or(0) as usize;
+                    let vals_ptr = unsafe { rd::<usize>(entry + 0x10) }.unwrap_or(0);
+                    if val_count > 0 && val_count <= 64 && is_valid_ptr(vals_ptr) {
+                        for j in 0..val_count {
+                            if let Some(v) = unsafe { rd::<u32>(vals_ptr + j * 4) } {
+                                let mapped = match v {
+                                    ETH_AFR | ETH_BLK | ETH_AFR_SHORT => Some(HeadEthnicity::African),
+                                    ETH_CAU | ETH_WHT | ETH_CAU_SHORT => Some(HeadEthnicity::Caucasian),
+                                    ETH_LAT | ETH_HIS | ETH_LAT_SHORT => Some(HeadEthnicity::HispanicLatino),
+                                    ETH_ASI | ETH_EASI | ETH_ASI_SHORT => Some(HeadEthnicity::EastAsian),
+                                    ETH_MEA | ETH_MEA_SHORT => Some(HeadEthnicity::MiddleEastern),
+                                    ETH_SAS | ETH_IND | ETH_SAS_SHORT => Some(HeadEthnicity::SouthAsian),
+                                    _ => None,
+                                };
+                                if mapped.is_some() {
+                                    return mapped;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let parent = unsafe { rd::<u32>(def + 0x04) }.unwrap_or(0);
+        if parent == 0 || parent == item {
+            break;
+        }
+        item = parent;
+    }
+    None
+}
+
+/// Finds a native `SLOT_SKINTONE` `(item, variant)` whose `TAG_KEY_SKIN_TONE` matches `tone_h`
+/// (from the loaded unisex Skin Tone catalog). Used as a fallback if a swapped NPC's `look_0`
+/// omits a `SLOT_SKINTONE` item while its head/body carries `TAG_KEY_SKIN_TONE`.
+pub(crate) fn find_skin_tone_item_for_tone_hash(tone_h: u32) -> Option<(u32, u32)> {
+    if tone_h == 0 {
+        return None;
+    }
+    let candidates: Vec<(u32, u32)> = with_state(|st| {
+        ensure_catalog_loaded(st);
+        st.female
+            .list(GroomCategory::SkinTone)
+            .iter()
+            .filter(|o| o.item != 0)
+            .map(|o| (o.item, o.variant))
+            .collect()
+    });
+    for (it, vr) in candidates {
+        if item_def_skin_tone_hash(it) == Some(tone_h) {
+            return Some((it, if vr != 0 { vr } else { BASE_VARIANT }));
+        }
+    }
+    None
 }
 
 /// Reads the first `TAG_KEY_SKIN_TONE` (`0x0D6D_E047`) `CSkinTone` hash from `ItemDef + 0x30/+0x38`
@@ -4565,7 +5254,7 @@ pub fn on_enter_body_tab(slot: CharacterSlot) {
         st.active_is_male = slot.is_male();
         st.initial_worn = worn.clone();
         st.last_applied.clear();
-        st.pending = None;
+        st.pending.clear();
         st.retries = 0;
         for &cat in ALL_CATEGORIES {
             st.indices.insert(cat, 0);
@@ -4639,8 +5328,7 @@ pub fn step(cat: GroomCategory, dir: f32, now_ms: u64) {
         let cur = idx_val(st, cat) as isize;
         let next = (cur + delta).rem_euclid(count as isize) as usize;
         set_idx(st, cat, next);
-        st.retries = 0;
-        st.pending = Some(PendingGroomApply::SetOption {
+        st.enqueue(PendingGroomApply::SetOption {
             cat,
             run_after_ms: now_ms.saturating_add(75),
         });
@@ -4657,8 +5345,28 @@ pub fn step(cat: GroomCategory, dir: f32, now_ms: u64) {
     if let Some((item, var)) = picked_skin {
         LAST_SKINTONE_STEP_MS.store(now_ms, Ordering::Release);
         if let Some(slot) = rva::local_player_ped().and_then(rva::identify_ped) {
-            record_live_skin_tone(slot, item, var);
-            sync_user_skin_tone_for_slot(slot, (item != 0).then_some((item, var)));
+            if crate::char_mix::is_face_mixed(slot) {
+                if item == 0 {
+                    crate::char_mix::clear_manual_skin_override(slot);
+                    clear_live_skin_tone_override(slot);
+                    sync_user_skin_tone_for_slot(
+                        slot,
+                        crate::char_mix::active_face_skin_tone_piece(slot),
+                    );
+                } else {
+                    crate::char_mix::mark_manual_skin_override_item(slot, item);
+                    record_live_skin_tone(slot, item, var);
+                    sync_user_skin_tone_for_slot(slot, Some((item, var)));
+                }
+            } else {
+                record_live_skin_tone(slot, item, var);
+                sync_user_skin_tone_for_slot(slot, (item != 0).then_some((item, var)));
+            }
+        }
+    }
+    if cat == GroomCategory::Hairstyle {
+        if let Some(slot) = rva::local_player_ped().and_then(rva::identify_ped) {
+            crate::char_mix::clear_character_hair_selection(slot);
         }
     }
 }
@@ -4682,8 +5390,7 @@ pub fn clear_all_makeup(now_ms: u64) {
             st.prepends.remove(&cat);
             set_idx(st, cat, 0);
         }
-        st.retries = 0;
-        st.pending = Some(PendingGroomApply::SetOption {
+        st.enqueue(PendingGroomApply::SetOption {
             cat: GroomCategory::MakeupPreset,
             run_after_ms: now_ms,
         });
@@ -4697,8 +5404,7 @@ pub fn clear_facial_hair(now_ms: u64) {
         ensure_catalog_loaded(st);
         st.prepends.remove(&GroomCategory::FacialHair);
         set_idx(st, GroomCategory::FacialHair, 0);
-        st.retries = 0;
-        st.pending = Some(PendingGroomApply::SetOption {
+        st.enqueue(PendingGroomApply::SetOption {
             cat: GroomCategory::FacialHair,
             run_after_ms: now_ms,
         });
@@ -4719,11 +5425,10 @@ pub fn clear_all_body_hair(now_ms: u64) {
             st.prepends.remove(&cat);
             set_idx(st, cat, 0);
         }
-        st.retries = 0;
         // Delay slightly so `lib.rs`'s immediate atomic `sync_body_details_on_ped` batch (which
         // removes pubic, armpit, chest/arm, leg, and full-body hair together in one request) runs
         // first without back-to-back composer overlap; acts as a safety pass if anything remains.
-        st.pending = Some(PendingGroomApply::ClearAllBodyHair {
+        st.enqueue(PendingGroomApply::ClearAllBodyHair {
             run_after_ms: now_ms.saturating_add(250),
         });
     });
@@ -4732,6 +5437,17 @@ pub fn clear_all_body_hair(now_ms: u64) {
 pub fn reset_category(cat: GroomCategory, now_ms: u64) {
     match cat {
         GroomCategory::SkinTone => {
+            if let Some(slot) = rva::local_player_ped().and_then(rva::identify_ped) {
+                if crate::char_mix::is_face_mixed(slot) {
+                    crate::char_mix::clear_manual_skin_override(slot);
+                    let target = crate::char_mix::active_face_skin_tone_piece(slot)
+                        .map(|(it, _)| it)
+                        .unwrap_or(0);
+                    select_skin_tone_item(target, now_ms);
+                    clear_live_skin_tone_override(slot);
+                    return;
+                }
+            }
             select_skin_tone_item(0, now_ms);
             return;
         }
@@ -4758,8 +5474,7 @@ pub fn reset_category(cat: GroomCategory, now_ms: u64) {
                 ensure_catalog_loaded(st);
                 st.prepends.remove(&cat);
                 set_idx(st, cat, 0);
-                st.retries = 0;
-                st.pending = Some(PendingGroomApply::SetOption {
+                st.enqueue(PendingGroomApply::SetOption {
                     cat,
                     run_after_ms: now_ms,
                 });
@@ -4769,8 +5484,7 @@ pub fn reset_category(cat: GroomCategory, now_ms: u64) {
         _ => {}
     }
     with_state(|st| {
-        st.retries = 0;
-        st.pending = Some(PendingGroomApply::RestoreCategory {
+        st.enqueue(PendingGroomApply::RestoreCategory {
             cat,
             run_after_ms: now_ms,
         });
@@ -4799,8 +5513,7 @@ pub fn select_skin_tone_item(item_hash: u32, now_ms: u64) {
             .map(|o| (o.item, o.variant))
             .unwrap_or((0, BASE_VARIANT));
         set_idx(st, GroomCategory::SkinTone, target_idx);
-        st.retries = 0;
-        st.pending = Some(PendingGroomApply::SetOption {
+        st.enqueue(PendingGroomApply::SetOption {
             cat: GroomCategory::SkinTone,
             run_after_ms: now_ms.saturating_add(50),
         });
@@ -5081,7 +5794,8 @@ pub fn capture_current_face_grooming() -> BTreeMap<String, String> {
     let (pending_clear_makeup, pending_clear_beard, dyn_facial_slots) = with_state(|st| {
         let mut cm = false;
         let mut cb = false;
-        if let Some(PendingGroomApply::SetOption { cat, .. }) = st.pending {
+        for edit in &st.pending {
+            let PendingGroomApply::SetOption { cat, .. } = *edit else { continue };
             if let Some(opt) = get_option(st, cat, idx_val(st, cat)) {
                 if opt.item == 0 {
                     if cat == GroomCategory::MakeupPreset {
@@ -5149,8 +5863,7 @@ pub fn apply_saved_face_grooming(saved: &BTreeMap<String, String>, now_ms: u64) 
         return;
     }
     with_state(|st| {
-        st.retries = 0;
-        st.pending = Some(PendingGroomApply::ApplySnapshot {
+        st.enqueue(PendingGroomApply::ApplySnapshot {
             pieces,
             face_only: true,
             run_after_ms: now_ms,
@@ -5193,8 +5906,7 @@ pub fn apply_saved_grooming(saved: &BTreeMap<String, String>, now_ms: u64) {
         return;
     }
     with_state(|st| {
-        st.retries = 0;
-        st.pending = Some(PendingGroomApply::ApplySnapshot {
+        st.enqueue(PendingGroomApply::ApplySnapshot {
             pieces,
             face_only: false,
             run_after_ms: now_ms,
@@ -5206,8 +5918,8 @@ pub fn apply_saved_grooming(saved: &BTreeMap<String, String>, now_ms: u64) {
 /// on BOTH the real player ped AND the Safehouse Wardrobe preview clone ped.
 pub fn tick(now_ms: u64) {
     let clear_bodyhair_due = with_state(|st| matches!(
-        st.pending,
-        Some(PendingGroomApply::ClearAllBodyHair { run_after_ms }) if now_ms >= run_after_ms
+        st.pending.front(),
+        Some(PendingGroomApply::ClearAllBodyHair { run_after_ms }) if now_ms >= *run_after_ms
     ));
     if clear_bodyhair_due {
         let targets = wardrobe_naked::target_peds_for_wardrobe_edit();
@@ -5215,11 +5927,11 @@ pub fn tick(now_ms: u64) {
             with_state(|st| {
                 if wardrobe_studio::in_wardrobe() && st.retries < 15 {
                     st.retries += 1;
-                    if let Some(PendingGroomApply::ClearAllBodyHair { run_after_ms }) = &mut st.pending {
+                    if let Some(PendingGroomApply::ClearAllBodyHair { run_after_ms }) = st.pending.front_mut() {
                         *run_after_ms = now_ms.saturating_add(100);
                     }
                 } else {
-                    st.pending = None;
+                    st.pending.pop_front();
                     st.retries = 0;
                 }
             });
@@ -5290,9 +6002,9 @@ pub fn tick(now_ms: u64) {
                 st.retries += 1;
                 if st.retries >= 5 {
                     tracing::warn!("vi_body [hair_makeup]: failed ClearAllBodyHair (err={code})");
-                    st.pending = None;
+                    st.pending.pop_front();
                     st.retries = 0;
-                } else if let Some(PendingGroomApply::ClearAllBodyHair { run_after_ms }) = &mut st.pending {
+                } else if let Some(PendingGroomApply::ClearAllBodyHair { run_after_ms }) = st.pending.front_mut() {
                     *run_after_ms = now_ms.saturating_add(160);
                 }
             });
@@ -5308,16 +6020,18 @@ pub fn tick(now_ms: u64) {
                 targets.len()
             );
             with_state(|st| {
-                for cat in [
-                    GroomCategory::ChestHair,
-                    GroomCategory::LegHair,
-                    GroomCategory::FullBodyHair,
-                ] {
-                    st.prepends.remove(&cat);
-                    set_idx(st, cat, 0);
-                    st.last_applied.insert(cat, (Vec::new(), now_ms));
-                }
-                st.pending = None;
+                st.sync_applied(|st| {
+                    for cat in [
+                        GroomCategory::ChestHair,
+                        GroomCategory::LegHair,
+                        GroomCategory::FullBodyHair,
+                    ] {
+                        st.prepends.remove(&cat);
+                        set_idx(st, cat, 0);
+                        st.last_applied.insert(cat, (Vec::new(), now_ms));
+                    }
+                });
+                st.pending.pop_front();
                 st.retries = 0;
             });
             wardrobe_studio::refresh_all_labels(now_ms);
@@ -5325,7 +6039,7 @@ pub fn tick(now_ms: u64) {
         return;
     }
 
-    let snapshot_job = with_state(|st| match &st.pending {
+    let snapshot_job = with_state(|st| match st.pending.front() {
         Some(PendingGroomApply::ApplySnapshot {
             pieces,
             face_only,
@@ -5339,11 +6053,11 @@ pub fn tick(now_ms: u64) {
             with_state(|st| {
                 if wardrobe_studio::in_wardrobe() && st.retries < 15 {
                     st.retries += 1;
-                    if let Some(PendingGroomApply::ApplySnapshot { run_after_ms, .. }) = &mut st.pending {
+                    if let Some(PendingGroomApply::ApplySnapshot { run_after_ms, .. }) = st.pending.front_mut() {
                         *run_after_ms = now_ms.saturating_add(100);
                     }
                 } else {
-                    st.pending = None;
+                    st.pending.pop_front();
                     st.retries = 0;
                 }
             });
@@ -5427,9 +6141,9 @@ pub fn tick(now_ms: u64) {
                 st.retries += 1;
                 if st.retries >= 5 {
                     tracing::warn!("vi_body [hair_makeup]: failed applying saved grooming snapshot (err={code})");
-                    st.pending = None;
+                    st.pending.pop_front();
                     st.retries = 0;
-                } else if let Some(PendingGroomApply::ApplySnapshot { run_after_ms, .. }) = &mut st.pending {
+                } else if let Some(PendingGroomApply::ApplySnapshot { run_after_ms, .. }) = st.pending.front_mut() {
                     *run_after_ms = now_ms.saturating_add(160);
                 }
             });
@@ -5485,8 +6199,8 @@ pub fn tick(now_ms: u64) {
                 }
             }
             with_state(|st| {
-                sync_all_from_worn(st, &merged_worn, false);
-                st.pending = None;
+                st.sync_applied(|s| sync_all_from_worn(s, &merged_worn, false));
+                st.pending.pop_front();
                 st.retries = 0;
             });
             tracing::info!(
@@ -5499,7 +6213,7 @@ pub fn tick(now_ms: u64) {
         return;
     }
 
-    let job = with_state(|st| match st.pending {
+    let job = with_state(|st| match st.pending.front().cloned() {
         Some(PendingGroomApply::SetOption { cat, run_after_ms }) if now_ms >= run_after_ms => {
             let opt = get_option(st, cat, idx_val(st, cat)).cloned();
             let orig_strand: Vec<WornPiece> = match cat {
@@ -5547,7 +6261,7 @@ pub fn tick(now_ms: u64) {
         with_state(|st| {
             if wardrobe_studio::in_wardrobe() && st.retries < 15 {
                 st.retries += 1;
-                if let Some(p) = &mut st.pending {
+                if let Some(p) = st.pending.front_mut() {
                     match p {
                         PendingGroomApply::SetOption { run_after_ms, .. }
                         | PendingGroomApply::RestoreCategory { run_after_ms, .. }
@@ -5558,7 +6272,7 @@ pub fn tick(now_ms: u64) {
                     }
                 }
             } else {
-                st.pending = None;
+                st.pending.pop_front();
                 st.retries = 0;
             }
         });
@@ -5640,8 +6354,17 @@ pub fn tick(now_ms: u64) {
                 .filter(|o| o.item != 0)
                 .map(|o| (o.item, o.variant))
                 .unwrap_or((0, 0));
-            record_live_skin_tone(*char_slot, it, vr);
-            sync_user_skin_tone_for_slot(*char_slot, (it != 0).then_some((it, vr)));
+            if it == 0 && crate::char_mix::is_face_mixed(*char_slot) {
+                crate::char_mix::clear_manual_skin_override(*char_slot);
+                clear_live_skin_tone_override(*char_slot);
+                sync_user_skin_tone_for_slot(
+                    *char_slot,
+                    crate::char_mix::active_face_skin_tone_piece(*char_slot),
+                );
+            } else {
+                record_live_skin_tone(*char_slot, it, vr);
+                sync_user_skin_tone_for_slot(*char_slot, (it != 0).then_some((it, vr)));
+            }
         }
         let cur = wardrobe_naked::worn_pieces(*ped);
         let mut steps: Vec<Step> = Vec::new();
@@ -5775,16 +6498,46 @@ pub fn tick(now_ms: u64) {
                     });
                 }
             } else if cat == GroomCategory::SkinTone {
-                // Selecting "Default" on Skin Tone restores the genuine vanilla `SLOT_SKINTONE`
-                // observed before any custom skin tone was applied (never re-equipping a previously
-                // persisted custom tone from `initial_worn`).
-                if let Some((stock_it, stock_var)) = stock_skin_tone_piece(*char_slot) {
+                // Selecting "Default" on Skin Tone restores the swapped character's native
+                // `SLOT_SKINTONE` (if a Character Face is active) or the genuine vanilla
+                // `SLOT_SKINTONE` observed before any custom skin tone was applied.
+                let restore = if crate::char_mix::is_face_mixed(*char_slot) {
+                    crate::char_mix::active_face_skin_tone_piece(*char_slot)
+                        .or_else(|| stock_skin_tone_piece(*char_slot))
+                } else {
+                    stock_skin_tone_piece(*char_slot)
+                };
+                if let Some((stock_it, stock_var)) = restore {
                     let v = resolve_valid_variant(stock_it, stock_var).unwrap_or(BASE_VARIANT);
                     steps.push(Step {
                         item: stock_it,
                         variant: v,
                         add: true,
                     });
+                }
+            }
+            // When changing `Skin Tone` while wearing a swapped `Character Face`, re-submit the
+            // worn body skin pieces (`SLOT_BODYUPPERS` + `SLOT_BODYLOWERS`) in the exact same
+            // atomic batch so `StreamSkinOverlayBatch` streams the Mode 7 carrier overlays and
+            // `BuildSkinOverlaysAlt` + `CalcOverlayBufLayout` + `PackMode4Overlays` immediately
+            // rebuilds the Head + Upper + Lower Mode 4 tint buffers!
+            if cat == GroomCategory::SkinTone && crate::char_mix::is_face_mixed(*char_slot) {
+                for piece in cur.iter().filter(|p| {
+                    p.slot == body_details::SLOT_BODYUPPERS
+                        || p.slot == body_details::SLOT_BODYLOWERS
+                }) {
+                    if !steps.iter().any(|s| s.item == piece.item && s.add) {
+                        let pv = if piece.variant != 0 {
+                            piece.variant
+                        } else {
+                            BASE_VARIANT
+                        };
+                        steps.push(Step {
+                            item: piece.item,
+                            variant: pv,
+                            add: true,
+                        });
+                    }
                 }
             }
         } else if let Some(orig_pieces) = &restore_opt {
@@ -5855,9 +6608,9 @@ pub fn tick(now_ms: u64) {
                     "vi_body [hair_makeup]: failed applying {cat:?} on >=1 ped after 5 tries (applied={applied_peds}/{}, err={code})",
                     targets.len()
                 );
-                st.pending = None;
+                st.pending.pop_front();
                 st.retries = 0;
-            } else if let Some(p) = &mut st.pending {
+            } else if let Some(p) = st.pending.front_mut() {
                 match p {
                     PendingGroomApply::SetOption { run_after_ms, .. }
                     | PendingGroomApply::RestoreCategory { run_after_ms, .. }
@@ -5904,7 +6657,7 @@ pub fn tick(now_ms: u64) {
                         .collect()
                 })
                 .unwrap_or_default();
-            with_state(|st| {
+            with_state(|st| st.sync_applied(|st| {
                 if cleared_all {
                     st.prepends.remove(&GroomCategory::MakeupPreset);
                     set_idx(st, GroomCategory::MakeupPreset, 0);
@@ -5916,7 +6669,7 @@ pub fn tick(now_ms: u64) {
                 sync_single_slot(st, GroomCategory::Lips, &applied_worn, &[SLOT_MAKEUP_LIPSTICK], false);
                 sync_single_slot(st, GroomCategory::LipGloss, &applied_worn, &[SLOT_MAKEUP_LIP_FINISH], false);
                 sync_single_slot(st, GroomCategory::LipLiner, &applied_worn, &[SLOT_MAKEUP_LIP_LINER], false);
-            });
+            }));
             wardrobe_studio::refresh_all_labels(now_ms);
         }
         if cat != GroomCategory::SkinTone {
@@ -5947,7 +6700,36 @@ pub fn tick(now_ms: u64) {
                 }
                 let is_tat = is_tattoo_category(cat);
                 let cleared: &[u32] = if is_tat {
-                    clear_wardrobe_guard_items(target_slot, &tattoo_items_to_clear);
+                    // Only mark tattoos that were ACTUALLY tracked/worn in this zone as removed —
+                    // NEVER dump the entire 50-item catalog zone into `removed_tattoos`!
+                    let mut actual_removed: HashSet<u32> = HashSet::new();
+                    if let Ok(arr) = PERSISTENT_BODY_MODS.lock() {
+                        for &it in arr[slot_idx(target_slot)].tattoos.keys() {
+                            if tattoo_items_to_clear.contains(&it) {
+                                actual_removed.insert(it);
+                            }
+                        }
+                    }
+                    if let Ok(g) = WARDROBE_GROOM_GUARD.lock() {
+                        if let Some(guard) = g.as_ref().filter(|guard| guard.slot == target_slot) {
+                            for &it in guard.added_items.keys() {
+                                if tattoo_items_to_clear.contains(&it) {
+                                    actual_removed.insert(it);
+                                }
+                            }
+                        }
+                    }
+                    if let Some((prev_ids, _)) = &prev_applied {
+                        for &pit in prev_ids {
+                            if pit != 0 && tattoo_items_to_clear.contains(&pit) {
+                                actual_removed.insert(pit);
+                            }
+                        }
+                    }
+                    for &(applied_it, _, _) in &guard_applied {
+                        actual_removed.remove(&applied_it);
+                    }
+                    clear_wardrobe_guard_items(target_slot, &actual_removed);
                     &[]
                 } else {
                     &slots_to_clear
@@ -5970,7 +6752,7 @@ pub fn tick(now_ms: u64) {
                 Vec::new()
             };
             st.last_applied.insert(cat, (new_ids, now_ms));
-            st.pending = None;
+            st.pending.pop_front();
             st.retries = 0;
         });
     }
@@ -5979,6 +6761,29 @@ pub fn tick(now_ms: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_edits_survive_retries_and_group_sync() {
+        with_state(|st| {
+            st.pending.clear();
+            st.enqueue(PendingGroomApply::ClearAllBodyHair { run_after_ms: 10 });
+            st.retries = 2;
+            for cat in [GroomCategory::Eyeshadow, GroomCategory::Eyeliner, GroomCategory::Eyeshadow] {
+                st.enqueue(PendingGroomApply::SetOption { cat, run_after_ms: 90 });
+            }
+            let order: Vec<_> = st.pending.iter().filter_map(PendingGroomApply::category).collect();
+            assert_eq!(order, [GroomCategory::Eyeliner, GroomCategory::Eyeshadow]);
+            assert_eq!(st.retries, 2);
+            let cat = GroomCategory::Eyeshadow;
+            let old = idx_val(st, cat);
+            set_idx(st, cat, 3);
+            st.sync_applied(|s| set_idx(s, cat, 0));
+            assert_eq!(idx_val(st, cat), 3);
+            set_idx(st, cat, old);
+            st.pending.clear();
+            st.retries = 0;
+        });
+    }
 
     #[test]
     fn male_and_female_lips_are_strictly_isolated() {
@@ -6032,6 +6837,18 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn salon_exit_requires_a_verified_new_style_on_the_same_character() {
+        let slot = CharacterSlot::Lucia;
+        let entry = Some(SalonHair { slot, ped: 1, item: 42 });
+        assert!(!salon_replaced_hair(None, slot, 1, 9));
+        assert!(!salon_replaced_hair(entry, slot, 1, 0));
+        assert!(!salon_replaced_hair(entry, slot, 1, 42));
+        assert!(!salon_replaced_hair(entry, slot, 2, 9));
+        assert!(!salon_replaced_hair(entry, CharacterSlot::Jason, 1, 9));
+        assert!(salon_replaced_hair(entry, slot, 1, 9));
     }
 
     #[test]
@@ -6201,12 +7018,14 @@ mod tests {
             WornPiece { item: 0x7A70_0099, variant: BASE_VARIANT, slot: 0x1111_0003 },
         ];
 
-        // Outfit switch inside Clothing Store (`clothing_changed == true`) restores everything.
+        // Outfit switch inside Clothing Store (`clothing_changed == true`, `restore_grooming == false`)
+        // restores piercings & tattoos without fighting freeroam hair/makeup/shower state.
         let steps = build_persistent_body_mods_restore_steps_inner(
             &mods,
             &after_outfit_switch,
             true,
             true,
+            false,
             |_| true,
             |_| true,
         );
@@ -6227,6 +7046,7 @@ mod tests {
             &after_outfit_switch,
             true,
             false,
+            false,
             |_| true,
             |_| true,
         );
@@ -6244,6 +7064,7 @@ mod tests {
             &mods,
             &wiped_empty,
             true,
+            false,
             false,
             |_| true,
             |_| true,
@@ -6299,6 +7120,7 @@ mod tests {
             &reloaded_ped,
             false,
             false,
+            true,
             |sl| !PIERCING_SLOTS.contains(&sl),
             |_| true,
         );
@@ -6324,5 +7146,77 @@ mod tests {
         assert!(is_tattoo_worn_piece_with(0x4444_0004, BASE_VARIANT, 0x8888, &HashSet::new(), &[], |it, _| it == 0x4444_0004));
         assert!(!is_tattoo_worn_piece_with(0x5555_0005, BASE_VARIANT, 0x8888, &known_items, &known_slots, |_, _| false));
         assert!(!is_tattoo_worn_piece_with(0, BASE_VARIANT, 0x2222_0002, &known_items, &known_slots, |_, _| true));
+    }
+
+    #[test]
+    fn freeroam_outfit_change_and_shower_never_revert_hair_or_makeup() {
+        let mut mods = PersistentBodyMods::default();
+        mods.grooming.insert(SLOT_HAIR, (0x4FB4_048F, BASE_VARIANT));
+        mods.grooming.insert(SLOT_MAKEUP_LIPSTICK, (0xAA00_0001, BASE_VARIANT));
+        mods.grooming.insert(SLOT_MAKEUP_EYESHADOW, (0xAA00_0002, BASE_VARIANT));
+        mods.piercings.insert(SLOT_PIERCING_NOSE, (0xB31E_F9E1, BASE_VARIANT));
+        mods.tattoos.insert(0x7A70_0001, (BASE_VARIANT, 0x1111_0001));
+
+        // Lucia changed her hair in-game (`0x9999_1111`) and showered (all makeup washed off!),
+        // and a clothing change also stripped her nose piercing + tattoo.
+        let after_shower = vec![
+            WornPiece { item: 0x9999_1111, variant: BASE_VARIANT, slot: SLOT_HAIR },
+            WornPiece { item: 0x0001_0001, variant: BASE_VARIANT, slot: 0xB717_4333 },
+        ];
+
+        // Freeroam (`restore_grooming == false`): NEVER re-applies old hair or washed-off makeup,
+        // while still restoring piercings and tattoos cleanly!
+        let freeroam_steps = build_persistent_body_mods_restore_steps_inner(
+            &mods,
+            &after_shower,
+            false,
+            true,
+            false,
+            |sl| !PIERCING_SLOTS.contains(&sl),
+            |_| true,
+        );
+        assert!(!freeroam_steps.iter().any(|s| s.item == 0x4FB4_048F || s.item == 0x9999_1111));
+        assert!(!freeroam_steps.iter().any(|s| s.item == 0xAA00_0001 || s.item == 0xAA00_0002));
+        assert!(freeroam_steps.iter().any(|s| s.item == 0xB31E_F9E1 && s.add));
+        assert!(freeroam_steps.iter().any(|s| s.item == 0x7A70_0001 && s.add));
+    }
+
+    #[test]
+    fn v1_bloated_removed_tattoos_auto_heal_and_same_slot_tattoo_conflicts_clear_cleanly() {
+        let bloated_v1 = r#"{
+            "schema_version": 1,
+            "characters": {
+                "lucia": {
+                    "tattoos": { "0x7a700001": "0x44e21c90:0x11110001" },
+                    "removed_tattoos": [
+                        "0x00000001","0x00000002","0x00000003","0x00000004","0x00000005",
+                        "0x00000006","0x00000007","0x00000008","0x00000009","0x0000000a"
+                    ]
+                }
+            }
+        }"#;
+        let parsed = deserialize_disk_mods(bloated_v1);
+        let lucia = &parsed[slot_idx(CharacterSlot::Lucia)];
+        assert!(lucia.tattoos.contains_key(&0x7a70_0001));
+        assert!(lucia.removed_tattoos.is_empty(), "bloated v1.4.5 removed_tattoos must auto-heal");
+
+        // Restoring a tattoo into a slot occupied by a different tattoo removes the old one first.
+        let mut added = HashMap::new();
+        added.insert(0x7A70_0001, (BASE_VARIANT, 0x1111_0001));
+        let cur = vec![
+            WornPiece { item: 0x7A70_00FF, variant: BASE_VARIANT, slot: 0x1111_0001 },
+        ];
+        let mut steps = Vec::new();
+        append_explicit_item_sync_steps(&mut steps, &HashSet::new(), &added, &cur, |_| true);
+        assert!(steps.iter().any(|s| s.item == 0x7A70_00FF && !s.add));
+        assert!(steps.iter().any(|s| s.item == 0x7A70_0001 && s.add));
+
+        // Same-slot exclusivity: equipping TattooRightLeg on shared slot 0xd53acc89 evicts
+        // TattooLeftLeg so WARDROBE_GROOM_GUARD never fights itself in a 500ms loop.
+        let mut tats = HashMap::new();
+        insert_tattoo_exclusive(&mut tats, 0x04ED_641E, BASE_VARIANT, 0xD53A_CC89);
+        insert_tattoo_exclusive(&mut tats, 0x5E20_7E49, BASE_VARIANT, 0xD53A_CC89);
+        assert!(!tats.contains_key(&0x04ED_641E));
+        assert_eq!(tats.get(&0x5E20_7E49), Some(&(BASE_VARIANT, 0xD53A_CC89)));
     }
 }

@@ -407,12 +407,14 @@ fn capture_save_loaded_accessories(ped: usize, now_ms: u64, trigger: &str) {
 }
 
 extern "win64" fn on_req_attach_cb(ped: usize, req_id: u32) {
+    crate::live_preview::attached(ped, req_id);
     if ped != 0 && rva::local_player_ped() == Some(ped) {
         record_player_req(req_id);
     }
 }
 
-extern "win64" fn on_req_apply_cb(ped: usize, _req_id: u32, ret_addr: usize) {
+extern "win64" fn on_req_apply_cb(ped: usize, req_id: u32, ret_addr: usize) {
+    crate::live_preview::trace_apply(ped, req_id, ret_addr);
     if ped == 0 || rva::local_player_ped() != Some(ped) {
         return;
     }

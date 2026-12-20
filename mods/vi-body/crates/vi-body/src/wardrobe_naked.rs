@@ -35,12 +35,12 @@ const RVA_GET_REQ_INFO: usize = 0x04E5_9150;
 const RVA_REQ_ALLOC: usize = 0x01AD_8D40;
 const RVA_REQ_INIT: usize = 0x01AA_B2B0;
 const RVA_REQ_ATTACH: usize = 0x01AD_8A60;
-const RVA_REQ_REMOVE: usize = 0x0277_7040;
-const RVA_REQ_ADD: usize = 0x01D8_E120;
-const RVA_REQ_SUBMIT: usize = 0x0279_93D0;
-const RVA_CB1_INVOKE: usize = 0x0279_9230;
+pub(crate) const RVA_REQ_REMOVE: usize = 0x0277_7040;
+pub(crate) const RVA_REQ_ADD: usize = 0x01D8_E120;
+pub(crate) const RVA_REQ_SUBMIT: usize = 0x0279_93D0;
+pub(crate) const RVA_CB1_INVOKE: usize = 0x0279_9230;
 const RVA_CB1_COPY: usize = 0x0236_C450;
-const RVA_CB2_INVOKE: usize = 0x0279_9220;
+pub(crate) const RVA_CB2_INVOKE: usize = 0x0279_9220;
 const RVA_CB2_COPY: usize = 0x013B_41F0;
 const RVA_CB_NOOP: usize = 0x0000_4380;
 const RVA_ITEM_DEF: usize = 0x0006_5FB0;
@@ -86,6 +86,62 @@ fn is_non_protag_genitals_item(item: u32) -> bool {
             | 0x2B55_A578 // Olive Latina
             | 0xF4E0_C036 // Fair Asian
     )
+}
+
+/// Core garment / underwear / swimwear / footwear slots used to detect when GTA 6 natively strips
+/// the player naked for an in-world activity (e.g. taking a Shower), intentionally excluding
+/// jewelry/glasses/earbuds that a showering ped may still wear.
+const CORE_GARMENT_SLOTS: &[u32] = &[
+    0xB717_4333, // T-Shirts
+    0x3F50_F104, // Tank Tops
+    0x1B3E_549C, // Shirts
+    0x70D4_BE6A, // Hoodies
+    0xB82D_0DBA, // Jackets
+    0xAC64_1C9A, // Tops / Outerwear
+    0x690F_FEE0, // Tops / Outerwear
+    0x96B7_9275, // Tops / Outerwear
+    0xE067_789F, // Dress
+    0xAC82_AD6B, // Fullbody / Tops
+    0xA292_6F9B, // Dresses
+    0x8024_7D56, // Jumpsuits
+    0xA90A_E93C, // Overalls
+    0xBCFE_AD6C, // Rompers
+    0xF2A8_5059, // Bodysuits
+    0xE06D_30CE, // Coats
+    0x485E_E834, // Vests
+    0x1F46_FAEE, // Sweaters
+    0x1D4C_528A, // Pants
+    0x9173_11A8, // Shorts
+    0xA0E3_AB7F, // Skirts
+    0xD7C6_BADD, // Shoes
+    0x777E_C6EF, // Boots
+    0x7B42_0F92, // Socks
+    0xA997_270C, // Bras
+    0x3459_6CE1, // Basetops
+    0xB26E_035D, // Lingerie
+    0x1FA3_2872, // Swimsuit
+    0x768B_C00A, // Undies
+    0x4E34_7DC1, // Basebottoms
+];
+
+#[inline]
+pub(crate) fn has_any_garment_piece(worn: &[WornPiece]) -> bool {
+    worn.iter()
+        .any(|p| p.item != 0 && CORE_GARMENT_SLOTS.contains(&p.slot))
+}
+
+#[inline]
+pub(crate) fn permits_preview_pins() -> bool {
+    STATE.try_lock().is_ok_and(|st| {
+        !st.previewing_naked && !st.committed_naked && !st.hovering_native_outfit && st.queue.is_empty()
+    })
+}
+
+pub(crate) fn is_committed_naked() -> bool {
+    STATE
+        .try_lock()
+        .ok()
+        .is_some_and(|st| st.committed_naked)
 }
 
 /// All 42 verified clothing, underwear, footwear, headwear, and wearable accessory/jewelry slots
@@ -184,6 +240,8 @@ struct NakedState {
     focused_idx: usize,
     last_select_ms: u64,
     last_watchdog_ms: u64,
+    last_correction: Option<u64>,
+    clothing_revision: u32,
     previewing_naked: bool,
     committed_naked: bool,
     live_row: Option<LiveNakedRow>,
@@ -201,6 +259,8 @@ static STATE: Mutex<NakedState> = Mutex::new(NakedState {
     focused_idx: 0,
     last_select_ms: 0,
     last_watchdog_ms: 0,
+    last_correction: None,
+    clothing_revision: 0,
     previewing_naked: false,
     committed_naked: false,
     live_row: None,
@@ -221,6 +281,15 @@ static PRELOAD_PENDING: AtomicBool = AtomicBool::new(false);
 static PRELOAD_JOB: Mutex<Option<(usize, CharacterSlot)>> = Mutex::new(None);
 static LAST_PRELOADED_KEY: AtomicU64 = AtomicU64::new(u64::MAX);
 static LAST_PRELOADED_MS: AtomicU64 = AtomicU64::new(0);
+/// Verified OS thread ID of GTA VI's main game thread (captured in `EveryFrameStream`
+/// `0x00C4_CE10`, used by `obody_target::hook_propagate_frame` to pump `char_mix` streaming at
+/// true 60 FPS inside Safehouse Wardrobe without ever racing worker threads).
+static MAIN_GAME_TID: AtomicU32 = AtomicU32::new(0);
+
+#[inline]
+pub(crate) fn main_game_tid() -> u32 {
+    MAIN_GAME_TID.load(Ordering::Acquire)
+}
 
 #[inline]
 fn slot_tag(slot: CharacterSlot) -> u64 {
@@ -252,6 +321,12 @@ pub fn install_stream_hook(base: usize) {
 }
 
 extern "win64" fn hook_every_frame_stream() {
+    if MAIN_GAME_TID.load(Ordering::Relaxed) == 0 {
+        let tid = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
+        if tid != 0 {
+            MAIN_GAME_TID.store(tid, Ordering::Release);
+        }
+    }
     if PRELOAD_PENDING.load(Ordering::Acquire) {
         let entered = IN_STREAM_HOOK.with(|f| {
             if f.get() {
@@ -286,6 +361,7 @@ extern "win64" fn hook_every_frame_stream() {
         }
     }
     crate::obody_naked::on_every_frame_stream();
+    crate::char_mix::on_every_frame_stream();
 
     let orig_addr = ORIG_EVERY_FRAME_STREAM.load(Ordering::Acquire);
     if orig_addr != 0 {
@@ -482,6 +558,10 @@ pub(crate) fn is_body_slot(slot: u32) -> bool {
 /// Applies removals and additions in ONE atomic game clothing request (verified 1.0.2.1 sequence).
 /// Must be called on a script thread while holding `RVA_NATIVES_LOCK`.
 fn put_pieces_atomic(ped: usize, steps: &[Step]) -> Result<(), u8> {
+    submit_pieces(ped, steps, false, None)
+}
+
+fn submit_pieces(ped: usize, steps: &[Step], background: bool, restore_face: Option<CharacterSlot>) -> Result<(), u8> {
     if steps.is_empty() {
         return Ok(());
     }
@@ -600,6 +680,10 @@ fn put_pieces_atomic(ped: usize, steps: &[Step]) -> Result<(), u8> {
             b + RVA_CB_NOOP,
         ];
         crate::obody_naked::register_our_cloth_req(ped, req_id, crate::now_ms());
+        crate::live_preview::own_request(req_id, background);
+        if let Some(slot) = restore_face {
+            crate::live_preview::restore_player_face(ped, ped_handle, slot, req_id);
+        }
         req_submit(req_id, 1, &cb1, &cb2);
         Ok(())
     }
@@ -800,6 +884,7 @@ pub fn sync_body_details_on_ped(
     refresh_appearance: bool,
     want_skintone: Option<(u32, u32)>,
     extra_steps: &[Step],
+    restore_player_face: bool,
 ) -> Result<BodyDetailsSync, u8> {
     use body_core::{ArmpitHairStyle, PubicHairStyle};
     use crate::body_details::{target_armpit_hair_item, target_pubic_hair_item};
@@ -1150,7 +1235,7 @@ pub fn sync_body_details_on_ped(
         let lock: extern "win64" fn(usize) = std::mem::transmute(b + rva::RVA_LOCK);
         let unlock: extern "win64" fn(usize) = std::mem::transmute(b + rva::RVA_UNLOCK);
         lock(b + rva::RVA_NATIVES_LOCK);
-        let r = put_pieces_atomic(ped, &steps);
+        let r = submit_pieces(ped, &steps, true, restore_player_face.then_some(slot));
         unlock(b + rva::RVA_NATIVES_LOCK);
         r
     };
@@ -1807,6 +1892,11 @@ pub fn on_outfits_select(ev_idx: Option<usize>, now_ms: u64) -> bool {
     if now_ms.saturating_sub(st.last_select_ms) < 180 {
         return true;
     }
+    drop(st);
+    let revision = crate::sdk::wardrobe_naked(true);
+    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    st.clothing_revision = revision;
+    st.last_correction = None;
     st.last_select_ms = now_ms;
     st.committed_naked = true;
     st.hovering_native_outfit = false;
@@ -1882,6 +1972,11 @@ pub fn tick(now_ms: u64, in_wardrobe: bool, cur_tab: u32, on_body_tab: bool) {
         return;
     }
 
+    let rev = STATE.try_lock().ok().and_then(|s| s.committed_naked.then_some(s.clothing_revision));
+    if rev.is_some_and(|r| r != crate::sdk::wardrobe_naked(false)) {
+        on_other_clothing_selected();
+    }
+
     // 1. Lazily discover the exact live row index of `Naked` while Wardrobe Tab 0 (`OUTFITS`) is open.
     if in_wardrobe && cur_tab == 0 {
         let need_scan = NEED_DISCOVER.load(Ordering::Acquire)
@@ -1943,6 +2038,18 @@ pub fn tick(now_ms: u64, in_wardrobe: bool, cur_tab: u32, on_body_tab: bool) {
                 .iter()
                 .any(|&(ped, _)| worn(ped).iter().any(|p| FULL_NAKED_STRIP.contains(&p.slot)));
             if any_clothed {
+                // Give a single correction time to settle. Yield if another
+                // wardrobe owner is persistently putting the outfit back.
+                match correction_action(st.last_correction, now_ms) {
+                    Correction::Wait => return,
+                    Correction::Yield => {
+                        drop(st);
+                        tracing::warn!("vi_body [naked]: outfit returned after correction, stopping watchdog");
+                        on_other_clothing_selected();
+                        return;
+                    }
+                    Correction::Apply => st.last_correction = Some(now_ms),
+                }
                 st.queue.push_back(PendingOp::StripAll {
                     retries: 0,
                     run_after_ms: now_ms,
@@ -2122,4 +2229,23 @@ pub fn tick(now_ms: u64, in_wardrobe: bool, cur_tab: u32, on_body_tab: bool) {
             }
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Correction { Apply, Wait, Yield }
+
+fn correction_action(last: Option<u64>, now: u64) -> Correction {
+    match last.map(|t| now.saturating_sub(t)) {
+        Some(0..=449) => Correction::Wait,
+        Some(450..=2000) => Correction::Yield,
+        _ => Correction::Apply,
+    }
+}
+
+#[test]
+fn repeated_outfit_restores_stop_the_watchdog() {
+    assert_eq!(correction_action(None, 1000), Correction::Apply);
+    assert_eq!(correction_action(Some(1000), 1180), Correction::Wait);
+    assert_eq!(correction_action(Some(1000), 1550), Correction::Yield);
+    assert_eq!(correction_action(Some(1000), 3500), Correction::Apply);
 }

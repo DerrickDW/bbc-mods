@@ -1,6 +1,6 @@
 [package]
 name = "salon_plus"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 description = "the Xbox title Salon Plus: Retain salon hairstyles & makeup after sleep/shower/Get Dressed + unlock all hairstyles & makeup at every salon (BBC Mods C-ABI SDK)"
 

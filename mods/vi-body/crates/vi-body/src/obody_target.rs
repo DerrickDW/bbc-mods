@@ -117,6 +117,18 @@ unsafe extern "system" fn hook_propagate_frame(frame: usize) {
         let f: unsafe extern "system" fn(usize) = unsafe { std::mem::transmute(orig) };
         unsafe { f(frame) };
     }
+
+    // Pump queued `char_mix` look streaming at true 60 FPS on the verified main game thread
+    // (fixes the 1–4s `EveryFrameStream` stall while inside Safehouse Wardrobe).
+    if crate::char_mix::has_stream_work() {
+        let main_tid = crate::wardrobe_naked::main_game_tid();
+        if main_tid != 0 {
+            let cur_tid = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
+            if cur_tid == main_tid {
+                crate::char_mix::on_every_frame_stream();
+            }
+        }
+    }
 }
 
 pub fn install(base_addr: usize) {

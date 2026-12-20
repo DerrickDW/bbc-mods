@@ -29,7 +29,11 @@ type FnRegisterChoice = unsafe extern "C" fn(
 );
 type FnLog = unsafe extern "C" fn(*const u8, usize);
 
+type PreviewPins = unsafe extern "C" fn(*const [u32; 3], usize, *mut [u32; 3], usize) -> usize;
+
 struct SdkFns {
+    preview_pins: Option<PreviewPins>,
+    wardrobe_naked: Option<unsafe extern "C" fn(u32) -> u32>,
     set_label: Option<FnSetDynamicLabel>,
     register_switch: Option<FnRegisterSwitch>,
     register_choice: Option<FnRegisterChoice>,
@@ -43,6 +47,8 @@ pub fn init() -> bool {
         let h = GetModuleHandleA(b"bbc_mods.dll\0".as_ptr());
         if h.is_null() {
             return SdkFns {
+                preview_pins: None,
+                wardrobe_naked: None,
                 set_label: None,
                 register_switch: None,
                 register_choice: None,
@@ -51,6 +57,8 @@ pub fn init() -> bool {
         }
         let get = |name: &[u8]| GetProcAddress(h, name.as_ptr());
         SdkFns {
+            preview_pins: get(b"bbc_wardrobe_preview_v1\0").map(|f| std::mem::transmute(f)),
+            wardrobe_naked: get(b"bbc_wardrobe_naked_v1\0").map(|f| std::mem::transmute(f)),
             set_label: get(b"bbc_sdk_set_dynamic_label\0").map(|f| std::mem::transmute(f)),
             register_switch: get(b"bbc_sdk_register_switch\0").map(|f| std::mem::transmute(f)),
             register_choice: get(b"bbc_sdk_register_choice\0").map(|f| std::mem::transmute(f)),
@@ -123,4 +131,17 @@ pub fn host_log(msg: &str) {
     if let Some(f) = SDK.get().and_then(|s| s.log) {
         unsafe { f(msg.as_ptr(), msg.len()) };
     }
+}
+
+pub(crate) fn wardrobe_naked(commit: bool) -> u32 {
+    SDK.get().and_then(|s| s.wardrobe_naked).map_or(0, |f| unsafe { f(commit as u32) })
+}
+
+pub(crate) fn preview_pins(current: &[crate::wardrobe_naked::WornPiece]) -> Vec<crate::wardrobe_naked::Step> {
+    let Some(plan) = SDK.get().and_then(|sdk| sdk.preview_pins) else { return Vec::new() };
+    let input: Vec<_> = current.iter().map(|w| [w.item, w.variant, w.slot]).collect();
+    let mut out = [[0u32; 3]; 128];
+    let n = unsafe { plan(input.as_ptr(), input.len(), out.as_mut_ptr(), out.len()) };
+    let Some(valid) = out.get(..n) else { return Vec::new() };
+    valid.iter().map(|&[item, variant, add]| crate::wardrobe_naked::Step { item, variant, add: add == 1 }).collect()
 }

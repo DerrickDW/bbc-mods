@@ -379,11 +379,7 @@ pub fn save_and_assign_preset(slot: CharacterSlot, preset: &BodyPreset) -> Resul
         body_core::BodyGender::Female
     };
     let slug = body_core::slugify(&to_save.name);
-    st.store.save_preset(&slug, &to_save)?;
-    st.presets.insert(slug.clone(), to_save);
-    st.assignments.set_preset(slot, slug.clone());
-    st.store.save_assignments(&st.assignments)?;
-    st.last_fingerprint = st.store.fingerprint();
+    commit_preset(&mut st, PresetFile::Body(Some(&to_save)), None, &slug, Some(slot), None)?;
     drop(st);
     bump_generation();
     Ok(slug)
@@ -398,6 +394,162 @@ pub fn sanitize_preset_name(raw: &str) -> String {
         .collect();
     let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.chars().take(32).collect()
+}
+
+fn available_name(
+    base: &str,
+    old: Option<&str>,
+    taken: impl Fn(&str) -> bool,
+) -> Result<(String, String), String> {
+    for n in 1..=999 {
+        let name = if n == 1 { base.to_owned() } else { format!("{base} {n}") };
+        let key = body_core::slugify(&name);
+        if !key.is_empty() && (Some(key.as_str()) == old || !taken(&key)) {
+            return Ok((name, key));
+        }
+    }
+    Err("All numbered names are taken. Choose a different preset name.".to_owned())
+}
+
+enum PresetFile<'a> {
+    Body(Option<&'a BodyPreset>),
+    Face(Option<&'a FacePreset>),
+}
+
+// Stage the destination first, then commit references, then remove the old
+// file. Keep live state untouched until every required operation succeeds.
+// Empty destination means deletion. A new preset has no original key.
+fn commit_preset(
+    st: &mut RuntimeState,
+    file: PresetFile<'_>,
+    old: Option<&str>,
+    new: &str,
+    slot: Option<CharacterSlot>,
+    model: Option<u64>,
+) -> Result<(), String> {
+    let face = matches!(file, PresetFile::Face(_));
+    let replace = old.filter(|s| *s != new);
+    let mut assignments = st.assignments.clone();
+    let mut config = st.obody_config.clone();
+    let mut write_config = false;
+    let mut write_assignments = false;
+    if let Some(from) = old {
+        let exists = if face { st.face_presets.contains_key(from) } else { st.presets.contains_key(from) };
+        if !exists { return Err(format!("Preset {from:?} no longer exists")); }
+    }
+    if let Some(from) = replace {
+        for target in CharacterSlot::ALL {
+            if face && assignments.face_preset_for(target) == from {
+                assignments.set_face_preset(target, new.to_owned());
+                write_assignments = true;
+            } else if !face && assignments.preset_for(target) == from {
+                assignments.set_preset(target, new.to_owned());
+                write_assignments = true;
+            }
+        }
+        if !face {
+            config.npc_model_assignments.retain(|_, slug| {
+                if slug != from { return true; }
+                write_config = true;
+                if new.is_empty() { return false; }
+                *slug = new.to_owned();
+                true
+            });
+            config.auto_distribute_blacklist.retain_mut(|slug| {
+                if !slug.eq_ignore_ascii_case(from) { return true; }
+                write_config = true;
+                if new.is_empty() { return false; }
+                *slug = new.to_owned();
+                true
+            });
+        }
+    }
+    if let Some(slot) = slot {
+        if face { assignments.set_face_preset(slot, new.to_owned()); }
+        else { assignments.set_preset(slot, new.to_owned()); }
+        write_assignments = true;
+    }
+    if let Some(model) = model {
+        if model == 0 { return Err("No persistent model key for this target".into()); }
+        config.set_preset_for_model(model, Some(new.to_owned()));
+        write_config = true;
+    }
+    let remove = |key: &str| -> Result<(), String> {
+        if face { st.store.delete_face_preset(key)?; }
+        else { st.store.delete_preset(key)?; }
+        Ok(())
+    };
+    match file {
+        PresetFile::Body(Some(p)) => { st.store.save_preset(new, p)?; }
+        PresetFile::Face(Some(p)) => { st.store.save_face_preset(new, p)?; }
+        _ => debug_assert!(new.is_empty()),
+    }
+    let mut config_saved = false;
+    let mut assignments_saved = false;
+    let commit = (|| -> Result<(), String> {
+        if write_config {
+            st.store.save_obody_config(&config)?;
+            config_saved = true;
+        }
+        if write_assignments {
+            st.store.save_assignments(&assignments)?;
+            assignments_saved = true;
+        }
+        if let Some(from) = replace { remove(from)?; }
+        Ok(())
+    })();
+    if let Err(error) = commit {
+        let mut failures = Vec::new();
+        if assignments_saved {
+            if let Err(e) = st.store.save_assignments(&st.assignments) { failures.push(e); }
+        }
+        if config_saved {
+            if let Err(e) = st.store.save_obody_config(&st.obody_config) { failures.push(e); }
+        }
+        // On rollback failure either set of links may still be on disk.
+        // Keep both files in that case so neither set can dangle.
+        if !new.is_empty() && failures.is_empty() {
+            let cleanup = match file {
+                PresetFile::Body(_) if st.presets.contains_key(new) =>
+                    st.store.save_preset(new, &st.presets[new]).map(|_| ()),
+                PresetFile::Face(_) if st.face_presets.contains_key(new) =>
+                    st.store.save_face_preset(new, &st.face_presets[new]).map(|_| ()),
+                _ => remove(new),
+            };
+            if let Err(e) = cleanup { failures.push(e); }
+        }
+        return if failures.is_empty() { Err(error) }
+            else { Err(format!("{error}. Rollback incomplete: {}", failures.join(", "))) };
+    }
+
+    st.assignments = assignments;
+    st.obody_config = config;
+    if let Some(from) = replace {
+        if face {
+            st.face_presets.remove(from);
+        } else {
+            st.presets.remove(from);
+            st.npc_overrides.retain(|_, ov| {
+                if let NpcOverride::Preset(slug) = ov {
+                    if slug == from {
+                        if new.is_empty() { return false; }
+                        *slug = new.to_owned();
+                    }
+                }
+                true
+            });
+            if st.obody_preview.as_ref().is_some_and(|p| p.slug == from) {
+                st.obody_preview = None;
+            }
+        }
+    }
+    match file {
+        PresetFile::Body(Some(p)) => { st.presets.insert(new.to_owned(), p.clone()); }
+        PresetFile::Face(Some(p)) => { st.face_presets.insert(new.to_owned(), p.clone()); }
+        _ => {}
+    }
+    st.last_fingerprint = st.store.fingerprint();
+    Ok(())
 }
 
 /// Creates a brand-new custom preset with a user-chosen name (falling back to
@@ -430,20 +582,7 @@ pub fn save_named_new_preset_and_assign(
         clean
     };
 
-    let mut new_name = base_name.clone();
-    let mut slug = body_core::slugify(&new_name);
-    if is_starter_slug(&slug) || st.presets.contains_key(&slug) {
-        for n in 2..=999u32 {
-            let cand = format!("{base_name} {n}");
-            let cand_slug = body_core::slugify(&cand);
-            if !is_starter_slug(&cand_slug) && !st.presets.contains_key(&cand_slug) {
-                new_name = cand;
-                slug = cand_slug;
-                break;
-            }
-        }
-    }
-
+    let (new_name, slug) = available_name(&base_name, None, |key| is_starter_slug(key) || st.presets.contains_key(key))?;
     let mut to_save = preset.clone();
     to_save.name = new_name.clone();
     to_save.author = "Custom (In-Game)".to_owned();
@@ -457,11 +596,7 @@ pub fn save_named_new_preset_and_assign(
     {
         to_save.description = format!("Custom body preset created in-game for {}.", slot.display_name());
     }
-    st.store.save_preset(&slug, &to_save)?;
-    st.presets.insert(slug.clone(), to_save);
-    st.assignments.set_preset(slot, slug.clone());
-    st.store.save_assignments(&st.assignments)?;
-    st.last_fingerprint = st.store.fingerprint();
+    commit_preset(&mut st, PresetFile::Body(Some(&to_save)), None, &slug, Some(slot), None)?;
     drop(st);
     bump_generation();
     Ok((slug, new_name))
@@ -514,20 +649,7 @@ pub fn save_named_new_preset_for_target(
         clean
     };
 
-    let mut new_name = base_name.clone();
-    let mut slug = body_core::slugify(&new_name);
-    if is_starter_slug(&slug) || st.presets.contains_key(&slug) {
-        for n in 2..=999u32 {
-            let cand = format!("{base_name} {n}");
-            let cand_slug = body_core::slugify(&cand);
-            if !is_starter_slug(&cand_slug) && !st.presets.contains_key(&cand_slug) {
-                new_name = cand;
-                slug = cand_slug;
-                break;
-            }
-        }
-    }
-
+    let (new_name, slug) = available_name(&base_name, None, |key| is_starter_slug(key) || st.presets.contains_key(key))?;
     let is_male = story_slot.is_some_and(|s| s.is_male());
     let mut to_save = preset.clone();
     to_save.name = new_name.clone();
@@ -543,21 +665,12 @@ pub fn save_named_new_preset_for_target(
         to_save.description = format!("Custom body preset saved in-game via VI OBody for {target_label}.");
     }
 
-    st.store.save_preset(&slug, &to_save)?;
-    st.presets.insert(slug.clone(), to_save);
-
+    commit_preset(&mut st, PresetFile::Body(Some(&to_save)), None, &slug, story_slot, story_slot.is_none().then_some(model_key))?;
     if let Some(slot) = story_slot {
         if st.ingame_draft.as_ref().is_some_and(|(s, _)| *s == slot) {
             st.ingame_draft = None;
         }
-        st.assignments.set_preset(slot, slug.clone());
-        st.store.save_assignments(&st.assignments)?;
-    } else if model_key != 0 {
-        st.obody_config.set_preset_for_model(model_key, Some(slug.clone()));
-        st.store.save_obody_config(&st.obody_config)?;
     }
-
-    st.last_fingerprint = st.store.fingerprint();
     drop(st);
     bump_generation();
     Ok((slug, new_name))
@@ -585,53 +698,14 @@ pub fn rename_custom_preset(
         .or_else(|| st.presets.get(old_slug).cloned())
         .ok_or_else(|| format!("preset {old_slug:?} not found"))?;
 
-    let mut new_name = clean.clone();
-    let mut new_slug = body_core::slugify(&new_name);
-    if is_starter_slug(&new_slug) || (new_slug != old_slug && st.presets.contains_key(&new_slug)) {
-        for n in 2..=999u32 {
-            let cand = format!("{clean} {n}");
-            let cand_slug = body_core::slugify(&cand);
-            if !is_starter_slug(&cand_slug)
-                && (cand_slug == old_slug || !st.presets.contains_key(&cand_slug))
-            {
-                new_name = cand;
-                new_slug = cand_slug;
-                break;
-            }
-        }
-    }
-
+    let (new_name, new_slug) = available_name(&clean, Some(old_slug), |key| is_starter_slug(key) || st.presets.contains_key(key))?;
     preset.name = new_name.clone();
     preset.gender = if slot.is_male() {
         BodyGender::Male
     } else {
         BodyGender::Female
     };
-    st.store.save_preset(&new_slug, &preset)?;
-    st.presets.insert(new_slug.clone(), preset);
-
-    if new_slug != old_slug {
-        let _ = st.store.delete_preset(old_slug);
-        st.presets.remove(old_slug);
-        for s in CharacterSlot::ALL {
-            if st.assignments.preset_for(s) == old_slug {
-                st.assignments.set_preset(s, new_slug.clone());
-            }
-        }
-        let mut obody_changed = false;
-        for val in st.obody_config.npc_model_assignments.values_mut() {
-            if val == old_slug {
-                *val = new_slug.clone();
-                obody_changed = true;
-            }
-        }
-        if obody_changed {
-            let _ = st.store.save_obody_config(&st.obody_config);
-        }
-    }
-    st.assignments.set_preset(slot, new_slug.clone());
-    st.store.save_assignments(&st.assignments)?;
-    st.last_fingerprint = st.store.fingerprint();
+    commit_preset(&mut st, PresetFile::Body(Some(&preset)), Some(old_slug), &new_slug, Some(slot), None)?;
     drop(st);
     bump_generation();
     Ok((new_slug, new_name))
@@ -648,26 +722,7 @@ pub fn delete_custom_preset(slug: &str) -> Result<bool, String> {
     if !st.presets.contains_key(slug) {
         return Ok(false);
     }
-    st.store.delete_preset(slug)?;
-    st.presets.remove(slug);
-    let mut assignments_changed = false;
-    for slot in CharacterSlot::ALL {
-        if st.assignments.preset_for(slot) == slug {
-            st.assignments.set_preset(slot, String::new());
-            assignments_changed = true;
-        }
-    }
-    if assignments_changed {
-        let _ = st.store.save_assignments(&st.assignments);
-    }
-    let before_models = st.obody_config.npc_model_assignments.len();
-    st.obody_config
-        .npc_model_assignments
-        .retain(|_, v| v != slug);
-    if st.obody_config.npc_model_assignments.len() != before_models {
-        let _ = st.store.save_obody_config(&st.obody_config);
-    }
-    st.last_fingerprint = st.store.fingerprint();
+    commit_preset(&mut st, PresetFile::Body(None), Some(slug), "", None, None)?;
     drop(st);
     bump_generation();
     Ok(true)
@@ -719,6 +774,30 @@ pub fn assigned_face_grooming(slot: CharacterSlot) -> BTreeMap<String, String> {
         return BTreeMap::new();
     }
     fp.grooming.clone()
+}
+
+/// Returns the saved `(char_face_key, char_hair_key, char_body_key)` from `slot`'s assigned
+/// gender-compatible `FacePreset` (if any).
+pub fn assigned_face_char_mix(slot: CharacterSlot) -> (Option<String>, Option<String>, Option<String>) {
+    let Some(m) = STATE.get() else {
+        return (None, None, None);
+    };
+    let st = m.lock().unwrap_or_else(|e| e.into_inner());
+    let slug = st.assignments.face_preset_for(slot);
+    if slug.is_empty() {
+        return (None, None, None);
+    }
+    let Some(fp) = st.face_presets.get(slug) else {
+        return (None, None, None);
+    };
+    if !fp.is_compatible_with_gender(slot.is_male()) {
+        return (None, None, None);
+    }
+    (
+        fp.char_face_key.clone(),
+        fp.char_hair_key.clone(),
+        fp.char_body_key.clone(),
+    )
 }
 
 /// Returns the saved `SLOT_SKINTONE` (`0x2B7F_9BC8`) `(item, variant)` from `slot`'s assigned
@@ -803,11 +882,7 @@ pub fn save_and_assign_face_preset(slot: CharacterSlot, face: &FacePreset) -> Re
         BodyGender::Female
     };
     let slug = body_core::slugify(&to_save.name);
-    st.store.save_face_preset(&slug, &to_save)?;
-    st.face_presets.insert(slug.clone(), to_save);
-    st.assignments.set_face_preset(slot, slug.clone());
-    st.store.save_assignments(&st.assignments)?;
-    st.last_fingerprint = st.store.fingerprint();
+    commit_preset(&mut st, PresetFile::Face(Some(&to_save)), None, &slug, Some(slot), None)?;
     drop(st);
     bump_generation();
     Ok(slug)
@@ -840,20 +915,7 @@ pub fn save_named_new_face_preset_and_assign(
         clean
     };
 
-    let mut new_name = base_name.clone();
-    let mut slug = body_core::slugify(&new_name);
-    if st.face_presets.contains_key(&slug) {
-        for n in 2..=999u32 {
-            let cand = format!("{base_name} {n}");
-            let cand_slug = body_core::slugify(&cand);
-            if !st.face_presets.contains_key(&cand_slug) {
-                new_name = cand;
-                slug = cand_slug;
-                break;
-            }
-        }
-    }
-
+    let (new_name, slug) = available_name(&base_name, None, |key| st.face_presets.contains_key(key))?;
     let mut to_save = face.clone();
     to_save.name = new_name.clone();
     to_save.author = "Custom (In-Game)".to_owned();
@@ -865,11 +927,7 @@ pub fn save_named_new_face_preset_and_assign(
     if to_save.description.trim().is_empty() {
         to_save.description = format!("Custom face preset created in-game for {}.", slot.display_name());
     }
-    st.store.save_face_preset(&slug, &to_save)?;
-    st.face_presets.insert(slug.clone(), to_save);
-    st.assignments.set_face_preset(slot, slug.clone());
-    st.store.save_assignments(&st.assignments)?;
-    st.last_fingerprint = st.store.fingerprint();
+    commit_preset(&mut st, PresetFile::Face(Some(&to_save)), None, &slug, Some(slot), None)?;
     drop(st);
     bump_generation();
     Ok((slug, new_name))
@@ -896,41 +954,14 @@ pub fn rename_face_preset(
         .or_else(|| st.face_presets.get(old_slug).cloned())
         .ok_or_else(|| format!("face preset {old_slug:?} not found"))?;
 
-    let mut new_name = clean.clone();
-    let mut new_slug = body_core::slugify(&new_name);
-    if new_slug != old_slug && st.face_presets.contains_key(&new_slug) {
-        for n in 2..=999u32 {
-            let cand = format!("{clean} {n}");
-            let cand_slug = body_core::slugify(&cand);
-            if cand_slug == old_slug || !st.face_presets.contains_key(&cand_slug) {
-                new_name = cand;
-                new_slug = cand_slug;
-                break;
-            }
-        }
-    }
-
+    let (new_name, new_slug) = available_name(&clean, Some(old_slug), |key| st.face_presets.contains_key(key))?;
     face.name = new_name.clone();
     face.gender = if slot.is_male() {
         BodyGender::Male
     } else {
         BodyGender::Female
     };
-    st.store.save_face_preset(&new_slug, &face)?;
-    st.face_presets.insert(new_slug.clone(), face);
-
-    if new_slug != old_slug {
-        let _ = st.store.delete_face_preset(old_slug);
-        st.face_presets.remove(old_slug);
-        for s in CharacterSlot::ALL {
-            if st.assignments.face_preset_for(s) == old_slug {
-                st.assignments.set_face_preset(s, new_slug.clone());
-            }
-        }
-    }
-    st.assignments.set_face_preset(slot, new_slug.clone());
-    st.store.save_assignments(&st.assignments)?;
-    st.last_fingerprint = st.store.fingerprint();
+    commit_preset(&mut st, PresetFile::Face(Some(&face)), Some(old_slug), &new_slug, Some(slot), None)?;
     drop(st);
     bump_generation();
     Ok((new_slug, new_name))
@@ -946,19 +977,7 @@ pub fn delete_face_preset(slug: &str) -> Result<bool, String> {
     if !st.face_presets.contains_key(slug) {
         return Ok(false);
     }
-    st.store.delete_face_preset(slug)?;
-    st.face_presets.remove(slug);
-    let mut assignments_changed = false;
-    for slot in CharacterSlot::ALL {
-        if st.assignments.face_preset_for(slot) == slug {
-            st.assignments.set_face_preset(slot, String::new());
-            assignments_changed = true;
-        }
-    }
-    if assignments_changed {
-        let _ = st.store.save_assignments(&st.assignments);
-    }
-    st.last_fingerprint = st.store.fingerprint();
+    commit_preset(&mut st, PresetFile::Face(None), Some(slug), "", None, None)?;
     drop(st);
     bump_generation();
     Ok(true)
@@ -1116,15 +1135,34 @@ pub fn save_preset_for_target(
     story_slot: Option<CharacterSlot>,
     model_key: u64,
     slug: Option<String>,
-) {
+) -> Result<(), String> {
+    let m = STATE.get().ok_or_else(|| "state not initialized".to_owned())?;
+    let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(key) = slug.as_deref().filter(|key| !key.is_empty()) {
+        let preset = st.presets.get(key).ok_or_else(|| "Preset no longer available".to_owned())?;
+        if !preset.is_compatible_with_gender(story_slot.is_some_and(|s| s.is_male())) {
+            return Err("Preset incompatible with this character".into());
+        }
+    }
     if let Some(slot) = story_slot {
-        clear_ingame_draft_for(slot);
-        assign_preset_slug(slot, slug.unwrap_or_default());
-        return;
+        let mut assignments = st.assignments.clone();
+        assignments.set_preset(slot, slug.unwrap_or_default());
+        st.store.save_assignments(&assignments)?;
+        st.assignments = assignments;
+        if st.ingame_draft.as_ref().is_some_and(|(s, _)| *s == slot) {
+            st.ingame_draft = None;
+        }
+    } else {
+        if model_key == 0 { return Err("No persistent model key for this target".into()); }
+        let mut config = st.obody_config.clone();
+        config.set_preset_for_model(model_key, slug);
+        st.store.save_obody_config(&config)?;
+        st.obody_config = config;
     }
-    if model_key != 0 {
-        update_obody_config(|cfg| cfg.set_preset_for_model(model_key, slug.clone()));
-    }
+    st.last_fingerprint = st.store.fingerprint();
+    drop(st);
+    bump_generation();
+    Ok(())
 }
 
 /// Returns the currently active preset slug (or `""` for Vanilla Stock) for display in the OBody UI.
@@ -1305,6 +1343,73 @@ pub fn effective_preset_for_ped(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rename_and_delete_update_the_real_store_and_live_links() {
+        // A private directory beside the test executable. Never use a game store.
+        let root = std::env::current_exe().unwrap().parent().unwrap().join(format!(
+            "preset-test-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let store = BodyStore::new(root.clone());
+        store.ensure_initialized().unwrap();
+        let mut st = RuntimeState {
+            assignments: store.load_assignments(),
+            garment_refit: store.load_garment_refit(),
+            obody_config: store.load_obody_config(),
+            presets: store.load_all_presets(),
+            face_presets: store.load_all_face_presets(),
+            last_fingerprint: store.fingerprint(),
+            store, live_preview: None, ingame_draft: None, obody_preview: None,
+            npc_overrides: HashMap::new(),
+        };
+        let slot = CharacterSlot::Lucia;
+        let old = BodyPreset::stock("Old", BodyGender::Female);
+        let new = BodyPreset::stock("New", BodyGender::Female);
+        commit_preset(&mut st, PresetFile::Body(Some(&old)), None, "old", Some(slot), None).unwrap();
+        st.obody_config.set_preset_for_model(44, Some("old".into()));
+        st.obody_config.auto_distribute_blacklist.push("old".into());
+        st.store.save_obody_config(&st.obody_config).unwrap();
+        st.npc_overrides.insert((10, 20), NpcOverride::Preset("old".into()));
+        st.npc_overrides.insert((30, 40), NpcOverride::ForceVanilla);
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Simulate a file being held open by another editor.
+            let held = std::fs::OpenOptions::new().read(true).share_mode(1)
+                .open(root.join("presets/old.json")).unwrap();
+            let result = commit_preset(&mut st, PresetFile::Body(Some(&new)), Some("old"), "new", Some(slot), None);
+            drop(held);
+            assert!(result.is_err(), "rename must report a blocked delete");
+            assert!(st.store.load_all_presets().contains_key("old"));
+            assert!(!st.store.load_all_presets().contains_key("new"));
+            assert_eq!(st.store.load_assignments().preset_for(slot), "old");
+            assert_eq!(st.store.load_obody_config().preset_for_model(44), Some("old"));
+            assert_eq!(st.npc_overrides[&(10, 20)], NpcOverride::Preset("old".into()));
+        }
+
+        commit_preset(&mut st, PresetFile::Body(Some(&new)), Some("old"), "new", Some(slot), None).unwrap();
+        assert_eq!(st.store.load_assignments().preset_for(slot), "new");
+        assert_eq!(st.store.load_obody_config().preset_for_model(44), Some("new"));
+        assert!(st.store.load_all_presets().contains_key("new"));
+        assert!(!st.store.load_all_presets().contains_key("old"));
+        assert_eq!(st.npc_overrides[&(10, 20)], NpcOverride::Preset("new".into()));
+        assert!(st.obody_config.auto_distribute_blacklist.contains(&"new".into()));
+        commit_preset(&mut st, PresetFile::Body(None), Some("new"), "", None, None).unwrap();
+        assert_eq!(st.store.load_assignments().preset_for(slot), "");
+        assert_eq!(st.store.load_obody_config().preset_for_model(44), None);
+        assert!(!st.npc_overrides.contains_key(&(10, 20)));
+        assert_eq!(st.npc_overrides[&(30, 40)], NpcOverride::ForceVanilla);
+
+        let f = FacePreset::from_draft("My Face".to_owned(), slot, &new, BTreeMap::new());
+        commit_preset(&mut st, PresetFile::Face(Some(&f)), None, "first", Some(slot), None).unwrap();
+        commit_preset(&mut st, PresetFile::Face(Some(&f)), Some("first"), "second", Some(slot), None).unwrap();
+        assert_eq!(st.store.load_assignments().face_preset_for(slot), "second");
+        assert!(!st.store.load_all_face_presets().contains_key("first"));
+        assert!(st.store.load_all_face_presets().contains_key("second"));
+    }
 
     #[test]
     fn pick_auto_distribute_is_deterministic_and_respects_blacklist() {

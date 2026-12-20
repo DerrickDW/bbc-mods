@@ -33,6 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindow
 
 use crate::body_details;
 use crate::bones;
+use crate::char_mix::{self, MixChannel};
 use crate::detour;
 use crate::face_lips;
 use crate::hair_makeup::{self, GroomCategory};
@@ -52,6 +53,14 @@ const RVA_SHOP_ITEM_STORE_PTR: usize = 0x0ABB_75A0;
 const RVA_SHOP_ITEM_LOOKUP: usize = 0x00B1_ED80;
 const RVA_CAT_ITEM_DEF: usize = 0x0006_5FB0;
 const RVA_CAT_OUTFIT_DEF: usize = 0x03E4_79A0;
+const RVA_OUTFIT_TBL_PTR: usize = 0x078A_BA10;
+const RVA_OUTFIT_TBL_COUNT: usize = 0x078A_BA18;
+const RVA_OUTFIT_REQ_LOOKUP: usize = 0x0114_3140;
+const OUTFIT_TBL_STRIDE: usize = 0x948;
+// Outfit table entries are keyed by protagonist, not the preview model.
+const OUTFIT_OWNER_LUCIA: u32 = 0xD058_819F;
+const OUTFIT_OWNER_JASON: u32 = 0x072B_3FF4;
+const SLOT_UNSAVED_CURRENT: u32 = 0x3DB5_F65A;
 const ITEM_TYPE_STANDARD_CLOTHING: u32 = 0x04D4_C7F4;
 const RVA_UI_PUSH_EVENT: usize = 0x01B9_6760;
 const RVA_UI_MGR_PTR: usize = 0x09E2_4DA8;
@@ -163,13 +172,104 @@ const HK_EXTRA_OPT_RAW: u32 = joaat_raw(b"ExtraOptionButtonPressed");
 // Disjoint custom label/node hash range inside `0xBEBE_9000..=0xBEBE_97FF`
 // (strictly disjoint from VISF Pester's `0xBEBE_6000..=0xBEBE_64FF`, custom-radio's `0xBEBE_7000..`,
 // and lucia_emotes' `0xBEBE_8000..`):
-// - `0xBEBE_9000`: Body Studio tab node; `0xBEBE_90A0..0xBEBE_90A1`: OUTFITS -> Naked
+// - `0xBEBE_9000`: Body Studio tab node
+// - `0xBEBE_9010..=0xBEBE_9018`: Body Studio 9 native drill-in categories
+// - `0xBEBE_90A0..0xBEBE_90A1`: OUTFITS -> Naked
 // - `0xBEBE_9100..=0xBEBE_93FF`: VI OBody native `generic_dynamic_list` floating window
 // - `0xBEBE_9400..=0xBEBE_94FF`: Body Studio row ping-pong bank A (up to 256 rows)
 // - `0xBEBE_9500..=0xBEBE_95FF`: Body Studio row ping-pong bank B (up to 256 rows)
 const TXT_TAB_BODY: u32 = 0xBEBE_9000;
+const TXT_CAT_BASE: u32 = 0xBEBE_9010;
+const NUM_STUDIO_CATEGORIES: usize = 9;
 const TXT_ROW_BASE_A: u32 = 0xBEBE_9400;
 const TXT_ROW_BASE_B: u32 = 0xBEBE_9500;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StudioCategory {
+    Presets,
+    CharacterSwap,
+    FaceSkinEyes,
+    HairBrowsLashes,
+    MakeupLipsNails,
+    PiercingsGrills,
+    Tattoos,
+    BodyShapeMorphs,
+    SkinDetailsBodyHair,
+}
+
+impl StudioCategory {
+    const ALL: [StudioCategory; NUM_STUDIO_CATEGORIES] = [
+        StudioCategory::Presets,
+        StudioCategory::CharacterSwap,
+        StudioCategory::FaceSkinEyes,
+        StudioCategory::HairBrowsLashes,
+        StudioCategory::MakeupLipsNails,
+        StudioCategory::PiercingsGrills,
+        StudioCategory::Tattoos,
+        StudioCategory::BodyShapeMorphs,
+        StudioCategory::SkinDetailsBodyHair,
+    ];
+
+    #[inline]
+    const fn index(self) -> usize {
+        match self {
+            StudioCategory::Presets => 0,
+            StudioCategory::CharacterSwap => 1,
+            StudioCategory::FaceSkinEyes => 2,
+            StudioCategory::HairBrowsLashes => 3,
+            StudioCategory::MakeupLipsNails => 4,
+            StudioCategory::PiercingsGrills => 5,
+            StudioCategory::Tattoos => 6,
+            StudioCategory::BodyShapeMorphs => 7,
+            StudioCategory::SkinDetailsBodyHair => 8,
+        }
+    }
+
+    #[inline]
+    const fn hash(self) -> u32 {
+        TXT_CAT_BASE + self.index() as u32
+    }
+
+    #[inline]
+    const fn label(self) -> &'static str {
+        match self {
+            StudioCategory::Presets => "Presets",
+            StudioCategory::CharacterSwap => "Character Swap",
+            StudioCategory::FaceSkinEyes => "Face, Skin & Eyes",
+            StudioCategory::HairBrowsLashes => "Hair, Brows & Lashes",
+            StudioCategory::MakeupLipsNails => "Makeup, Lips & Nails",
+            StudioCategory::PiercingsGrills => "Piercings & Grills",
+            StudioCategory::Tattoos => "Tattoos",
+            StudioCategory::BodyShapeMorphs => "Body Shape & Morphs",
+            StudioCategory::SkinDetailsBodyHair => "Skin Details & Body Hair",
+        }
+    }
+
+    #[inline]
+    const fn from_index(idx: usize) -> Option<Self> {
+        if idx < Self::ALL.len() {
+            Some(Self::ALL[idx])
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    const fn from_hash(h: u32) -> Option<Self> {
+        if h >= TXT_CAT_BASE && h < TXT_CAT_BASE + NUM_STUDIO_CATEGORIES as u32 {
+            Self::from_index((h - TXT_CAT_BASE) as usize)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BodyShopView {
+    None,
+    CategoryMenu,
+    SliderRows(Option<StudioCategory>),
+}
 
 #[repr(C)]
 struct CatalogNode {
@@ -199,6 +299,9 @@ enum WardrobeRowKind {
     SaveCurrentFacePreset,
     RenameFacePreset,
     DeleteFacePreset,
+    CharFace,
+    CharHair,
+    CharBody,
     ClearAllMakeup,
     Groom(GroomCategory),
     HeadEthnicity,
@@ -250,11 +353,15 @@ const FEMALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::SaveNewPreset,
     WardrobeRowKind::SaveCurrentPreset,
     WardrobeRowKind::RenamePreset,
+    WardrobeRowKind::DeleteCustomPreset,
     WardrobeRowKind::FacePresetCycle,
     WardrobeRowKind::SaveNewFacePreset,
     WardrobeRowKind::SaveCurrentFacePreset,
     WardrobeRowKind::RenameFacePreset,
     WardrobeRowKind::DeleteFacePreset,
+    WardrobeRowKind::CharFace,
+    WardrobeRowKind::CharHair,
+    WardrobeRowKind::CharBody,
     WardrobeRowKind::HeadEthnicity,
     WardrobeRowKind::BodySkinShade,
     WardrobeRowKind::Groom(GroomCategory::SkinTone),
@@ -351,7 +458,6 @@ const FEMALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::ArmpitHairColor,
     WardrobeRowKind::RemoveAllBodyHair,
     WardrobeRowKind::Uncapped,
-    WardrobeRowKind::DeleteCustomPreset,
     WardrobeRowKind::ResetAll,
 ];
 
@@ -361,11 +467,15 @@ const MALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::SaveNewPreset,
     WardrobeRowKind::SaveCurrentPreset,
     WardrobeRowKind::RenamePreset,
+    WardrobeRowKind::DeleteCustomPreset,
     WardrobeRowKind::FacePresetCycle,
     WardrobeRowKind::SaveNewFacePreset,
     WardrobeRowKind::SaveCurrentFacePreset,
     WardrobeRowKind::RenameFacePreset,
     WardrobeRowKind::DeleteFacePreset,
+    WardrobeRowKind::CharFace,
+    WardrobeRowKind::CharHair,
+    WardrobeRowKind::CharBody,
     WardrobeRowKind::HeadEthnicity,
     WardrobeRowKind::BodySkinShade,
     WardrobeRowKind::Groom(GroomCategory::SkinTone),
@@ -461,13 +571,149 @@ const MALE_ROWS: &[WardrobeRowKind] = &[
     WardrobeRowKind::Groom(GroomCategory::FullBodyHair),
     WardrobeRowKind::RemoveAllBodyHair,
     WardrobeRowKind::Uncapped,
-    WardrobeRowKind::DeleteCustomPreset,
     WardrobeRowKind::ResetAll,
 ];
 
 #[inline]
 const fn rows_for_slot(slot: CharacterSlot) -> &'static [WardrobeRowKind] {
     if slot.is_male() { MALE_ROWS } else { FEMALE_ROWS }
+}
+
+/// Maps every `WardrobeRowKind` exhaustively to one of the 9 native Body Studio categories.
+#[inline]
+const fn row_category(row: WardrobeRowKind) -> StudioCategory {
+    match row {
+        WardrobeRowKind::PresetCycle
+        | WardrobeRowKind::SaveNewPreset
+        | WardrobeRowKind::SaveCurrentPreset
+        | WardrobeRowKind::RenamePreset
+        | WardrobeRowKind::DeleteCustomPreset
+        | WardrobeRowKind::FacePresetCycle
+        | WardrobeRowKind::SaveNewFacePreset
+        | WardrobeRowKind::SaveCurrentFacePreset
+        | WardrobeRowKind::RenameFacePreset
+        | WardrobeRowKind::DeleteFacePreset
+        | WardrobeRowKind::Uncapped
+        | WardrobeRowKind::ResetAll => StudioCategory::Presets,
+
+        WardrobeRowKind::CharFace
+        | WardrobeRowKind::CharHair
+        | WardrobeRowKind::CharBody => StudioCategory::CharacterSwap,
+
+        WardrobeRowKind::HeadEthnicity
+        | WardrobeRowKind::BodySkinShade
+        | WardrobeRowKind::Groom(GroomCategory::SkinTone)
+        | WardrobeRowKind::EyeColor
+        | WardrobeRowKind::NormalTier => StudioCategory::FaceSkinEyes,
+
+        WardrobeRowKind::Groom(
+            GroomCategory::Hairstyle
+            | GroomCategory::HairColor
+            | GroomCategory::FacialHair
+            | GroomCategory::FacialHairColor
+            | GroomCategory::Eyebrows
+            | GroomCategory::Eyelashes
+            | GroomCategory::EyelashColor,
+        )
+        | WardrobeRowKind::EyebrowColor => StudioCategory::HairBrowsLashes,
+
+        WardrobeRowKind::Groom(
+            GroomCategory::MakeupPreset
+            | GroomCategory::Eyeshadow
+            | GroomCategory::Eyeliner
+            | GroomCategory::FaceMakeup
+            | GroomCategory::Blush
+            | GroomCategory::Lips
+            | GroomCategory::LipGloss
+            | GroomCategory::LipLiner
+            | GroomCategory::Fingernails
+            | GroomCategory::Toenails,
+        )
+        | WardrobeRowKind::ClearAllMakeup
+        | WardrobeRowKind::FacepaintStyle
+        | WardrobeRowKind::FacepaintColor
+        | WardrobeRowKind::FacepaintFinish
+        | WardrobeRowKind::FacepaintOpacity
+        | WardrobeRowKind::LipPreset
+        | WardrobeRowKind::LipFullness
+        | WardrobeRowKind::LipUpper
+        | WardrobeRowKind::LipLower
+        | WardrobeRowKind::LipWidth
+        | WardrobeRowKind::LipCorners => StudioCategory::MakeupLipsNails,
+
+        WardrobeRowKind::Groom(
+            GroomCategory::PiercingsNose
+            | GroomCategory::PiercingsLip
+            | GroomCategory::PiercingsBrowL
+            | GroomCategory::PiercingsBrowR
+            | GroomCategory::Earrings
+            | GroomCategory::PiercingsUpperEarL
+            | GroomCategory::PiercingsUpperEarR
+            | GroomCategory::TeethGrills,
+        ) => StudioCategory::PiercingsGrills,
+
+        WardrobeRowKind::Groom(
+            GroomCategory::TattooHead
+            | GroomCategory::TattooLeftArm
+            | GroomCategory::TattooRightArm
+            | GroomCategory::TattooHands
+            | GroomCategory::TattooChest
+            | GroomCategory::TattooBack
+            | GroomCategory::TattooLeftLeg
+            | GroomCategory::TattooRightLeg,
+        ) => StudioCategory::Tattoos,
+
+        WardrobeRowKind::Morph(_, _)
+        | WardrobeRowKind::BreastBone
+        | WardrobeRowKind::ButtBone
+        | WardrobeRowKind::WaistBone
+        | WardrobeRowKind::ThighBone
+        | WardrobeRowKind::CalfBone
+        | WardrobeRowKind::PenisLength
+        | WardrobeRowKind::PenisGirth
+        | WardrobeRowKind::PenisHead
+        | WardrobeRowKind::ScrotumSize => StudioCategory::BodyShapeMorphs,
+
+        WardrobeRowKind::Cellulite
+        | WardrobeRowKind::StretchmarksStyle
+        | WardrobeRowKind::Stretchmarks
+        | WardrobeRowKind::TanlinesStyle
+        | WardrobeRowKind::Tanlines
+        | WardrobeRowKind::BodySweat
+        | WardrobeRowKind::BodyOil
+        | WardrobeRowKind::PubicHairStyle
+        | WardrobeRowKind::PubicHairColor
+        | WardrobeRowKind::ArmpitHairStyle
+        | WardrobeRowKind::ArmpitHairColor
+        | WardrobeRowKind::Groom(
+            GroomCategory::ChestHair | GroomCategory::LegHair | GroomCategory::FullBodyHair,
+        )
+        | WardrobeRowKind::ArmHair
+        | WardrobeRowKind::RemoveAllBodyHair => StudioCategory::SkinDetailsBodyHair,
+
+        // Catch-all for any unmapped `GroomCategory` variant (e.g. legacy `EyebrowColor`).
+        WardrobeRowKind::Groom(GroomCategory::EyebrowColor) => StudioCategory::HairBrowsLashes,
+    }
+}
+
+/// Returns the ordered list of global `rows_for_slot(slot)` indices belonging to `cat`.
+fn category_global_indices(slot: CharacterSlot, cat: StudioCategory) -> Vec<usize> {
+    rows_for_slot(slot)
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &r)| (row_category(r) == cat).then_some(i))
+        .collect()
+}
+
+/// Resolves a local `focused_idx` inside `active_category` to its global `rows_for_slot(slot)` index.
+/// Returns `None` when on the 9-category top menu (`active_category == None`).
+fn resolve_focused_global_idx(
+    slot: CharacterSlot,
+    active_category: Option<StudioCategory>,
+    focused_idx: usize,
+) -> Option<usize> {
+    let cat = active_category?;
+    category_global_indices(slot, cat).get(focused_idx).copied()
 }
 
 #[derive(Clone, Copy)]
@@ -520,6 +766,8 @@ struct SessionState {
     in_wardrobe: bool,
     tab_bar_visible: bool,
     on_body_tab: bool,
+    active_category: Option<StudioCategory>,
+    pending_category_enter: Option<(StudioCategory, u64)>,
     cur_tab: u32,
     focused_idx: usize,
     active_slot: CharacterSlot,
@@ -538,6 +786,8 @@ struct SessionState {
     last_tab_switch_ms: u64,
     wardrobe_opened_ms: u64,
     body_tab_entered_ms: u64,
+    cat_entered_ms: u64,
+    last_cat_exit_ms: u64,
     last_stale_check_ms: u64,
     non_body_checks: u8,
     wardrobe_gone_checks: u8,
@@ -1468,6 +1718,188 @@ fn scan_script_list(root_hash: u32, list_ptr: usize, depth: u8, budget: &mut usi
     hits
 }
 
+/// Pure read-only inspection of a candidate `shop_item` struct for one of our 9 Body Studio
+/// category hashes (`TXT_CAT_BASE..TXT_CAT_BASE + 9`).
+fn inspect_category_item_obj(addr: usize) -> Option<StudioCategory> {
+    if !is_valid_ptr(addr) {
+        return None;
+    }
+    let mut words = [0u32; 64];
+    let n_words = if let Some(w64) = read_safe::<[u32; 64]>(addr) {
+        words = w64;
+        64
+    } else if let Some(w16) = read_safe::<[u32; 16]>(addr) {
+        words[..16].copy_from_slice(&w16);
+        16
+    } else {
+        return None;
+    };
+    for &w in &words[..n_words] {
+        if let Some(cat) = StudioCategory::from_hash(w) {
+            return Some(cat);
+        }
+    }
+    None
+}
+
+/// Pure read-only walk of a single GC script `List<T>`, native script array, or nested
+/// `SHOP_ROOT` container wrapper (matching `collect_script_list_rows`'s Pass 1 / Pass 2 /
+/// Layout B / Fallback traversal) to count how many distinct Body Studio category hashes
+/// (`0xBEBE_9010..=0xBEBE_9018`) it contains.
+fn collect_script_list_category_mask(list_ptr: usize, depth: u8, budget: &mut usize) -> u16 {
+    if depth > 3 || *budget == 0 || !(0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&list_ptr) {
+        return 0;
+    }
+    *budget -= 1;
+    let mut mask = 0u16;
+
+    // Layout A: `{ +0x00: type_qword, +0x08: elems_ptr, +0x10: count: u32, +0x14: cap: u32 }`.
+    if let (Some(elems_ptr), Some(cnt), Some(cap)) = (
+        read_safe::<usize>(list_ptr + 0x08),
+        read_safe::<u32>(list_ptr + 0x10),
+        read_safe::<u32>(list_ptr + 0x14),
+    ) {
+        if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&elems_ptr)
+            && cnt >= 1
+            && cnt <= 256
+            && cap >= cnt
+            && cap <= 512
+        {
+            let n = (cnt as usize).min(64);
+            let has_arr_hdr = read_safe::<u32>(elems_ptr + 0x08).is_some_and(|x| x >= cnt && x <= 512)
+                && read_safe::<u32>(elems_ptr + 0x0C).is_some_and(|c| c >= cnt && c <= 512);
+            let candidates: &[usize] = if has_arr_hdr {
+                &[elems_ptr + 0x28, elems_ptr]
+            } else {
+                &[elems_ptr, elems_ptr + 0x28]
+            };
+            for &data_base in candidates {
+                let mut base_mask = 0u16;
+                // Pass 1: direct list elements.
+                for k in 0..n {
+                    if let Some(elem) = read_safe::<usize>(data_base + k * 8) {
+                        if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&elem) {
+                            if let Some(cat) = inspect_category_item_obj(elem) {
+                                base_mask |= 1u16 << cat.index();
+                            }
+                        }
+                    }
+                }
+                if base_mask != 0 {
+                    return base_mask;
+                }
+                // Pass 2: recurse into nested wrapper/category objects (`SHOP_ROOT + 0x110`).
+                if depth < 2 {
+                    for k in 0..n {
+                        if *budget == 0 {
+                            break;
+                        }
+                        if let Some(elem) = read_safe::<usize>(data_base + k * 8) {
+                            if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&elem) {
+                                if let Some(qs) = read_safe::<[usize; 12]>(elem) {
+                                    for &q in &qs[1..] {
+                                        if *budget == 0 {
+                                            break;
+                                        }
+                                        if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&q) {
+                                            if let Some(cat) = inspect_category_item_obj(q) {
+                                                base_mask |= 1u16 << cat.index();
+                                            } else {
+                                                base_mask |= collect_script_list_category_mask(
+                                                    q,
+                                                    depth + 1,
+                                                    budget,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if base_mask != 0 {
+                    return base_mask;
+                }
+            }
+        }
+    }
+
+    // Layout B: Native script array `{ desc, count: u32, cap: u32, ..., elems at +0x28 }`.
+    if let (Some(cnt), Some(cap)) = (
+        read_safe::<u32>(list_ptr + 0x08),
+        read_safe::<u32>(list_ptr + 0x0C),
+    ) {
+        if cnt >= 1 && cnt <= 256 && cap >= cnt && cap <= 512 {
+            let n = (cnt as usize).min(64);
+            for k in 0..n {
+                if let Some(elem) = read_safe::<usize>(list_ptr + 0x28 + k * 8) {
+                    if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&elem) {
+                        if let Some(cat) = inspect_category_item_obj(elem) {
+                            mask |= 1u16 << cat.index();
+                        } else if let Some(inner) = read_safe::<usize>(elem + 0x08) {
+                            if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&inner) {
+                                if let Some(cat) = inspect_category_item_obj(inner) {
+                                    mask |= 1u16 << cat.index();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if mask != 0 {
+                return mask;
+            }
+        }
+    }
+
+    // Fallback: scan first 8 qwords of `list_ptr` for nested `ItemSource` wrapper pointers.
+    if depth < 2 {
+        if let Some(qs) = read_safe::<[usize; 8]>(list_ptr) {
+            for &q in &qs[1..] {
+                if *budget == 0 {
+                    break;
+                }
+                if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&q) {
+                    if let Some(cat) = inspect_category_item_obj(q) {
+                        mask |= 1u16 << cat.index();
+                    } else {
+                        mask |= collect_script_list_category_mask(q, depth + 1, budget);
+                    }
+                }
+            }
+        }
+    }
+    mask
+}
+
+/// Infers the active `StudioCategory` from a captured `LIVE_ITEMS` table when `>= 2` rows belong
+/// to the same category.
+fn dominant_category_in_items(slot: CharacterSlot, items: &[LiveShopItem; MAX_ROWS]) -> Option<StudioCategory> {
+    let rows = rows_for_slot(slot);
+    let mut counts = [0usize; NUM_STUDIO_CATEGORIES];
+    for (i, it) in items.iter().enumerate() {
+        if it.addr != 0 {
+            if let Some(&row) = rows.get(i) {
+                counts[row_category(row).index()] += 1;
+            }
+        }
+    }
+    let mut best_idx = 0usize;
+    let mut best_cnt = 0usize;
+    for (idx, &cnt) in counts.iter().enumerate() {
+        if cnt > best_cnt {
+            best_cnt = cnt;
+            best_idx = idx;
+        }
+    }
+    if best_cnt >= 2 {
+        StudioCategory::from_index(best_idx)
+    } else {
+        None
+    }
+}
+
 /// Captures `SHOP_ROOT` list updates from `0x044D_1230` (op=5), `0x044D_13A0` (op=1), and `0x044D_14C0` (op=2).
 extern "C" fn on_ui_list_cb(root_hash: u32, list_obj: usize, index: u32, op: u32) {
     if IN_OUR_REFRESH.with(|f| f.get()) || !IN_WARDROBE.load(Ordering::Relaxed) {
@@ -1484,7 +1916,7 @@ extern "C" fn on_ui_list_cb(root_hash: u32, list_obj: usize, index: u32, op: u32
     }
     let mut budget = 160usize;
     let found = scan_script_list(root_hash, list_obj, 0, &mut budget, true);
-    if found >= 4 {
+    if found >= 2 {
         if root_hash == SHOP_ROOT {
             LAST_BODY_LIST_SEEN_MS.store(crate::now_ms(), Ordering::Release);
         }
@@ -1492,6 +1924,14 @@ extern "C" fn on_ui_list_cb(root_hash: u32, list_obj: usize, index: u32, op: u32
             "vi_body: captured {found} live Wardrobe row(s) via UI list op={op} root={root_hash:#010x} list={list_obj:#x}"
         );
         return;
+    }
+    if root_hash == SHOP_ROOT {
+        let mut cat_budget = 48usize;
+        let cat_mask = collect_script_list_category_mask(list_obj, 0, &mut cat_budget);
+        if cat_mask.count_ones() >= 2 {
+            LAST_BODY_LIST_SEEN_MS.store(crate::now_ms(), Ordering::Release);
+            return;
+        }
     }
     if root_hash == SHOP_ROOT
         && !LOGGED_FIRST_ROW.load(Ordering::Relaxed)
@@ -1582,10 +2022,13 @@ pub(crate) fn resolve_live_shop_root(ctx_hint: usize) -> Option<(usize, usize, u
 fn rescan_shop_root_for_rows(ctx_hint: usize, trigger_redraw: bool) -> usize {
     let resolved = resolve_live_shop_root(ctx_hint);
     let (binding, live_root, gc_handle) = resolved.unwrap_or((0, 0, 0));
-    let active_len = SESSION
+    let (active_slot, active_cat) = SESSION
         .try_lock()
-        .map(|s| rows_for_slot(s.active_slot).len())
-        .unwrap_or(FEMALE_ROWS.len());
+        .map(|s| (s.active_slot, s.active_category))
+        .unwrap_or((CharacterSlot::Lucia, None));
+    let active_len = active_cat
+        .map(|c| category_global_indices(active_slot, c).len())
+        .unwrap_or_else(|| rows_for_slot(active_slot).len());
     let mut found = 0usize;
     let mut budget = 4096usize;
     let mut best_score = 0usize;
@@ -1610,7 +2053,7 @@ fn rescan_shop_root_for_rows(ctx_hint: usize, trigger_redraw: bool) -> usize {
                     // `LastFocusedItem` / preview pointers on `SHOP_ROOT` (which stay stale after
                     // switching back to OUTFITS or other clothing tabs!).
                     let sub_hits = collect_script_list_rows(SHOP_ROOT, p, 0, &mut budget, &mut cand);
-                    if sub_hits >= 4 {
+                    if sub_hits >= 2 {
                         found += sub_hits;
                         let mut unique = 0usize;
                         let mut list_hits = 0usize;
@@ -1626,7 +2069,7 @@ fn rescan_shop_root_for_rows(ctx_hint: usize, trigger_redraw: bool) -> usize {
                                 }
                             }
                         }
-                        if list_hits >= 4 && unique >= 4 {
+                        if list_hits >= 2 && unique >= 2 {
                             let score = label_list_hits * 10_000 + list_hits * 100 + unique;
                             if score > best_score {
                                 best_score = score;
@@ -1637,7 +2080,7 @@ fn rescan_shop_root_for_rows(ctx_hint: usize, trigger_redraw: bool) -> usize {
                                 best_list_off = off;
                                 best_rows = cand;
                             }
-                            if label_list_hits >= active_len {
+                            if active_cat.is_some() && label_list_hits >= active_len {
                                 break;
                             }
                         }
@@ -1647,7 +2090,7 @@ fn rescan_shop_root_for_rows(ctx_hint: usize, trigger_redraw: bool) -> usize {
         }
     }
 
-    if best_list_obj != 0 && best_unique >= 4 {
+    if best_list_obj != 0 && best_unique >= 2 {
         LAST_BODY_LIST_SEEN_MS.store(crate::now_ms(), Ordering::Release);
         if let Ok(mut items) = LIVE_ITEMS.try_lock() {
             *items = best_rows;
@@ -1657,7 +2100,7 @@ fn rescan_shop_root_for_rows(ctx_hint: usize, trigger_redraw: bool) -> usize {
         LIVE_LIST_ROOT_OFF.store(best_list_off, Ordering::Release);
     }
 
-    if best_list_obj != 0 && best_unique >= 4 {
+    if best_list_obj != 0 && best_unique >= 2 {
         if !LOGGED_RESCAN_SUMMARY.swap(true, Ordering::AcqRel) {
             tracing::info!(
                 "vi_body: live SHOP_ROOT={live_root:#x} (binding={binding:#x}, handle={gc_handle:#x}) -> captured {best_unique}/{active_len} live row(s) (label_0x28={best_label_hits}, hits={found}, ItemSource={best_list_obj:#x} at field={best_list_field:#x})"
@@ -1705,17 +2148,48 @@ fn rescan_shop_root_for_rows(ctx_hint: usize, trigger_redraw: bool) -> usize {
         }
         tracing::info!("vi_body [live rescan diag]: {diag}");
     }
-    if best_list_obj != 0 && best_unique >= 4 {
+    if best_list_obj != 0 && best_unique >= 2 {
         best_unique
     } else {
         0
     }
 }
 
-/// Authoritative ground-truth check: returns `true` iff the Xbox title's live `SHOP_ROOT` currently
-/// displays our Body Studio `ItemSource` list (`>= 4` live `0xBEBE_6400..0xBEBE_65FF` rows).
-/// Never matches a single stale `LastFocusedItem` pointer so OUTFITS/clothing tabs are never hijacked.
-fn live_shop_root_shows_body_studio(ctx_hint: usize) -> bool {
+/// Checks whether the Xbox title's live `SHOP_ROOT` currently displays our 9-category
+/// Body Studio top menu (`>= 2` distinct `0xBEBE_9010..=0xBEBE_9018` items in a live list).
+fn live_shop_root_shows_category_menu(ctx_hint: usize) -> bool {
+    let Some((_, live_root, _)) = resolve_live_shop_root(ctx_hint) else {
+        return false;
+    };
+    if !(0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&live_root) {
+        return false;
+    }
+    let mut budget = 2048usize;
+    for off in (0..0xC00).step_by(8) {
+        if budget == 0 {
+            break;
+        }
+        if let Some(p) = read_safe::<usize>(live_root + off) {
+            if (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&p) {
+                let mask = collect_script_list_category_mask(p, 0, &mut budget);
+                if mask.count_ones() >= 2 {
+                    LAST_BODY_LIST_SEEN_MS.store(crate::now_ms(), Ordering::Release);
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Authoritative ground-truth inspection of `SHOP_ROOT`: distinguishes whether the screen is
+/// currently showing Body Studio's 9-category menu, a specific category's slider rows (`>= 2`
+/// live `0xBEBE_9400..0xBEBE_95FF` rows, supporting 3-row `Character Swap`), or another menu.
+fn detect_live_body_shop_view(ctx_hint: usize) -> BodyShopView {
+    let active_slot = SESSION
+        .try_lock()
+        .map(|s| s.active_slot)
+        .unwrap_or_else(|_| active_player_slot());
     if has_valid_live_list_for_ctx(ctx_hint) {
         if let Ok(items) = LIVE_ITEMS.try_lock() {
             let mut valid_rows = 0usize;
@@ -1737,15 +2211,25 @@ fn live_shop_root_shows_body_studio(ctx_hint: usize) -> bool {
                     }
                     if matched {
                         valid_rows += 1;
-                        if valid_rows >= 4 {
-                            return true;
+                        if valid_rows >= 2 {
+                            return BodyShopView::SliderRows(dominant_category_in_items(active_slot, &items));
                         }
                     }
                 }
             }
         }
     }
-    rescan_shop_root_for_rows(ctx_hint, false) >= 4
+    if rescan_shop_root_for_rows(ctx_hint, false) >= 2 {
+        let cat = LIVE_ITEMS
+            .try_lock()
+            .ok()
+            .and_then(|items| dominant_category_in_items(active_slot, &items));
+        return BodyShopView::SliderRows(cat);
+    }
+    if live_shop_root_shows_category_menu(ctx_hint) {
+        return BodyShopView::CategoryMenu;
+    }
+    BodyShopView::None
 }
 
 /// Computes the exact visible tab bar index of `"Body Studio"` from the live `CategoryList`
@@ -2301,6 +2785,8 @@ static SESSION: Mutex<SessionState> = Mutex::new(SessionState {
     in_wardrobe: false,
     tab_bar_visible: true,
     on_body_tab: false,
+    active_category: None,
+    pending_category_enter: None,
     cur_tab: 0,
     focused_idx: 0,
     active_slot: CharacterSlot::Lucia,
@@ -2319,6 +2805,8 @@ static SESSION: Mutex<SessionState> = Mutex::new(SessionState {
     last_tab_switch_ms: 0,
     wardrobe_opened_ms: 0,
     body_tab_entered_ms: 0,
+    cat_entered_ms: 0,
+    last_cat_exit_ms: 0,
     last_stale_check_ms: 0,
     non_body_checks: 0,
     wardrobe_gone_checks: 0,
@@ -2707,6 +3195,18 @@ fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) 
             "Delete Face Preset (Select Saved)".to_owned()
         }
         WardrobeRowKind::ClearAllMakeup => "Clear All Makeup (Remove)".to_owned(),
+        WardrobeRowKind::CharFace => {
+            let (lbl, pos, total) = char_mix::current_option_display(slot, MixChannel::Face);
+            format!("Character Face: {lbl} ({pos}/{total})")
+        }
+        WardrobeRowKind::CharHair => {
+            let (lbl, pos, total) = char_mix::current_option_display(slot, MixChannel::Hair);
+            format!("Character Hair: {lbl} ({pos}/{total})")
+        }
+        WardrobeRowKind::CharBody => {
+            let (lbl, pos, total) = char_mix::current_option_display(slot, MixChannel::Body);
+            format!("Character Body: {lbl} ({pos}/{total})")
+        }
         WardrobeRowKind::Groom(cat) => hair_makeup::format_label(cat),
         WardrobeRowKind::HeadEthnicity => {
             format!("Ethnicity / Race: {} (L/R)", draft.details.head_ethnicity.label())
@@ -2888,12 +3388,13 @@ pub fn refresh_all_labels(now_ms: u64) {
             })
         })
         .unwrap_or((None, None));
-    let (on_body_tab, view) = SESSION
+    let (on_body_tab, active_category, view) = SESSION
         .lock()
         .map(|s| {
             let saved_flash = now_ms < s.saved_notice_until;
             (
                 s.on_body_tab,
+                s.active_category,
                 LabelView {
                     slot: s.active_slot,
                     selected_slug: s.selected_slug.clone(),
@@ -2914,6 +3415,7 @@ pub fn refresh_all_labels(now_ms: u64) {
         })
         .unwrap_or((
             false,
+            None,
             LabelView {
                 slot: CharacterSlot::Lucia,
                 selected_slug: None,
@@ -2954,11 +3456,12 @@ pub fn refresh_all_labels(now_ms: u64) {
         let lbl = format_row_label(row, &view, &draft);
         let ha = TXT_ROW_BASE_A + i as u32;
         let hb = TXT_ROW_BASE_B + i as u32;
+        let live_on_screen = on_body_tab && active_category == Some(row_category(row));
 
-        if !on_body_tab || last_texts[i].is_empty() {
-            // While `Body Studio` is NOT currently active on screen, update BOTH ping-pong slots
-            // silently and keep `ROW_HASH` pinned to `ha` (matching `CatalogNode.hash`) with zero
-            // pending redraw so opening `Body Studio` displays fresh labels immediately on frame 0!
+        if !live_on_screen || last_texts[i].is_empty() {
+            // While this row's category is NOT currently active on screen, update BOTH ping-pong
+            // slots silently and keep `ROW_HASH` pinned to `ha` (matching `CatalogNode.hash`) with
+            // zero pending redraw so drilling into the category displays fresh labels on frame 0!
             set_local_label(ha, &lbl);
             set_local_label(hb, &lbl);
             ROW_HASH[i].store(ha, Ordering::Release);
@@ -2982,9 +3485,9 @@ pub fn refresh_all_labels(now_ms: u64) {
     }
     drop(last_texts);
 
-    if on_body_tab && any_changed {
+    if on_body_tab && active_category.is_some() && any_changed {
         NEED_SHOP_REDRAW.store(true, Ordering::Release);
-    } else if !on_body_tab {
+    } else if !on_body_tab || active_category.is_none() {
         NEED_SHOP_REDRAW.store(false, Ordering::Release);
     }
 }
@@ -3116,7 +3619,11 @@ fn save_named_new_face_preset(requested_name: &str, now_ms: u64) {
     if !grooming.is_empty() {
         draft.grooming = grooming.clone();
     }
-    let face = FacePreset::from_draft(requested_name, slot, &draft, grooming);
+    let mut face = FacePreset::from_draft(requested_name, slot, &draft, grooming);
+    let (cf, ch, cb) = char_mix::persisted_mix_hex_strings(slot);
+    face.char_face_key = cf;
+    face.char_hair_key = ch;
+    face.char_body_key = cb;
     match state::save_named_new_face_preset_and_assign(slot, requested_name, &face) {
         Ok((slug, new_name)) => {
             hair_makeup::sync_face_preset_saved(slot, &face.grooming);
@@ -3163,7 +3670,12 @@ fn apply_rename_face_preset(old_slug: &str, requested_name: &str, now_ms: u64) {
         .map(|(_, d)| {
             let g = hair_makeup::capture_current_face_grooming();
             let grooming = if g.is_empty() { d.grooming.clone() } else { g };
-            FacePreset::from_draft(requested_name, slot, &d, grooming)
+            let mut face = FacePreset::from_draft(requested_name, slot, &d, grooming);
+            let (cf, ch, cb) = char_mix::persisted_mix_hex_strings(slot);
+            face.char_face_key = cf;
+            face.char_hair_key = ch;
+            face.char_body_key = cb;
+            face
         });
     match state::rename_face_preset(old_slug, requested_name, slot, updated_face.as_ref()) {
         Ok((new_slug, final_name)) => {
@@ -3215,7 +3727,11 @@ fn commit_current_face_draft(now_ms: u64, show_toast: bool) {
         draft.grooming = captured.clone();
         captured
     };
-    let face = FacePreset::from_draft(target_name.clone(), slot, &draft, grooming);
+    let mut face = FacePreset::from_draft(target_name.clone(), slot, &draft, grooming);
+    let (cf, ch, cb) = char_mix::persisted_mix_hex_strings(slot);
+    face.char_face_key = cf;
+    face.char_hair_key = ch;
+    face.char_body_key = cb;
     match state::save_and_assign_face_preset(slot, &face) {
         Ok(slug) => {
             hair_makeup::sync_face_preset_saved(slot, &face.grooming);
@@ -3670,6 +4186,7 @@ fn reset_to_stock(now_ms: u64) {
     state::assign_preset_slug(slot, String::new());
     state::assign_face_preset_slug(slot, String::new());
     hair_makeup::select_skin_tone_item(0, now_ms);
+    char_mix::reset_all_channels(slot, now_ms);
     queue_toast("VI Body Studio", format!("Reset {} to Vanilla Stock", slot.display_name()));
     tracing::info!("vi_body [reset]: slot={} reset to Vanilla Stock", slot.display_name());
     refresh_all_labels(now_ms);
@@ -3681,10 +4198,13 @@ fn select_row(idx: usize, now_ms: u64) {
         .map(|s| s.active_slot)
         .unwrap_or_else(|_| active_player_slot());
     let Some(&row) = rows_for_slot(slot).get(idx) else { return };
-    // Debounce because the Xbox title fires both `EV_ITEM_SELECTED` and `EV_SCREEN_HOTKEY(Select)` on one press!
+    // Debounce because the Xbox title fires both `EV_ITEM_SELECTED` and `EV_SCREEN_HOTKEY(Select)` on one press,
+    // AND ignore any trailing Select event from the press that just drilled into a category!
     {
         let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
-        if now_ms.saturating_sub(s.last_select_ms) < 180 {
+        if now_ms.saturating_sub(s.last_select_ms) < 180
+            || now_ms.saturating_sub(s.cat_entered_ms) < 250
+        {
             return;
         }
         s.last_select_ms = now_ms;
@@ -3813,6 +4333,9 @@ fn select_row(idx: usize, now_ms: u64) {
         }
         WardrobeRowKind::Uncapped
         | WardrobeRowKind::ArmHair
+        | WardrobeRowKind::CharFace
+        | WardrobeRowKind::CharHair
+        | WardrobeRowKind::CharBody
         | WardrobeRowKind::Groom(_)
         | WardrobeRowKind::HeadEthnicity
         | WardrobeRowKind::BodySkinShade
@@ -3941,6 +4464,13 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
                     if !fp.grooming.is_empty() {
                         apply_face_groom = Some(fp.grooming.clone());
                     }
+                    char_mix::queue_apply_preset_mix(
+                        slot,
+                        fp.char_face_key.as_deref(),
+                        fp.char_hair_key.as_deref(),
+                        fp.char_body_key.as_deref(),
+                        now_ms,
+                    );
                 } else {
                     s.selected_face_slug = Some(slug.clone());
                     s.selected_face_name = Some(disp_name);
@@ -3951,6 +4481,24 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
                 auto_assign_face_slug = Some(slug);
             }
             hair_makeup::clear_live_skin_tone_override(slot);
+        }
+        WardrobeRowKind::CharFace | WardrobeRowKind::CharHair | WardrobeRowKind::CharBody => {
+            let ch = match row {
+                WardrobeRowKind::CharFace => MixChannel::Face,
+                WardrobeRowKind::CharHair => MixChannel::Hair,
+                _ => MixChannel::Body,
+            };
+            // Holding Shift / LT jumps ±10 characters at once for rapid roster browsing.
+            let mag = if fine { 10 } else { 1 };
+            let delta = if dir >= 0.0 { mag } else { -mag };
+            let _ = char_mix::step(slot, ch, delta, now_ms);
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_face_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_face_slug = None;
+            }
+            refresh_all_labels(now_ms);
+            return;
         }
         WardrobeRowKind::Groom(cat) => {
             hair_makeup::step(cat, dir, now_ms);
@@ -4254,7 +4802,9 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
             let next = (pos + if dir >= 0.0 { 1 } else { -1 }).rem_euclid(all.len() as isize) as usize;
             draft.details.head_ethnicity = all[next];
             draft.details.body_skin_shade = BodySkinShade::MatchEthnicity;
-            hair_makeup::select_skin_tone_item(draft.details.head_ethnicity.default_skin_tone_item(), now_ms);
+            if !char_mix::is_face_mixed(slot) {
+                hair_makeup::select_skin_tone_item(draft.details.head_ethnicity.default_skin_tone_item(), now_ms);
+            }
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_face_sliders = true;
                 s.dirty_session = true;
@@ -4269,11 +4819,26 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
                 .unwrap_or(0) as isize;
             let next = (pos + if dir >= 0.0 { 1 } else { -1 }).rem_euclid(all.len() as isize) as usize;
             draft.details.body_skin_shade = all[next];
-            let tone_item = match draft.details.body_skin_shade {
-                BodySkinShade::MatchEthnicity => draft.details.head_ethnicity.default_skin_tone_item(),
-                explicit => explicit.default_skin_tone_item(),
-            };
-            hair_makeup::select_skin_tone_item(tone_item, now_ms);
+            if char_mix::is_face_mixed(slot) {
+                if matches!(draft.details.body_skin_shade, BodySkinShade::MatchEthnicity) {
+                    char_mix::clear_manual_skin_override(slot);
+                    let face_tone = char_mix::active_face_skin_tone_piece(slot)
+                        .map(|(it, _)| it)
+                        .unwrap_or(0);
+                    hair_makeup::select_skin_tone_item(face_tone, now_ms);
+                    hair_makeup::clear_live_skin_tone_override(slot);
+                } else {
+                    let tone_item = draft.details.body_skin_shade.default_skin_tone_item();
+                    char_mix::mark_manual_skin_override_item(slot, tone_item);
+                    hair_makeup::select_skin_tone_item(tone_item, now_ms);
+                }
+            } else {
+                let tone_item = match draft.details.body_skin_shade {
+                    BodySkinShade::MatchEthnicity => draft.details.head_ethnicity.default_skin_tone_item(),
+                    explicit => explicit.default_skin_tone_item(),
+                };
+                hair_makeup::select_skin_tone_item(tone_item, now_ms);
+            }
             if let Ok(mut s) = SESSION.lock() {
                 s.modified_face_sliders = true;
                 s.dirty_session = true;
@@ -4458,7 +5023,7 @@ fn step_row(idx: usize, dir: f32, fine: bool, now_ms: u64) {
     refresh_all_labels(now_ms);
 }
 
-fn is_face_groom_category(cat: GroomCategory) -> bool {
+pub(crate) fn is_face_groom_category(cat: GroomCategory) -> bool {
     !matches!(
         cat,
         GroomCategory::ChestHair
@@ -4482,6 +5047,9 @@ fn is_face_row(row: WardrobeRowKind) -> bool {
             | WardrobeRowKind::SaveCurrentFacePreset
             | WardrobeRowKind::RenameFacePreset
             | WardrobeRowKind::DeleteFacePreset
+            | WardrobeRowKind::CharFace
+            | WardrobeRowKind::CharHair
+            | WardrobeRowKind::CharBody
             | WardrobeRowKind::ClearAllMakeup
             | WardrobeRowKind::HeadEthnicity
             | WardrobeRowKind::BodySkinShade
@@ -4504,6 +5072,21 @@ fn reset_single_row(idx: usize, now_ms: u64) {
     let Some((slot, mut draft)) = state::get_ingame_draft() else { return };
     let Some(&row) = rows_for_slot(slot).get(idx) else { return };
     match row {
+        WardrobeRowKind::CharFace | WardrobeRowKind::CharHair | WardrobeRowKind::CharBody => {
+            let ch = match row {
+                WardrobeRowKind::CharFace => MixChannel::Face,
+                WardrobeRowKind::CharHair => MixChannel::Hair,
+                _ => MixChannel::Body,
+            };
+            char_mix::reset_channel(slot, ch, now_ms);
+            if let Ok(mut s) = SESSION.lock() {
+                s.modified_face_sliders = true;
+                s.dirty_session = true;
+                s.pending_delete_face_slug = None;
+            }
+            refresh_all_labels(now_ms);
+            return;
+        }
         WardrobeRowKind::Groom(cat) => {
             hair_makeup::reset_category(cat, now_ms);
             if is_face_groom_category(cat) {
@@ -4541,11 +5124,22 @@ fn reset_single_row(idx: usize, now_ms: u64) {
         WardrobeRowKind::HeadEthnicity => {
             draft.details.head_ethnicity = HeadEthnicity::Default;
             draft.details.body_skin_shade = BodySkinShade::MatchEthnicity;
-            hair_makeup::select_skin_tone_item(0, now_ms);
+            if !char_mix::is_face_mixed(slot) {
+                hair_makeup::select_skin_tone_item(0, now_ms);
+            }
         }
         WardrobeRowKind::BodySkinShade => {
             draft.details.body_skin_shade = BodySkinShade::MatchEthnicity;
-            hair_makeup::select_skin_tone_item(draft.details.head_ethnicity.default_skin_tone_item(), now_ms);
+            if char_mix::is_face_mixed(slot) {
+                char_mix::clear_manual_skin_override(slot);
+                let face_tone = char_mix::active_face_skin_tone_piece(slot)
+                    .map(|(it, _)| it)
+                    .unwrap_or(0);
+                hair_makeup::select_skin_tone_item(face_tone, now_ms);
+                hair_makeup::clear_live_skin_tone_override(slot);
+            } else {
+                hair_makeup::select_skin_tone_item(draft.details.head_ethnicity.default_skin_tone_item(), now_ms);
+            }
         }
         WardrobeRowKind::EyeColor => draft.details.eye_color = EyeColor::Default,
         WardrobeRowKind::LipPreset => draft.lips = body_core::LipSculpt::default(),
@@ -4638,6 +5232,8 @@ fn enter_body_tab(now_ms: u64) {
     let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
     if !s.on_body_tab {
         s.active_slot = slot;
+        s.active_category = None;
+        s.pending_category_enter = None;
         s.focused_idx = 0;
         s.preset_cycle_idx = cycle_idx;
         s.selected_slug = Some(valid_slug);
@@ -4665,6 +5261,13 @@ fn enter_body_tab(now_ms: u64) {
         clear_live_items();
         state::set_ingame_draft(Some((slot, draft)));
         hair_makeup::on_enter_body_tab(slot);
+        let mix_ped = wardrobe_naked::target_peds_for_wardrobe_edit()
+            .into_iter()
+            .next()
+            .map(|(p, _)| p)
+            .or_else(rva::local_player_ped)
+            .unwrap_or(0);
+        char_mix::begin_session(slot, mix_ped);
         // Update both ping-pong slots silently BEFORE `on_body_tab = true` so Scaleform reads
         // fresh labels directly from `CatalogNode.hash` (`ha`) on frame 0 with zero spurious redraw!
         refresh_all_labels(now_ms);
@@ -4673,33 +5276,123 @@ fn enter_body_tab(now_ms: u64) {
             s.tab_bar_visible = true;
             s.wardrobe_gone_checks = 0;
             s.on_body_tab = true;
+            s.active_category = None;
+            s.pending_category_enter = None;
+            s.cat_entered_ms = 0;
             ON_BODY_TAB.store(true, Ordering::Release);
             s.body_tab_entered_ms = now_ms;
             s.last_stale_check_ms = now_ms;
             s.non_body_checks = 0;
         }
         wardrobe_naked::on_body_tab_entered(now_ms);
-        // Schedule a one-shot safe `SHOP_ROOT` / `ItemSource` scan 220ms after entering
-        // `Body Studio` (once the Xbox title finishes populating the subcategory row objects).
-        RESCAN_AFTER_MS.store(now_ms.saturating_add(220), Ordering::Release);
         tracing::info!("vi_body: entered native Wardrobe 'Body Studio' tab for {}", slot.display_name());
+    }
+}
+
+/// Transitions from the 9-category Body Studio top menu into a specific category's slider list
+/// while preserving the active Body Studio session & unsaved draft.
+fn enter_active_category(cat: StudioCategory, now_ms: u64) {
+    let already = SESSION
+        .lock()
+        .is_ok_and(|s| s.on_body_tab && s.active_category == Some(cat));
+    if already {
+        return;
+    }
+    if !SESSION.lock().is_ok_and(|s| s.on_body_tab) {
+        enter_body_tab(now_ms);
+    }
+    clear_live_items();
+    for d in &ROW_DIRTY {
+        d.store(false, Ordering::Release);
+    }
+    NEED_SHOP_REDRAW.store(false, Ordering::Release);
+    if let Ok(mut s) = SESSION.lock() {
+        s.active_category = None;
+        s.pending_category_enter = None;
+    }
+    // Silently refresh all ping-pong label pairs while `active_category == None` so every row in
+    // `cat` has fresh text at its base `CatalogNode.hash` (`ha`) on frame 0!
+    refresh_all_labels(now_ms);
+    if let Ok(mut s) = SESSION.lock() {
+        s.active_category = Some(cat);
+        s.pending_category_enter = None;
+        s.focused_idx = 0;
+        s.tab_bar_visible = false;
+        s.prev_lr = 0;
+        s.hold_started_ms = 0;
+        s.pending_delete_slug = None;
+        s.pending_delete_face_slug = None;
+        s.body_tab_entered_ms = now_ms;
+        s.cat_entered_ms = now_ms;
+        s.last_select_ms = now_ms;
+        s.last_stale_check_ms = now_ms;
+        s.non_body_checks = 0;
+    }
+    RESCAN_AFTER_MS.store(now_ms.saturating_add(220), Ordering::Release);
+    tracing::info!("vi_body: entered Body Studio category {:?}", cat.label());
+}
+
+/// Pops from an open Body Studio category back up to the 9-category Body Studio top menu without
+/// leaving Body Studio or discarding the live draft.
+fn exit_active_category(now_ms: u64) {
+    cancel_naming_mode(now_ms);
+    let prev_cat = {
+        let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = s.active_category.take();
+        if prev.is_none() {
+            return;
+        }
+        s.pending_category_enter = None;
+        s.focused_idx = prev.map(|c| c.index()).unwrap_or(0);
+        s.tab_bar_visible = true;
+        s.prev_lr = 0;
+        s.hold_started_ms = 0;
+        s.pending_delete_slug = None;
+        s.pending_delete_face_slug = None;
+        s.body_tab_entered_ms = now_ms;
+        s.cat_entered_ms = 0;
+        s.last_cat_exit_ms = now_ms;
+        s.last_stale_check_ms = now_ms;
+        s.non_body_checks = 0;
+        prev
+    };
+    clear_live_items();
+    for d in &ROW_DIRTY {
+        d.store(false, Ordering::Release);
+    }
+    NEED_SHOP_REDRAW.store(false, Ordering::Release);
+    RESCAN_AFTER_MS.store(0, Ordering::Release);
+    refresh_all_labels(now_ms);
+    face_lips::set_grills_preview(false, &[], now_ms);
+    bones::set_armpit_preview(false, &[], now_ms);
+    let slot = SESSION
+        .lock()
+        .map(|s| s.active_slot)
+        .unwrap_or_else(|_| active_player_slot());
+    wardrobe_cam::update(ZoomZone::Full, slot, now_ms);
+    if let Some(c) = prev_cat {
+        tracing::info!("vi_body: returned from Body Studio category {:?} to category menu", c.label());
     }
 }
 
 fn leave_body_tab(reason: &str) {
     cancel_naming_mode(crate::now_ms());
-    let (commit_body, commit_face) = {
+    let (slot, commit_body, commit_face) = {
         let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
         if !s.on_body_tab {
             return;
         }
         s.on_body_tab = false;
+        s.active_category = None;
+        s.pending_category_enter = None;
+        s.cat_entered_ms = 0;
         ON_BODY_TAB.store(false, Ordering::Release);
         s.non_body_checks = 0;
         s.pending_delete_slug = None;
         s.pending_delete_face_slug = None;
-        (s.modified_sliders, s.modified_face_sliders)
+        (s.active_slot, s.modified_sliders, s.modified_face_sliders)
     };
+    char_mix::end_session(slot);
     let now = crate::now_ms();
     if commit_body {
         commit_current_draft(now, false);
@@ -4746,6 +5439,8 @@ pub fn tick(now_ms: u64) {
         mut in_wardrobe,
         cur_tab,
         mut on_tab,
+        mut active_cat,
+        pending_cat,
         focused,
         prev_lr,
         hold_started,
@@ -4764,6 +5459,8 @@ pub fn tick(now_ms: u64) {
                 s.in_wardrobe,
                 s.cur_tab,
                 s.on_body_tab,
+                s.active_category,
+                s.pending_category_enter,
                 s.focused_idx,
                 s.prev_lr,
                 s.hold_started_ms,
@@ -4781,6 +5478,7 @@ pub fn tick(now_ms: u64) {
         if on_tab {
             leave_body_tab("non-wardrobe catalog active");
             on_tab = false;
+            active_cat = None;
         }
         if in_wardrobe || IN_WARDROBE.load(Ordering::Acquire) {
             IN_WARDROBE.store(false, Ordering::Release);
@@ -4795,26 +5493,50 @@ pub fn tick(now_ms: u64) {
     }
     wardrobe_naked::tick(now_ms, in_wardrobe, cur_tab, on_tab);
     hair_makeup::tick(now_ms);
-    // Self-heal if `SHOP_ROOT` just populated Body Studio rows while `in_wardrobe` had drifted false.
+    if on_tab {
+        if let Some((preview_ped, _)) = wardrobe_naked::target_peds_for_wardrobe_edit().into_iter().next() {
+            if char_mix::tick_pending_live_apply(preview_ped, now_ms) {
+                refresh_all_labels(now_ms);
+            }
+        }
+        let prefetch_slot = SESSION
+            .lock()
+            .map(|s| s.active_slot)
+            .unwrap_or_else(|_| active_player_slot());
+        let focused_mix_ch = resolve_focused_global_idx(prefetch_slot, active_cat, focused)
+            .and_then(|gidx| rows_for_slot(prefetch_slot).get(gidx))
+            .and_then(|r| match r {
+                WardrobeRowKind::CharFace => Some(MixChannel::Face),
+                WardrobeRowKind::CharHair => Some(MixChannel::Hair),
+                WardrobeRowKind::CharBody => Some(MixChannel::Body),
+                _ => None,
+            });
+        char_mix::tick_prefetch(prefetch_slot, focused_mix_ch, now_ms);
+    }
+    // Self-heal if `SHOP_ROOT` just populated Body Studio rows or categories while `in_wardrobe` had drifted false.
     if !in_wardrobe && !is_non_wardrobe_catalog_active(last_cat) {
         let seen_ms = LAST_BODY_LIST_SEEN_MS.load(Ordering::Acquire);
-        if seen_ms != 0
-            && now_ms.saturating_sub(seen_ms) <= 500
-            && live_shop_root_shows_body_studio(current_script_ctx())
-        {
-            IN_WARDROBE.store(true, Ordering::Release);
-            let bidx = TREE.lock().map(|t| t.body_tab_idx).unwrap_or(u32::MAX);
-            if let Ok(mut s) = SESSION.lock() {
-                s.in_wardrobe = true;
-                s.tab_bar_visible = true;
-                s.wardrobe_gone_checks = 0;
-                if bidx != u32::MAX {
-                    s.cur_tab = bidx;
+        if seen_ms != 0 && now_ms.saturating_sub(seen_ms) <= 500 {
+            let view = detect_live_body_shop_view(current_script_ctx());
+            if view != BodyShopView::None {
+                IN_WARDROBE.store(true, Ordering::Release);
+                let bidx = TREE.lock().map(|t| t.body_tab_idx).unwrap_or(u32::MAX);
+                if let Ok(mut s) = SESSION.lock() {
+                    s.in_wardrobe = true;
+                    s.tab_bar_visible = matches!(view, BodyShopView::CategoryMenu);
+                    s.wardrobe_gone_checks = 0;
+                    if bidx != u32::MAX {
+                        s.cur_tab = bidx;
+                    }
                 }
+                enter_body_tab(now_ms);
+                if let BodyShopView::SliderRows(Some(cat)) = view {
+                    enter_active_category(cat, now_ms);
+                    active_cat = Some(cat);
+                }
+                in_wardrobe = true;
+                on_tab = true;
             }
-            enter_body_tab(now_ms);
-            in_wardrobe = true;
-            on_tab = true;
         }
     }
     if !in_wardrobe {
@@ -4857,28 +5579,31 @@ pub fn tick(now_ms: u64) {
             }
         }
     }
-    // Auto-sync into Body Studio if the Xbox title's live `SHOP_ROOT` just populated our Body Studio rows
-    // (e.g. after returning from a clothing subcategory or switching tabs back into Body Studio).
+    // Auto-sync into Body Studio if the Xbox title's live `SHOP_ROOT` just populated our Body Studio
+    // categories or slider rows (e.g. after returning from a clothing subcategory or switching tabs).
     // Respect a 450ms cooldown after any tab switch so we never hijack an outgoing tab mid-transition.
     if !on_tab {
         let seen_ms = LAST_BODY_LIST_SEEN_MS.load(Ordering::Acquire);
         let past_switch = SESSION
             .lock()
             .is_ok_and(|s| now_ms.saturating_sub(s.last_tab_switch_ms) >= 450);
-        if seen_ms != 0
-            && past_switch
-            && now_ms.saturating_sub(seen_ms) <= 500
-            && live_shop_root_shows_body_studio(current_script_ctx())
-        {
-            LAST_BODY_LIST_SEEN_MS.store(0, Ordering::Release);
-            let bidx = TREE.lock().map(|t| t.body_tab_idx).unwrap_or(u32::MAX);
-            if bidx != u32::MAX {
-                if let Ok(mut s) = SESSION.lock() {
-                    s.cur_tab = bidx;
+        if seen_ms != 0 && past_switch && now_ms.saturating_sub(seen_ms) <= 500 {
+            let view = detect_live_body_shop_view(current_script_ctx());
+            if view != BodyShopView::None {
+                LAST_BODY_LIST_SEEN_MS.store(0, Ordering::Release);
+                let bidx = TREE.lock().map(|t| t.body_tab_idx).unwrap_or(u32::MAX);
+                if bidx != u32::MAX {
+                    if let Ok(mut s) = SESSION.lock() {
+                        s.cur_tab = bidx;
+                    }
                 }
+                enter_body_tab(now_ms);
+                if let BodyShopView::SliderRows(Some(cat)) = view {
+                    enter_active_category(cat, now_ms);
+                    active_cat = Some(cat);
+                }
+                on_tab = true;
             }
-            enter_body_tab(now_ms);
-            on_tab = true;
         }
     }
     let active_slot_for_cam = SESSION
@@ -4891,7 +5616,33 @@ pub fn tick(now_ms: u64) {
         wardrobe_cam::update(ZoomZone::Full, active_slot_for_cam, now_ms);
         return;
     }
-    let focused_row = rows_for_slot(active_slot_for_cam).get(focused).copied();
+
+    // Fast-path sync right after clicking a category on the 9-category menu: if the Xbox title
+    // served the category's children from cache without firing `hook_cat_subcats`, detect the
+    // newly populated slider list immediately!
+    if active_cat.is_none() {
+        if let Some((_pcat, pts)) = pending_cat {
+            if now_ms.saturating_sub(pts) <= 1500 && now_ms.saturating_sub(last_stale_ms) >= 60 {
+                let cur_ctx = current_script_ctx();
+                if cur_ctx != 0 {
+                    if let Ok(mut s) = SESSION.lock() {
+                        s.last_stale_check_ms = now_ms;
+                    }
+                    if let BodyShopView::SliderRows(Some(live_cat)) = detect_live_body_shop_view(cur_ctx) {
+                        enter_active_category(live_cat, now_ms);
+                        active_cat = Some(live_cat);
+                    }
+                }
+            } else if now_ms.saturating_sub(pts) > 1500 {
+                if let Ok(mut s) = SESSION.lock() {
+                    s.pending_category_enter = None;
+                }
+            }
+        }
+    }
+
+    let focused_global = resolve_focused_global_idx(active_slot_for_cam, active_cat, focused);
+    let focused_row = focused_global.and_then(|gidx| rows_for_slot(active_slot_for_cam).get(gidx).copied());
     // Smoothly open the character's mouth via native `FaceEngine` DOFs whenever browsing
     // `Teeth / Grills` so upper & lower grills are clearly visible in the Face closeup!
     if matches!(focused_row, Some(WardrobeRowKind::Groom(GroomCategory::TeethGrills))) {
@@ -4918,6 +5669,7 @@ pub fn tick(now_ms: u64) {
         bones::set_armpit_preview(false, &[], now_ms);
     }
     // Drive Rockstar's real native `camScriptDirector` zoom camera matching the focused row:
+    // - On the 9-category top menu (`focused_row == None`) -> Full body Wardrobe camera.
     // - Armpit Hair / Color        -> Armpits upper-torso closeup (`22°` FOV + arms raised)
     // - Fingernails / Hand Tattoos -> Hands closeup (`20°` FOV)
     // - Toenails                   -> Feet closeup (`24°` FOV)
@@ -4949,6 +5701,8 @@ pub fn tick(now_ms: u64) {
             | WardrobeRowKind::SaveCurrentFacePreset
             | WardrobeRowKind::RenameFacePreset
             | WardrobeRowKind::DeleteFacePreset
+            | WardrobeRowKind::CharFace
+            | WardrobeRowKind::CharHair
             | WardrobeRowKind::ClearAllMakeup
             | WardrobeRowKind::Groom(_)
             | WardrobeRowKind::HeadEthnicity
@@ -4974,30 +5728,50 @@ pub fn tick(now_ms: u64) {
         return;
     }
 
-    // Ground-truth stale-tab safety: if `SHOP_ROOT`'s `ItemSource` switched away from Body Studio
-    // without a tab event we intercepted, cleanly leave Body Studio so clothing tabs stay responsive.
+    // Ground-truth stale-tab & category sync safety: verify `SHOP_ROOT`'s `ItemSource` is still
+    // displaying either our 9-category menu or a category's slider list so clothing tabs stay responsive.
     if now_ms.saturating_sub(body_entered_ms) >= 600
         && now_ms.saturating_sub(last_stale_ms) >= 250
     {
         let cur_ctx = current_script_ctx();
-        if cur_ctx != 0 && !has_valid_live_list_for_ctx(cur_ctx) {
+        let fast_valid = active_cat.is_some() && has_valid_live_list_for_ctx(cur_ctx);
+        if cur_ctx != 0 && !fast_valid {
             if let Ok(mut s) = SESSION.lock() {
                 s.last_stale_check_ms = now_ms;
             }
-            if rescan_shop_root_for_rows(cur_ctx, false) == 0 {
-                let should_leave = SESSION
-                    .lock()
-                    .map(|mut s| {
-                        s.non_body_checks = s.non_body_checks.saturating_add(1);
-                        s.non_body_checks >= 2
-                    })
-                    .unwrap_or(false);
-                if should_leave {
-                    leave_body_tab("SHOP_ROOT ItemSource switched away");
-                    return;
+            match detect_live_body_shop_view(cur_ctx) {
+                BodyShopView::CategoryMenu => {
+                    if active_cat.is_some() {
+                        exit_active_category(now_ms);
+                        active_cat = None;
+                    } else if let Ok(mut s) = SESSION.lock() {
+                        s.non_body_checks = 0;
+                    }
                 }
-            } else if let Ok(mut s) = SESSION.lock() {
-                s.non_body_checks = 0;
+                BodyShopView::SliderRows(live_cat) => {
+                    if let Some(lc) = live_cat {
+                        if active_cat != Some(lc) {
+                            enter_active_category(lc, now_ms);
+                            active_cat = Some(lc);
+                        }
+                    }
+                    if let Ok(mut s) = SESSION.lock() {
+                        s.non_body_checks = 0;
+                    }
+                }
+                BodyShopView::None => {
+                    let should_leave = SESSION
+                        .lock()
+                        .map(|mut s| {
+                            s.non_body_checks = s.non_body_checks.saturating_add(1);
+                            s.non_body_checks >= 2
+                        })
+                        .unwrap_or(false);
+                    if should_leave {
+                        leave_body_tab("SHOP_ROOT ItemSource switched away");
+                        return;
+                    }
+                }
             }
         }
     }
@@ -5005,37 +5779,58 @@ pub fn tick(now_ms: u64) {
     if notice_expired {
         refresh_all_labels(now_ms);
     }
+
+    // Only poll Left/Right slider scrubbing and flush live row redraws while INSIDE a category!
+    if active_cat.is_none() {
+        return;
+    }
+
     let rescan_at = RESCAN_AFTER_MS.load(Ordering::Acquire);
     if rescan_at != 0 && now_ms >= rescan_at {
         RESCAN_AFTER_MS.store(0, Ordering::Release);
         let _ = rescan_shop_root_for_rows(current_script_ctx(), false);
     }
-    let (l, r, fine) = poll_slider_lr();
-    let cur_lr = u8::from(l) | (u8::from(r) << 1);
-    let edge = cur_lr & !prev_lr;
     let active_slot = SESSION
         .lock()
         .map(|s| s.active_slot)
         .unwrap_or_else(|_| active_player_slot());
-    let is_discrete = matches!(
-        rows_for_slot(active_slot).get(focused),
-        Some(
-            WardrobeRowKind::PresetCycle
-                | WardrobeRowKind::FacePresetCycle
-                | WardrobeRowKind::Groom(_)
-                | WardrobeRowKind::HeadEthnicity
-                | WardrobeRowKind::BodySkinShade
-                | WardrobeRowKind::EyeColor
-                | WardrobeRowKind::FacepaintStyle
-                | WardrobeRowKind::FacepaintColor
-                | WardrobeRowKind::FacepaintFinish
-                | WardrobeRowKind::EyebrowColor
-                | WardrobeRowKind::LipPreset
-                | WardrobeRowKind::NormalTier
-                | WardrobeRowKind::Uncapped
-        )
+    let Some(global_idx) = resolve_focused_global_idx(active_slot, active_cat, focused) else {
+        flush_live_shop_redraw();
+        return;
+    };
+    let (l, r, fine) = poll_slider_lr();
+    let cur_lr = u8::from(l) | (u8::from(r) << 1);
+    let edge = cur_lr & !prev_lr;
+    let is_char_mix = matches!(
+        rows_for_slot(active_slot).get(global_idx),
+        Some(WardrobeRowKind::CharFace | WardrobeRowKind::CharHair | WardrobeRowKind::CharBody)
     );
-    let repeat_ms = if is_discrete { 240 } else { 85 };
+    let is_discrete = !is_char_mix
+        && matches!(
+            rows_for_slot(active_slot).get(global_idx),
+            Some(
+                WardrobeRowKind::PresetCycle
+                    | WardrobeRowKind::FacePresetCycle
+                    | WardrobeRowKind::Groom(_)
+                    | WardrobeRowKind::HeadEthnicity
+                    | WardrobeRowKind::BodySkinShade
+                    | WardrobeRowKind::EyeColor
+                    | WardrobeRowKind::FacepaintStyle
+                    | WardrobeRowKind::FacepaintColor
+                    | WardrobeRowKind::FacepaintFinish
+                    | WardrobeRowKind::EyebrowColor
+                    | WardrobeRowKind::LipPreset
+                    | WardrobeRowKind::NormalTier
+                    | WardrobeRowKind::Uncapped
+            )
+        );
+    let repeat_ms = if is_char_mix {
+        110
+    } else if is_discrete {
+        240
+    } else {
+        85
+    };
     let held_past_delay = cur_lr != 0 && now_ms.saturating_sub(hold_started) >= 260;
     let repeat = held_past_delay && now_ms.saturating_sub(last_step) >= repeat_ms;
     if let Ok(mut s) = SESSION.lock() {
@@ -5051,7 +5846,7 @@ pub fn tick(now_ms: u64) {
     }
     if edge != 0 || repeat {
         let dir = if r { 1.0 } else { -1.0 };
-        step_row(focused, dir, fine, now_ms);
+        step_row(global_idx, dir, fine, now_ms);
     }
     flush_live_shop_redraw();
 }
@@ -5301,11 +6096,18 @@ fn collect_item_def_lineage(
 }
 
 /// Collects all currently worn piece hashes, variant hashes, `ItemDef + 0x04` parent hashes, and
-/// occupied clothing slot hashes across both `player_ped` and `wardrobe_preview_ped`.
-fn collect_active_worn_state(b: usize) -> (Vec<u32>, Vec<u32>) {
-    let mut worn_hashes = Vec::with_capacity(96);
-    let mut worn_slots = Vec::with_capacity(32);
-    for (ped, _) in wardrobe_naked::target_peds_for_player() {
+/// occupied clothing slot hashes across:
+/// 1. Live `CPedVariation` (`player_ped` and `wardrobe_preview_ped`), AND
+/// 2. Underlying `OUTFIT_TBL` (`[base + 0x078A_BA10]`, stride `0x948`, verified at `0x141AAA7A0`
+///    and `0x141AAA820`) active/current outfit requests (`+0x20`, `+0x24`, and `0x3DB5_F65A`),
+///    so vanilla `CInventory` items temporarily hidden on `CPedVariation` by `bbc_mods.dll`
+///    (e.g. `Mandy's Bikini`) are still excluded from `OUTFITS -> Naked`!
+fn collect_active_worn_state(b: usize, male_root: bool) -> (Vec<u32>, Vec<u32>) {
+    let mut worn_hashes = Vec::with_capacity(128);
+    let mut worn_slots = Vec::with_capacity(48);
+    let owner = if male_root { OUTFIT_OWNER_JASON } else { OUTFIT_OWNER_LUCIA };
+    for (ped, slot) in wardrobe_naked::target_peds_for_player() {
+        if slot.is_male() != male_root { continue; }
         for wp in wardrobe_naked::worn_pieces(ped) {
             if wp.item != 0 {
                 collect_item_def_lineage(b, wp.item, &mut worn_hashes, &mut worn_slots);
@@ -5315,6 +6117,60 @@ fn collect_active_worn_state(b: usize) -> (Vec<u32>, Vec<u32>) {
             }
             if wp.slot != 0 && !worn_slots.contains(&wp.slot) {
                 worn_slots.push(wp.slot);
+            }
+        }
+    }
+    // Also read active underlying `OUTFIT_TBL` clothing requests (thread-safe read-only lookup
+    // `0x141143140`) so `CInventory`-equipped items not currently visible on `CPedVariation`
+    // (such as vanilla clothes/accessories underneath Mandy's Bikini) are never left in `Naked`.
+    if b != 0 {
+        let tbl_count = unsafe { rd::<u16>(b + RVA_OUTFIT_TBL_COUNT) }.unwrap_or(0) as usize;
+        let tbl_ptr = unsafe { rd::<usize>(b + RVA_OUTFIT_TBL_PTR) }.unwrap_or(0);
+        if tbl_count > 0 && tbl_count <= 32 && is_valid_ptr(tbl_ptr) {
+            let req_lookup: extern "win64" fn(u32) -> usize =
+                unsafe { std::mem::transmute(b + RVA_OUTFIT_REQ_LOOKUP) };
+            for i in 0..tbl_count {
+                let entry = tbl_ptr + i * OUTFIT_TBL_STRIDE;
+                if unsafe { rd::<u32>(entry) } != Some(owner) {
+                    continue;
+                }
+                let active0 = unsafe { rd::<u32>(entry + 0x20) }.unwrap_or(0);
+                let active1 = unsafe { rd::<u32>(entry + 0x24) }.unwrap_or(0);
+                let slots_ptr = unsafe { rd::<usize>(entry + 0x10) }.unwrap_or(0);
+                let slots_cnt = unsafe { rd::<u16>(entry + 0x18) }.unwrap_or(0) as usize;
+                if !is_valid_ptr(slots_ptr) || slots_cnt == 0 {
+                    continue;
+                }
+                for j in 0..slots_cnt.min(64) {
+                    let sptr = slots_ptr + j * 0x10;
+                    let sh = unsafe { rd::<u32>(sptr) }.unwrap_or(0);
+                    if sh == 0 || (sh != active0 && sh != active1 && sh != SLOT_UNSAVED_CURRENT) {
+                        continue;
+                    }
+                    let req_id = unsafe { rd::<u32>(sptr + 0x04) }.unwrap_or(0xFFFF_FFFF);
+                    if (req_id as u16) == 0xFFFF {
+                        continue;
+                    }
+                    let req = req_lookup(req_id);
+                    if !is_valid_ptr(req) {
+                        continue;
+                    }
+                    let pcnt = unsafe { rd::<u32>(req + 0x04) }.unwrap_or(0).min(128) as usize;
+                    let parr = unsafe { rd::<usize>(req + 0x08) }.unwrap_or(0);
+                    if pcnt == 0 || !is_valid_ptr(parr) {
+                        continue;
+                    }
+                    for k in 0..pcnt {
+                        let item_h = unsafe { rd::<u32>(parr + k * 8) }.unwrap_or(0);
+                        let var_h = unsafe { rd::<u32>(parr + k * 8 + 4) }.unwrap_or(0);
+                        if item_h != 0 {
+                            collect_item_def_lineage(b, item_h, &mut worn_hashes, &mut worn_slots);
+                        }
+                        if var_h != 0 && !worn_hashes.contains(&var_h) {
+                            worn_hashes.push(var_h);
+                        }
+                    }
+                }
             }
         }
     }
@@ -5423,7 +6279,10 @@ fn classify_naked_candidate(
         }
     };
 
-    // 1. Resolve `ShopItem` store (`[0x14ABB75A0]` + `0x140B1ED80`) component array (`[r15 + 0x28/+0x30]`).
+    // 1. Resolve `ShopItem` store (`[0x14ABB75A0]` + `0x140B1ED80`):
+    //    - Real component array (`0x1420A04F0`): `[shop_def + 0x18]`, count `[shop_def + 0x20]`,
+    //      stride `0x0C` bytes (`item_hash` at `+0x00`).
+    //    - Tag array (`0x143E9C020`): `[shop_def + 0x28]`, count `[shop_def + 0x30]`, stride `4`.
     if let Some(store) = (unsafe { rd::<usize>(b + RVA_SHOP_ITEM_STORE_PTR) }).filter(|&p| is_valid_ptr(p)) {
         let lookup: extern "win64" fn(usize, u32) -> usize =
             unsafe { std::mem::transmute(b + RVA_SHOP_ITEM_LOOKUP) };
@@ -5437,12 +6296,21 @@ fn classify_naked_candidate(
                 }
             }
             if let Some(shop_def) = (unsafe { rd::<usize>(entry) }).filter(|&p| is_valid_ptr(p)) {
-                let comp_count = unsafe { rd::<u16>(shop_def + 0x30) }.unwrap_or(0).min(64) as usize;
-                let comp_arr = unsafe { rd::<usize>(shop_def + 0x28) }.unwrap_or(0);
-                if comp_count > 0 && is_valid_ptr(comp_arr) {
-                    for i in 0..comp_count {
-                        if let Some(comp_h) = unsafe { rd::<u32>(comp_arr + i * 4) } {
+                let real_comp_count = unsafe { rd::<u16>(shop_def + 0x20) }.unwrap_or(0).min(64) as usize;
+                let real_comp_arr = unsafe { rd::<usize>(shop_def + 0x18) }.unwrap_or(0);
+                if real_comp_count > 0 && is_valid_ptr(real_comp_arr) {
+                    for i in 0..real_comp_count {
+                        if let Some(comp_h) = unsafe { rd::<u32>(real_comp_arr + i * 0x0C) } {
                             inspect_item_or_outfit(comp_h, &mut expanded_hashes, &mut expanded_slots);
+                        }
+                    }
+                }
+                let tag_count = unsafe { rd::<u16>(shop_def + 0x30) }.unwrap_or(0).min(64) as usize;
+                let tag_arr = unsafe { rd::<usize>(shop_def + 0x28) }.unwrap_or(0);
+                if tag_count > 0 && is_valid_ptr(tag_arr) {
+                    for i in 0..tag_count {
+                        if let Some(tag_h) = unsafe { rd::<u32>(tag_arr + i * 4) } {
+                            inspect_item_or_outfit(tag_h, &mut expanded_hashes, &mut expanded_slots);
                         }
                     }
                 }
@@ -5643,7 +6511,7 @@ fn sync_naked_node_items_for_catalog(catalog: u32, via: &'static str) {
     if !slot_state.injected || !is_valid_ptr(slot_state.naked_node) {
         return;
     }
-    let (worn_hashes, worn_slots) = collect_active_worn_state(b);
+    let (worn_hashes, worn_slots) = collect_active_worn_state(b, catalog == CAT_WARDROBE_JASON);
     static LOGGED_NAKED_DIAG: AtomicU32 = AtomicU32::new(0);
     let diag_bit = if catalog == CAT_WARDROBE_JASON { 2 } else { 1 };
     if (LOGGED_NAKED_DIAG.fetch_or(diag_bit, Ordering::AcqRel) & diag_bit) == 0
@@ -5671,7 +6539,7 @@ fn sync_naked_node_items_for_catalog(catalog: u32, via: &'static str) {
                     0
                 };
                 let cc = if is_valid_ptr(shop_def) {
-                    unsafe { rd::<u16>(shop_def + 0x30) }.unwrap_or(0)
+                    unsafe { rd::<u16>(shop_def + 0x20) }.unwrap_or(0)
                 } else {
                     0
                 };
@@ -5753,6 +6621,38 @@ fn find_leaf_meta(node_ptr: usize, depth: usize) -> Option<[u8; 13]> {
     None
 }
 
+/// Searches native Wardrobe tabs (e.g. `NODE_ACCESSORIES -> Jewelry -> Necklaces`) for an
+/// authentic Level-2 intermediate category node (`num_kids > 0 && num_items == 0`) so our 9 Body
+/// Studio category nodes inherit exact Rockstar intermediate-node metadata.
+fn find_intermediate_meta(w_kids: usize, w_num: usize) -> Option<[u8; 13]> {
+    for i in 0..w_num.min(64) {
+        let Some(tab) = (unsafe { rd::<usize>(w_kids + i * 8) }) else {
+            continue;
+        };
+        let th = unsafe { rd::<u32>(tab) }.unwrap_or(0);
+        if (th & 0xFFFF_F000) == 0xBEBE_9000 || th == 0xBEBE_3000 {
+            continue;
+        }
+        let tkids = unsafe { rd::<usize>(tab + 0x18) }.unwrap_or(0);
+        let tnum = unsafe { rd::<u16>(tab + 0x20) }.unwrap_or(0) as usize;
+        if !is_valid_ptr(tkids) || tnum == 0 {
+            continue;
+        }
+        for k in 0..tnum.min(32) {
+            if let Some(sub) = unsafe { rd::<usize>(tkids + k * 8) } {
+                let sk = unsafe { rd::<u16>(sub + 0x20) }.unwrap_or(0);
+                let si = unsafe { rd::<u16>(sub + 0x30) }.unwrap_or(0);
+                if sk > 0 && si == 0 {
+                    if let Some(m) = unsafe { rd::<[u8; 13]>(sub + 4) } {
+                        return Some(m);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Injects or refreshes our native `"Body Studio"` tab (`0xBEBE_6000`) and `OUTFITS -> Naked`
 /// (`0xBEBE_60A0`) inside a single Safehouse Wardrobe `CatalogRoot` (`0xD1F7_F979` for Lucia/Mandy/Vicki,
 /// `0x5843_69CB` for Jason).
@@ -5816,7 +6716,7 @@ fn inject_or_sync_root(
                 }
             }
             if cur_slot.is_male() == is_male_root && is_valid_ptr(slot_state.naked_node) {
-                let (worn_hashes, worn_slots) = collect_active_worn_state(b);
+                let (worn_hashes, worn_slots) = collect_active_worn_state(b, is_male_root);
                 sync_naked_node_items_for_root(b, slot_state, &worn_hashes, &worn_slots);
             }
             let mut n = wn.num_kids as usize;
@@ -5919,6 +6819,7 @@ fn inject_or_sync_root(
         tab_meta = unsafe { rd::<[u8; 13]>(donor_tab + 4) }.unwrap_or([0; 13]);
         leaf_meta = find_leaf_meta(donor_tab, 0).unwrap_or(tab_meta);
     }
+    let cat_meta = find_intermediate_meta(w_kids, w_num as usize).unwrap_or(tab_meta);
 
     let mut outfits_ptr = 0usize;
     for i in 0..w_num as usize {
@@ -5959,19 +6860,53 @@ fn inject_or_sync_root(
     let children_leaked: &'static mut [CatalogNode] = Box::leak(child_nodes.into_boxed_slice());
     let child_nodes_ptr = children_leaked.as_mut_ptr() as usize;
     let child_nodes_len = children_leaked.len();
-    let mut child_ptrs: Vec<*mut CatalogNode> = Vec::with_capacity(children_leaked.len());
-    for node in children_leaked.iter_mut() {
-        child_ptrs.push(node as *mut CatalogNode);
+
+    // Build 3-level native CatalogNode hierarchy (`NODE_WARDROBE -> Body Studio -> 9 Categories -> Sliders`)
+    // keeping `children_leaked` contiguous so `slot_state.child_nodes_ptr` pool refresh updates every leaf!
+    let root_slot = if is_male_root {
+        CharacterSlot::Jason
+    } else {
+        CharacterSlot::Lucia
+    };
+    let mut cat_nodes: Vec<CatalogNode> = Vec::with_capacity(NUM_STUDIO_CATEGORIES);
+    for cat in StudioCategory::ALL {
+        let gidxs = category_global_indices(root_slot, cat);
+        let mut leaf_ptrs: Vec<*mut CatalogNode> = Vec::with_capacity(gidxs.len());
+        for gidx in gidxs {
+            leaf_ptrs.push(&mut children_leaked[gidx] as *mut CatalogNode);
+        }
+        let leaf_cnt = leaf_ptrs.len() as u16;
+        let leaf_ptrs_leaked: &'static mut [*mut CatalogNode] =
+            Box::leak(leaf_ptrs.into_boxed_slice());
+        cat_nodes.push(CatalogNode {
+            hash: cat.hash(),
+            meta: cat_meta,
+            _pad0: [0; 7],
+            kids: leaf_ptrs_leaked.as_mut_ptr(),
+            num_kids: leaf_cnt,
+            cap_kids: leaf_cnt,
+            _pad1: 0,
+            items: std::ptr::null_mut(),
+            num_items: 0,
+            cap_items: 0,
+            _pad2: 0,
+        });
     }
-    let child_ptrs_leaked: &'static mut [*mut CatalogNode] = Box::leak(child_ptrs.into_boxed_slice());
+    let cat_nodes_leaked: &'static mut [CatalogNode] = Box::leak(cat_nodes.into_boxed_slice());
+    let mut cat_ptrs: Vec<*mut CatalogNode> = Vec::with_capacity(cat_nodes_leaked.len());
+    for cnode in cat_nodes_leaked.iter_mut() {
+        cat_ptrs.push(cnode as *mut CatalogNode);
+    }
+    let cat_cnt = cat_ptrs.len() as u16;
+    let cat_ptrs_leaked: &'static mut [*mut CatalogNode] = Box::leak(cat_ptrs.into_boxed_slice());
 
     let tab_node: &'static mut CatalogNode = Box::leak(Box::new(CatalogNode {
         hash: TXT_TAB_BODY,
         meta: tab_meta,
         _pad0: [0; 7],
-        kids: child_ptrs_leaked.as_mut_ptr(),
-        num_kids: row_count,
-        cap_kids: row_count,
+        kids: cat_ptrs_leaked.as_mut_ptr(),
+        num_kids: cat_cnt,
+        cap_kids: cat_cnt,
         _pad1: 0,
         items: std::ptr::null_mut(),
         num_items: 0,
@@ -6081,7 +7016,7 @@ fn inject_or_sync_root(
                 raw_body_tab_idx: tab_idx,
                 raw_total_tabs: (w_num + 1) as u32,
             };
-            let (worn_hashes, worn_slots) = collect_active_worn_state(b);
+            let (worn_hashes, worn_slots) = collect_active_worn_state(b, is_male_root);
             let (initial_live, init_hash_excl, init_slot_excl) =
                 sync_naked_node_items_for_root(b, &tmp_root, &worn_hashes, &worn_slots);
             tracing::info!(
@@ -6105,7 +7040,7 @@ fn inject_or_sync_root(
     slot_state.raw_body_tab_idx = tab_idx;
     slot_state.raw_total_tabs = (w_num + 1) as u32;
     tracing::info!(
-        "vi_body: injected native 'Body Studio' tab into {label} Wardrobe ({catalog:#010x}: {row_count} rows, pool={pool_len}, worn={worn_hits}/{worn_total}, tab_meta={tab_meta:02x?}, leaf_meta={leaf_meta:02x?}) at raw tab index {tab_idx}"
+        "vi_body: injected native 'Body Studio' tab into {label} Wardrobe ({catalog:#010x}: {cat_cnt} categories, {row_count} rows, pool={pool_len}, worn={worn_hits}/{worn_total}, tab_meta={tab_meta:02x?}, cat_meta={cat_meta:02x?}, leaf_meta={leaf_meta:02x?}) at raw tab index {tab_idx}"
     );
 }
 
@@ -6200,31 +7135,54 @@ unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: 
                     }
                     leave_body_tab("wardrobe opened");
                     hair_makeup::on_enter_body_tab(cur_slot);
+                    let mix_ped = wardrobe_naked::target_peds_for_wardrobe_edit()
+                        .into_iter()
+                        .next()
+                        .map(|(p, _)| p)
+                        .or_else(rva::local_player_ped)
+                        .unwrap_or(0);
+                    char_mix::begin_session(cur_slot, mix_ped);
                 }
                 refresh_all_labels(now);
                 wardrobe_naked::on_wardrobe_preloaded();
             }
         } else if count == 2 && elems[0] == NODE_WARDROBE && elems[1] == TXT_TAB_BODY {
-            let shop_live = resolve_live_shop_root(0).is_some_and(|(_, r, _)| is_valid_ptr(r));
-            let from_switch = shop_live
-                && SESSION.lock().is_ok_and(|s| {
-                    now.saturating_sub(s.last_tab_switch_ms) <= 1500
-                        || (s.in_wardrobe
-                            && s.wardrobe_opened_ms != 0
-                            && now.saturating_sub(s.wardrobe_opened_ms) >= 800)
-                });
-            if from_switch {
-                IN_WARDROBE.store(true, Ordering::Release);
-                let bidx = TREE.lock().map(|t| t.body_tab_idx).unwrap_or(u32::MAX);
-                if let Ok(mut s) = SESSION.lock() {
-                    s.in_wardrobe = true;
-                    s.tab_bar_visible = true;
-                    s.wardrobe_gone_checks = 0;
-                    if bidx != u32::MAX {
-                        s.cur_tab = bidx;
+            let already_on_body = SESSION.lock().is_ok_and(|s| s.on_body_tab);
+            if !already_on_body {
+                let shop_live = resolve_live_shop_root(0).is_some_and(|(_, r, _)| is_valid_ptr(r));
+                let from_switch = shop_live
+                    && SESSION.lock().is_ok_and(|s| {
+                        now.saturating_sub(s.last_tab_switch_ms) <= 1500
+                            || (s.in_wardrobe
+                                && s.wardrobe_opened_ms != 0
+                                && now.saturating_sub(s.wardrobe_opened_ms) >= 800)
+                    });
+                if from_switch {
+                    IN_WARDROBE.store(true, Ordering::Release);
+                    let bidx = TREE.lock().map(|t| t.body_tab_idx).unwrap_or(u32::MAX);
+                    if let Ok(mut s) = SESSION.lock() {
+                        s.in_wardrobe = true;
+                        s.tab_bar_visible = true;
+                        s.wardrobe_gone_checks = 0;
+                        if bidx != u32::MAX {
+                            s.cur_tab = bidx;
+                        }
                     }
+                    enter_body_tab(now);
                 }
-                enter_body_tab(now);
+            }
+        } else if count == 3 && elems[0] == NODE_WARDROBE && elems[1] == TXT_TAB_BODY {
+            // ONLY enter a category from `GET_CATALOG_SUBCATEGORIES` when the player actually
+            // clicked/selected that category (ignoring background subtree probes during tab build!).
+            if let Some(cat) = StudioCategory::from_hash(elems[2]) {
+                let matches_pending = SESSION.lock().is_ok_and(|s| {
+                    s.on_body_tab
+                        && s.pending_category_enter
+                            .is_some_and(|(pc, ts)| pc == cat && now.saturating_sub(ts) <= 1500)
+                });
+                if matches_pending {
+                    enter_active_category(cat, now);
+                }
             }
         } else if count == 2 && elems[0] == NODE_WARDROBE && elems[1] != TXT_TAB_BODY {
             let bidx = TREE.lock().map(|t| t.body_tab_idx).unwrap_or(u32::MAX);
@@ -6442,11 +7400,12 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                 let (next_tab, tab_bar_vis) = {
                     let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
                     // Only advance the top-level Wardrobe tab when the tab bar is actually
-                    // visible AND we are in the Safehouse Wardrobe (never Barber Shop/Salon)!
+                    // visible, we are NOT inside a Body Studio category, and we are in the Safehouse Wardrobe!
                     if !non_wardrobe_cat
                         && IN_WARDROBE.load(Ordering::Acquire)
                         && s.in_wardrobe
                         && s.tab_bar_visible
+                        && s.active_category.is_none()
                         && total_tabs > 1
                     {
                         s.last_tab_switch_ms = now;
@@ -6458,7 +7417,7 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                         s.cur_tab = next;
                         (next, true)
                     } else {
-                        (u32::MAX, s.tab_bar_visible)
+                        (u32::MAX, s.tab_bar_visible && s.active_category.is_none())
                     }
                 };
                 if tab_bar_vis && !non_wardrobe_cat {
@@ -6490,28 +7449,34 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                     && !(ev[0] == EV_ITEM_SELECTED && is_back_or_exit(ev[2]))
                     && !(matches!(ev[0], EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION)
                         && (is_back_or_exit(ev[1]) || is_back_or_exit(ev[2])))
-                    && live_shop_root_shows_body_studio(current_script_ctx())
                 {
-                    tracing::info!(
-                        "vi_body [auto-resync]: live SHOP_ROOT ItemSource is Body Studio on ev={:#x} -> locking Body Studio tab",
-                        ev[0]
-                    );
-                    IN_WARDROBE.store(true, Ordering::Release);
-                    if let Ok(mut s) = SESSION.lock() {
-                        s.in_wardrobe = true;
-                        s.tab_bar_visible = true;
-                        s.wardrobe_gone_checks = 0;
-                        if body_tab_idx != u32::MAX {
-                            s.cur_tab = body_tab_idx;
+                    let view = detect_live_body_shop_view(current_script_ctx());
+                    if view != BodyShopView::None {
+                        tracing::info!(
+                            "vi_body [auto-resync]: live SHOP_ROOT ItemSource is Body Studio ({view:?}) on ev={:#x} -> locking Body Studio tab",
+                            ev[0]
+                        );
+                        IN_WARDROBE.store(true, Ordering::Release);
+                        if let Ok(mut s) = SESSION.lock() {
+                            s.in_wardrobe = true;
+                            s.tab_bar_visible = matches!(view, BodyShopView::CategoryMenu);
+                            s.wardrobe_gone_checks = 0;
+                            if body_tab_idx != u32::MAX {
+                                s.cur_tab = body_tab_idx;
+                            }
                         }
+                        enter_body_tab(now);
+                        if let BodyShopView::SliderRows(Some(cat)) = view {
+                            enter_active_category(cat, now);
+                        }
+                        on_body = true;
                     }
-                    enter_body_tab(now);
-                    on_body = true;
                 }
                 if on_body {
+                    let mut active_cat = SESSION.lock().ok().and_then(|s| s.active_category);
                     // Authoritative safety check before swallowing ANY Select / Adjust / Option
-                    // action: if `SHOP_ROOT` is live and NOT displaying Body Studio rows, never
-                    // swallow the input or run `select_row` (protects Barber Shop & native tabs!).
+                    // action: verify `SHOP_ROOT` against ground truth so we stay synced between
+                    // CategoryMenu, SliderRows(cat), and non-Body tabs (Barber Shop / clothing tabs)!
                     let is_swallow_action = (ev[0] == EV_ITEM_SELECTED && !is_back_or_exit(ev[2]))
                         || (matches!(ev[0], EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION)
                             && (is_select(ev[1])
@@ -6526,154 +7491,253 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                         let ctx = current_script_ctx();
                         let shop_live = resolve_live_shop_root(ctx)
                             .is_some_and(|(_, r, _)| (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&r));
-                        if shop_live && !live_shop_root_shows_body_studio(ctx) {
-                            tracing::info!(
-                                "vi_body: passing through SHOP_MENU ev={:#x} (ItemSource is not Body Studio)",
-                                ev[0]
-                            );
-                            leave_body_tab("non-body ItemSource on action");
-                            on_body = false;
+                        if shop_live {
+                            match detect_live_body_shop_view(ctx) {
+                                BodyShopView::None => {
+                                    tracing::info!(
+                                        "vi_body: passing through SHOP_MENU ev={:#x} (ItemSource is not Body Studio)",
+                                        ev[0]
+                                    );
+                                    leave_body_tab("non-body ItemSource on action");
+                                    on_body = false;
+                                }
+                                BodyShopView::CategoryMenu => {
+                                    if active_cat.is_some() {
+                                        exit_active_category(now);
+                                        active_cat = None;
+                                    }
+                                }
+                                BodyShopView::SliderRows(Some(live_cat)) => {
+                                    if active_cat != Some(live_cat) {
+                                        enter_active_category(live_cat, now);
+                                        active_cat = Some(live_cat);
+                                    }
+                                }
+                                BodyShopView::SliderRows(None) => {}
+                            }
                         }
                     }
-                }
-                if on_body {
-                    match ev[0] {
-                        EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
-                            let idx = ev[1] as usize;
-                            let rows = SESSION
+
+                    if on_body {
+                        if let Some(cat) = active_cat {
+                            // Inside a Body Studio category: map local row index -> global row index!
+                            let active_slot = SESSION
                                 .lock()
-                                .map(|s| rows_for_slot(s.active_slot))
-                                .unwrap_or(FEMALE_ROWS);
-                            if idx < rows.len() {
-                                let mut cleared_delete = false;
-                                let mut changed = false;
-                                if let Ok(mut s) = SESSION.lock() {
-                                    if s.focused_idx != idx {
-                                        s.focused_idx = idx;
-                                        changed = true;
-                                    }
-                                    if !matches!(rows[idx], WardrobeRowKind::DeleteCustomPreset)
-                                        && s.pending_delete_slug.is_some()
-                                    {
-                                        s.pending_delete_slug = None;
-                                        cleared_delete = true;
-                                    }
-                                    if !matches!(rows[idx], WardrobeRowKind::DeleteFacePreset)
-                                        && s.pending_delete_face_slug.is_some()
-                                    {
-                                        s.pending_delete_face_slug = None;
-                                        cleared_delete = true;
+                                .map(|s| s.active_slot)
+                                .unwrap_or_else(|_| active_player_slot());
+                            let cat_rows = category_global_indices(active_slot, cat);
+                            let all_rows = rows_for_slot(active_slot);
+
+                            match ev[0] {
+                                EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
+                                    let local_idx = ev[1] as usize;
+                                    if let Some(&global_idx) = cat_rows.get(local_idx) {
+                                        let mut cleared_delete = false;
+                                        let mut changed = false;
+                                        if let Ok(mut s) = SESSION.lock() {
+                                            if s.focused_idx != local_idx {
+                                                s.focused_idx = local_idx;
+                                                changed = true;
+                                            }
+                                            if !matches!(all_rows[global_idx], WardrobeRowKind::DeleteCustomPreset)
+                                                && s.pending_delete_slug.is_some()
+                                            {
+                                                s.pending_delete_slug = None;
+                                                cleared_delete = true;
+                                            }
+                                            if !matches!(all_rows[global_idx], WardrobeRowKind::DeleteFacePreset)
+                                                && s.pending_delete_face_slug.is_some()
+                                            {
+                                                s.pending_delete_face_slug = None;
+                                                cleared_delete = true;
+                                            }
+                                        }
+                                        if changed
+                                            && LOG_INTERACT_BUDGET
+                                                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                                                .is_ok()
+                                        {
+                                            tracing::info!(
+                                                "vi_body [focus]: cat={} local={local_idx} global={global_idx} row={:?}",
+                                                cat.label(),
+                                                all_rows[global_idx]
+                                            );
+                                        }
+                                        if cleared_delete {
+                                            refresh_all_labels(now);
+                                        }
                                     }
                                 }
-                                if changed
-                                    && LOG_INTERACT_BUDGET
-                                        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-                                        .is_ok()
-                                {
-                                    tracing::info!("vi_body [focus]: idx={idx} row={:?}", rows[idx]);
-                                }
-                                if cleared_delete {
-                                    refresh_all_labels(now);
-                                }
-                            }
-                        }
-                        EV_ITEM_SELECTED if is_back_or_exit(ev[2]) => {
-                            leave_body_tab("exit/back");
-                            wardrobe_naked::on_outfits_back_or_exit(is_exit_only(ev[2]), now);
-                        }
-                        EV_ITEM_SELECTED => {
-                            let idx = {
-                                let s = SESSION.lock();
-                                let (active_len, cur_focus) = s
-                                    .map(|st| (rows_for_slot(st.active_slot).len(), st.focused_idx))
-                                    .unwrap_or((FEMALE_ROWS.len(), 0));
-                                let i = ev[1] as usize;
-                                if i < active_len { i } else { cur_focus }
-                            };
-                            select_row(idx, now);
-                            return; // Swallow so we stay inside our Body Studio tab!
-                        }
-                        EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_select(ev[1]) || is_select(ev[2]) => {
-                            let idx = SESSION.lock().map(|s| s.focused_idx).unwrap_or(0);
-                            select_row(idx, now);
-                            return;
-                        }
-                        EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_adjust(ev[1]) || is_adjust(ev[2]) => {
-                            let (idx, allow) = SESSION
-                                .lock()
-                                .map(|mut s| {
-                                    if now.saturating_sub(s.last_step_ms) < 50 {
-                                        (s.focused_idx, false)
+                                EV_ITEM_SELECTED if is_back_or_exit(ev[2]) => {
+                                    if is_exit_only(ev[2]) {
+                                        leave_body_tab("exit");
+                                        wardrobe_naked::on_outfits_back_or_exit(true, now);
                                     } else {
-                                        s.last_step_ms = now;
-                                        (s.focused_idx, true)
+                                        exit_active_category(now);
                                     }
-                                })
-                                .unwrap_or((0, true));
-                            if allow {
-                                let dir = if (ev[3] as i32) < 0 { -1.0 } else { 1.0 };
-                                step_row(idx, dir, false, now);
-                            }
-                            return;
-                        }
-                        EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_option(ev[1]) || is_option(ev[2]) => {
-                            // Quick Save (`X` / Option button): saves whichever side (Face / Body)
-                            // is focused or modified, without clobbering the other!
-                            let (focused_is_face, mod_body, mod_face) = SESSION
-                                .lock()
-                                .map(|s| {
-                                    let r = rows_for_slot(s.active_slot).get(s.focused_idx).copied();
-                                    let is_f = r.is_some_and(|row| {
-                                        is_face_row(row)
-                                            || matches!(
-                                                row,
-                                                WardrobeRowKind::Groom(
-                                                    c
-                                                ) if !matches!(
-                                                    c,
-                                                    GroomCategory::TattooLeftArm
-                                                        | GroomCategory::TattooRightArm
-                                                        | GroomCategory::TattooHands
-                                                        | GroomCategory::TattooChest
-                                                        | GroomCategory::TattooBack
-                                                        | GroomCategory::TattooLeftLeg
-                                                        | GroomCategory::TattooRightLeg
-                                                        | GroomCategory::ChestHair
-                                                        | GroomCategory::LegHair
-                                                        | GroomCategory::FullBodyHair
-                                                )
-                                            )
-                                    });
-                                    (is_f, s.modified_sliders, s.modified_face_sliders)
-                                })
-                                .unwrap_or((false, false, false));
-                            if focused_is_face || (mod_face && !mod_body) {
-                                commit_current_face_draft(now, true);
-                                if mod_body {
-                                    commit_current_draft(now, false);
                                 }
-                            } else {
-                                commit_current_draft(now, true);
-                                if mod_face {
-                                    commit_current_face_draft(now, false);
+                                EV_ITEM_SELECTED => {
+                                    let local_idx = {
+                                        let cur_focus = SESSION.lock().map(|s| s.focused_idx).unwrap_or(0);
+                                        let i = ev[1] as usize;
+                                        if i < cat_rows.len() { i } else { cur_focus }
+                                    };
+                                    if let Some(&global_idx) = cat_rows.get(local_idx) {
+                                        select_row(global_idx, now);
+                                    }
+                                    return; // Swallow so we stay inside this Body Studio category!
                                 }
+                                EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_select(ev[1]) || is_select(ev[2]) => {
+                                    let local_idx = SESSION.lock().map(|s| s.focused_idx).unwrap_or(0);
+                                    if let Some(&global_idx) = cat_rows.get(local_idx) {
+                                        select_row(global_idx, now);
+                                    }
+                                    return;
+                                }
+                                EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_adjust(ev[1]) || is_adjust(ev[2]) => {
+                                    let (local_idx, allow) = SESSION
+                                        .lock()
+                                        .map(|mut s| {
+                                            if now.saturating_sub(s.last_step_ms) < 50 {
+                                                (s.focused_idx, false)
+                                            } else {
+                                                s.last_step_ms = now;
+                                                (s.focused_idx, true)
+                                            }
+                                        })
+                                        .unwrap_or((0, true));
+                                    if allow {
+                                        if let Some(&global_idx) = cat_rows.get(local_idx) {
+                                            let dir = if (ev[3] as i32) < 0 { -1.0 } else { 1.0 };
+                                            step_row(global_idx, dir, false, now);
+                                        }
+                                    }
+                                    return;
+                                }
+                                EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_option(ev[1]) || is_option(ev[2]) => {
+                                    // Quick Save (`X` / Option button): saves whichever side (Face / Body)
+                                    // is focused or modified, without clobbering the other!
+                                    let (focused_is_face, mod_body, mod_face) = SESSION
+                                        .lock()
+                                        .map(|s| {
+                                            let r = cat_rows
+                                                .get(s.focused_idx)
+                                                .and_then(|&g| all_rows.get(g))
+                                                .copied();
+                                            let is_f = r.is_some_and(|row| {
+                                                is_face_row(row)
+                                                    || matches!(
+                                                        row,
+                                                        WardrobeRowKind::Groom(
+                                                            c
+                                                        ) if !matches!(
+                                                            c,
+                                                            GroomCategory::TattooLeftArm
+                                                                | GroomCategory::TattooRightArm
+                                                                | GroomCategory::TattooHands
+                                                                | GroomCategory::TattooChest
+                                                                | GroomCategory::TattooBack
+                                                                | GroomCategory::TattooLeftLeg
+                                                                | GroomCategory::TattooRightLeg
+                                                                | GroomCategory::ChestHair
+                                                                | GroomCategory::LegHair
+                                                                | GroomCategory::FullBodyHair
+                                                        )
+                                                    )
+                                            });
+                                            (is_f, s.modified_sliders, s.modified_face_sliders)
+                                        })
+                                        .unwrap_or((false, false, false));
+                                    if focused_is_face || (mod_face && !mod_body) {
+                                        commit_current_face_draft(now, true);
+                                        if mod_body {
+                                            commit_current_draft(now, false);
+                                        }
+                                    } else {
+                                        commit_current_draft(now, true);
+                                        if mod_face {
+                                            commit_current_face_draft(now, false);
+                                        }
+                                    }
+                                    refresh_all_labels(now);
+                                    return;
+                                }
+                                EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_extra_option(ev[1]) || is_extra_option(ev[2]) => {
+                                    let local_idx = SESSION.lock().map(|s| s.focused_idx).unwrap_or(0);
+                                    if let Some(&global_idx) = cat_rows.get(local_idx) {
+                                        reset_single_row(global_idx, now);
+                                    }
+                                    return;
+                                }
+                                EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_back_or_exit(ev[1]) || is_back_or_exit(ev[2]) => {
+                                    if is_exit_only(ev[1]) || is_exit_only(ev[2]) {
+                                        leave_body_tab("exit hotkey");
+                                        wardrobe_naked::on_outfits_back_or_exit(true, now);
+                                    } else {
+                                        exit_active_category(now);
+                                    }
+                                }
+                                _ => {}
                             }
-                            refresh_all_labels(now);
-                            return;
+                        } else {
+                            // Top-level 9-category Body Studio menu: let GTA 6 natively drill in on Select!
+                            match ev[0] {
+                                EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
+                                    let idx = ev[1] as usize;
+                                    if idx < NUM_STUDIO_CATEGORIES {
+                                        if let Ok(mut s) = SESSION.lock() {
+                                            s.focused_idx = idx;
+                                        }
+                                    }
+                                }
+                                EV_ITEM_SELECTED if is_back_or_exit(ev[2]) => {
+                                    let is_exit = is_exit_only(ev[2]);
+                                    let just_popped_cat = !is_exit
+                                        && SESSION.lock().is_ok_and(|s| {
+                                            now.saturating_sub(s.last_cat_exit_ms) < 250
+                                        });
+                                    if !just_popped_cat {
+                                        leave_body_tab("exit/back");
+                                        wardrobe_naked::on_outfits_back_or_exit(is_exit, now);
+                                    }
+                                }
+                                EV_ITEM_SELECTED if ev[2] != TAB_GROUP_ID => {
+                                    let idx = {
+                                        let cur_focus = SESSION.lock().map(|s| s.focused_idx).unwrap_or(0);
+                                        let i = ev[1] as usize;
+                                        if i < NUM_STUDIO_CATEGORIES { i } else { cur_focus }
+                                    };
+                                    if let Some(target_cat) = StudioCategory::from_index(idx) {
+                                        if let Ok(mut s) = SESSION.lock() {
+                                            s.focused_idx = idx;
+                                            s.pending_category_enter = Some((target_cat, now));
+                                        }
+                                    }
+                                    // Pass through so GTA 6 natively opens the selected category!
+                                }
+                                EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_select(ev[1]) || is_select(ev[2]) => {
+                                    let idx = SESSION.lock().map(|s| s.focused_idx).unwrap_or(0);
+                                    if let Some(target_cat) = StudioCategory::from_index(idx) {
+                                        if let Ok(mut s) = SESSION.lock() {
+                                            s.pending_category_enter = Some((target_cat, now));
+                                        }
+                                    }
+                                    // Pass through so GTA 6 natively opens the selected category!
+                                }
+                                EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_back_or_exit(ev[1]) || is_back_or_exit(ev[2]) => {
+                                    let is_exit = is_exit_only(ev[1]) || is_exit_only(ev[2]);
+                                    let just_popped_cat = !is_exit
+                                        && SESSION.lock().is_ok_and(|s| {
+                                            now.saturating_sub(s.last_cat_exit_ms) < 250
+                                        });
+                                    if !just_popped_cat {
+                                        leave_body_tab("back/exit hotkey");
+                                        wardrobe_naked::on_outfits_back_or_exit(is_exit, now);
+                                    }
+                                }
+                                _ => {}
+                            }
                         }
-                        EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_extra_option(ev[1]) || is_extra_option(ev[2]) => {
-                            let idx = SESSION.lock().map(|s| s.focused_idx).unwrap_or(0);
-                            reset_single_row(idx, now);
-                            return;
-                        }
-                        EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_back_or_exit(ev[1]) || is_back_or_exit(ev[2]) => {
-                            leave_body_tab("back/exit hotkey");
-                            wardrobe_naked::on_outfits_back_or_exit(
-                                is_exit_only(ev[1]) || is_exit_only(ev[2]),
-                                now,
-                            );
-                        }
-                        _ => {}
                     }
                 } else if !non_wardrobe_cat
                     && IN_WARDROBE.load(Ordering::Acquire)
@@ -6728,6 +7792,9 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
 
 pub fn install(base_addr: usize) {
     set_local_label(TXT_TAB_BODY, "Body Studio");
+    for cat in StudioCategory::ALL {
+        set_local_label(cat.hash(), cat.label());
+    }
     wardrobe_naked::init_labels();
     refresh_all_labels(0);
 
@@ -6939,6 +8006,9 @@ mod tests {
             assert!(rows.iter().any(|r| matches!(r, WardrobeRowKind::SaveCurrentFacePreset)), "{name} missing SaveCurrentFacePreset");
             assert!(rows.iter().any(|r| matches!(r, WardrobeRowKind::RenameFacePreset)), "{name} missing RenameFacePreset");
             assert!(rows.iter().any(|r| matches!(r, WardrobeRowKind::DeleteFacePreset)), "{name} missing DeleteFacePreset");
+            assert!(rows.iter().any(|r| matches!(r, WardrobeRowKind::CharFace)), "{name} missing CharFace");
+            assert!(rows.iter().any(|r| matches!(r, WardrobeRowKind::CharHair)), "{name} missing CharHair");
+            assert!(rows.iter().any(|r| matches!(r, WardrobeRowKind::CharBody)), "{name} missing CharBody");
             assert!(rows.iter().any(|r| matches!(r, WardrobeRowKind::HeadEthnicity)), "{name} missing HeadEthnicity");
             assert!(rows.iter().any(|r| matches!(r, WardrobeRowKind::BodySkinShade)), "{name} missing BodySkinShade");
             assert!(rows.iter().any(|r| matches!(r, WardrobeRowKind::Groom(GroomCategory::SkinTone))), "{name} missing SkinTone");
@@ -7064,5 +8134,54 @@ mod tests {
         assert_eq!(kept2, vec![2, 4]);
         assert_eq!(h_ex2, 2);
         assert_eq!(s_cnt2, 2);
+    }
+
+    #[test]
+    fn studio_categories_partition_all_female_and_male_rows_cleanly() {
+        // Every category hash must sit cleanly inside our local text table range and stay
+        // disjoint from tab, naked, OBody, and slider row ping-pong hashes.
+        for (i, cat) in StudioCategory::ALL.iter().enumerate() {
+            assert_eq!(cat.index(), i);
+            let h = cat.hash();
+            assert_eq!(h & LOCAL_TEXT_MASK, TXT_TAB_BODY);
+            assert_ne!(h, TXT_TAB_BODY);
+            assert_ne!(h, wardrobe_naked::TXT_OUTFIT_NAKED);
+            assert!(row_index_for_hash(h).is_none());
+            assert_eq!(StudioCategory::from_hash(h), Some(*cat));
+            assert_eq!(StudioCategory::from_index(i), Some(*cat));
+            assert!(!cat.label().is_empty());
+        }
+        assert_eq!(StudioCategory::from_hash(TXT_CAT_BASE - 1), None);
+        assert_eq!(StudioCategory::from_hash(TXT_CAT_BASE + NUM_STUDIO_CATEGORIES as u32), None);
+
+        for slot in [CharacterSlot::Lucia, CharacterSlot::Jason] {
+            let all_rows = rows_for_slot(slot);
+            let mut seen = vec![false; all_rows.len()];
+            let mut total_mapped = 0usize;
+            for cat in StudioCategory::ALL {
+                let gidxs = category_global_indices(slot, cat);
+                // Every category must have >= 3 rows so our >= 2 live-list detector always matches!
+                assert!(
+                    gidxs.len() >= 3,
+                    "{} category {:?} has only {} rows (expected >= 3)",
+                    slot.display_name(),
+                    cat.label(),
+                    gidxs.len()
+                );
+                for (local_idx, &gidx) in gidxs.iter().enumerate() {
+                    assert!(!seen[gidx], "duplicate global row {gidx} in category {:?}", cat);
+                    seen[gidx] = true;
+                    assert_eq!(
+                        resolve_focused_global_idx(slot, Some(cat), local_idx),
+                        Some(gidx)
+                    );
+                }
+                assert_eq!(resolve_focused_global_idx(slot, Some(cat), gidxs.len()), None);
+                total_mapped += gidxs.len();
+            }
+            assert_eq!(total_mapped, all_rows.len());
+            assert!(seen.iter().all(|&v| v), "every row must belong to a category");
+            assert_eq!(resolve_focused_global_idx(slot, None, 0), None);
+        }
     }
 }

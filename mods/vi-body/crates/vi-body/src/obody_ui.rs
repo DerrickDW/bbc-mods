@@ -681,6 +681,9 @@ pub(crate) fn on_gdl_push_event(ev: [u32; 6]) -> bool {
         return true;
     }
     let action = classify_gdl_event(ev);
+    if action != GdlAction::Ignore && PENDING_CLOSE_CHECK_MS.load(Ordering::Acquire) != 0 {
+        return true;
+    }
     if action != GdlAction::Ignore && crate::now_ms() < IGNORE_GDL_UNTIL_MS.load(Ordering::Acquire) {
         // Swallow the releasing Enter/A/Esc/B edge right after exiting inline Preset Naming mode.
         return true;
@@ -1261,7 +1264,9 @@ fn sync_rows_to_datamodel(sess: &mut ObodySession, notify_existing: bool) {
                 } else {
                     "Make NPC Naked".to_owned()
                 };
-                let tag = if crate::obody_naked::is_ped_naked(sess.target.ped, sess.target.handle) {
+                let tag = if let Some(label) = crate::obody_naked::restore_label(sess.target.ped, sess.target.handle) {
+                    label.to_owned()
+                } else if crate::obody_naked::is_ped_naked(sess.target.ped, sess.target.handle) {
                     "ON".to_owned()
                 } else {
                     "OFF".to_owned()
@@ -1342,11 +1347,10 @@ fn open_window_for_target(now_ms: u64) {
         );
         return;
     }
-    // `state == 1` is normal idle/closed; ONLY force-close if `generic_dynamic_list` is still active (`2`).
+    // Another script may own the shared dynamic list. Never evict it.
     let pre_state = rva::uiapp_state(GENERIC_DYNAMIC_LIST_APP_HASH);
-    if pre_state == Some(2) {
-        tracing::info!("vi_body [obody]: closing already-active generic_dynamic_list (state=2) before reopen");
-        let _ = rva::close_uiapp(GENERIC_DYNAMIC_LIST_APP_HASH);
+    if matches!(pre_state, Some(2 | 3)) || rva::is_uiapp_active(GENERIC_DYNAMIC_LIST_APP_HASH) {
+        return;
     }
 
     let cfg = state::obody_config();
@@ -1444,10 +1448,10 @@ fn open_window_for_target(now_ms: u64) {
 ///   `npc_overrides` whenever Tier 4 is active so independent Face Presets stay merged and future
 ///   Wardrobe Body Studio changes are never shadowed).
 /// - All other NPCs -> `obody.json` (`npc_model_assignments`) + live `(ped, handle)` override.
-fn commit_target_preset(target: &TargetedPed, chosen: Option<String>) {
+fn commit_target_preset(target: &TargetedPed, chosen: Option<String>) -> Result<(), String> {
     let key = (target.ped, target.handle);
+    state::save_preset_for_target(target.story_slot, target.model_key, chosen.clone())?;
     state::clear_obody_preview();
-    state::save_preset_for_target(target.story_slot, target.model_key, chosen.clone());
     let story_uses_slot_tier = target.story_slot.is_some() && (target.is_player || state::apply_to_npcs());
     if story_uses_slot_tier {
         state::restore_npc_instance_override(key, None);
@@ -1457,12 +1461,16 @@ fn commit_target_preset(target: &TargetedPed, chosen: Option<String>) {
     if chosen.is_none() && rva::is_ped_handle_live(target.ped, target.handle) {
         morphs::restore_vanilla_bodyshape(target.ped, target.is_male, target.story_slot);
     }
+    Ok(())
 }
 
 fn apply_and_save_selection(sess: &mut ObodySession, slug: Option<&str>) -> (&'static str, String) {
     let chosen = slug.filter(|s| !s.is_empty()).map(str::to_owned);
+    if let Err(e) = commit_target_preset(&sess.target, chosen.clone()) {
+        tracing::warn!("vi_body [obody]: could not save selection: {e}");
+        return ("VI OBody", format!("Could not save preset for {}.", sess.target.display_name));
+    }
     sess.active_slug = chosen.clone().unwrap_or_default();
-    commit_target_preset(&sess.target, chosen.clone());
     sync_rows_to_datamodel(sess, true);
     let pname = preset_display_name_for_slug(&sess.rows, &sess.active_slug);
     tracing::info!(
@@ -1479,9 +1487,25 @@ fn apply_and_save_selection(sess: &mut ObodySession, slug: Option<&str>) -> (&'s
 }
 
 fn close_window(close_native_app: bool) {
+    if !OPEN.load(Ordering::Acquire) { return; }
+    HELD_NPC_PED.store(0, Ordering::Release);
+    PENDING_EVENTS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    // Keep the session available for Back while our list remains active.
+    // Never schedule a delayed close against a potentially different UI.
+    if close_native_app && rva::is_uiapp_active(GENERIC_DYNAMIC_LIST_APP_HASH) {
+        let now = crate::now_ms();
+        if now >= PENDING_CLOSE_CHECK_MS.load(Ordering::Acquire) {
+            PENDING_CLOSE_CHECK_MS.store(now.saturating_add(350), Ordering::Release);
+            let accepted = rva::request_uiapp_transition(GENERIC_DYNAMIC_LIST_APP_HASH, TRANS_BACK);
+            if !accepted {
+                tracing::warn!("vi_body [obody]: Back was declined, keeping the list available for retry");
+            }
+        }
+        return;
+    }
+    PENDING_CLOSE_CHECK_MS.store(0, Ordering::Release);
     clear_obody_naming_state();
     OPEN.store(false, Ordering::Release);
-    HELD_NPC_PED.store(0, Ordering::Release);
     state::clear_obody_preview();
 
     if let Some(sess) = SESSION.lock().ok().and_then(|mut g| g.take()) {
@@ -1493,24 +1517,6 @@ fn close_window(close_native_app: bool) {
             } else {
                 sess.active_slug.as_str()
             }
-        );
-    }
-
-    if close_native_app {
-        let st_before = rva::uiapp_state(GENERIC_DYNAMIC_LIST_APP_HASH);
-        // 1. Trigger `generic_dynamic_list`'s own `back -> exit` transition (`0x3741_8674`) first.
-        // 2. If that returns false, force-close via `UIAppMgr::CloseAllAppsExcept(mgr, 0, 1, 1)` (`0x142308A30`).
-        let trans_ok = rva::request_uiapp_transition(GENERIC_DYNAMIC_LIST_APP_HASH, TRANS_BACK);
-        let force_ok = if !trans_ok {
-            rva::close_all_uiapps_except(0, true, true)
-        } else {
-            // Schedule a 200 ms check: if `TRANS_BACK` (`LINK_TO_EXTERNAL`) didn't exit `generic_dynamic_list`
-            // back to idle (`state != 2`), force-close cleanly via `CloseAllAppsExcept(0, 1, 1)`.
-            PENDING_CLOSE_CHECK_MS.store(crate::now_ms().saturating_add(200), Ordering::Release);
-            false
-        };
-        tracing::info!(
-            "vi_body [obody]: closing generic_dynamic_list (trans_ok={trans_ok}, force_ok={force_ok}, state_before={st_before:?})"
         );
     }
 }
@@ -1586,14 +1592,17 @@ fn handle_gdl_action(action: GdlAction, now_ms: u64) {
                                     sess.target.story_slot,
                                     now_ms,
                                 ) {
-                                    Ok(true) => {
+                                    Ok(crate::obody_naked::ToggleResult::Applied) => {
                                         sync_rows_to_datamodel(sess, true);
                                         toast = Some((
                                             "VI OBody",
                                             format!("Stripped {}.", sess.target.display_name),
                                         ));
                                     }
-                                    Ok(false) => {
+                                    Ok(crate::obody_naked::ToggleResult::Restoring) => {
+                                        sync_rows_to_datamodel(sess, true);
+                                    }
+                                    Ok(crate::obody_naked::ToggleResult::Restored) => {
                                         sync_rows_to_datamodel(sess, true);
                                         toast = Some((
                                             "VI OBody",
@@ -1936,7 +1945,24 @@ fn tick_obody_naming(now_ms: u64) -> bool {
 /// - Monitors external close or target despawn/death so no NPC is ever left frozen.
 pub fn tick(now_ms: u64) {
     // Tick OBody NPC naked streaming/restore retries and despawn cleanup.
-    crate::obody_naked::tick(now_ms);
+    if crate::obody_naked::tick(now_ms) {
+        if let Ok(mut session) = SESSION.lock() {
+            if let Some(sess) = session.as_mut() {
+                sync_rows_to_datamodel(sess, true);
+            }
+        }
+    }
+    let close_due = PENDING_CLOSE_CHECK_MS.load(Ordering::Acquire);
+    if close_due != 0 {
+        if !rva::is_uiapp_active(GENERIC_DYNAMIC_LIST_APP_HASH) {
+            close_window(false);
+        } else if now_ms < close_due {
+            return;
+        } else {
+            // A slow or declined Back must never force-close other apps.
+            PENDING_CLOSE_CHECK_MS.store(0, Ordering::Release);
+        }
+    }
 
     // 0. Inline native Preset Naming mode owns all keyboard & controller input until Save or Cancel.
     let naming_active = tick_obody_naming(now_ms);
@@ -1947,6 +1973,9 @@ pub fn tick(now_ms: u64) {
             let next = PENDING_EVENTS.lock().ok().and_then(|mut q| q.pop_front());
             let Some(action) = next else { break };
             handle_gdl_action(action, now_ms);
+            if PENDING_CLOSE_CHECK_MS.load(Ordering::Acquire) != 0 {
+                return;
+            }
         }
     }
 
@@ -1962,25 +1991,6 @@ pub fn tick(now_ms: u64) {
         });
         if let Some(close_app) = should_cleanup {
             close_window(close_app);
-        }
-    }
-
-    // 2b. Verify `generic_dynamic_list` actually closed after `TRANS_BACK`; force-close if still state 2.
-    if !OPEN.load(Ordering::Acquire) {
-        let due = PENDING_CLOSE_CHECK_MS.load(Ordering::Acquire);
-        if due != 0 && now_ms >= due {
-            PENDING_CLOSE_CHECK_MS.store(0, Ordering::Release);
-            let st = rva::uiapp_state(GENERIC_DYNAMIC_LIST_APP_HASH);
-            if st == Some(2) {
-                let forced = rva::close_all_uiapps_except(0, true, true);
-                tracing::info!(
-                    "vi_body [obody]: TRANS_BACK left generic_dynamic_list active (state=2) -> force-closed (ok={forced})"
-                );
-            } else {
-                tracing::info!(
-                    "vi_body [obody]: verified generic_dynamic_list closed cleanly (state={st:?})"
-                );
-            }
         }
     }
 

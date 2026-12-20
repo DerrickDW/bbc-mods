@@ -107,6 +107,13 @@ pub const RVA_PACK_MODE7_OVERLAYS: usize = 0x00AD_1D90;
 pub const ENTRY_PACK_MODE7_OVERLAYS: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00,
 ];
+/// Verified 1.0.2.1 GPU skin-overlay constant buffer layout calculator (`0x140AD0DD0`, clean
+/// 15-byte RIP-free prologue, called by `UploadSkinOverlayBuf` `0x140AD09D0` per zone before
+/// `PackAllOverlayModes` `0x140AD0C10`). Returns total byte size and writes 40-byte `hdr[0..10]`.
+pub const RVA_CALC_OVERLAY_BUF_LAYOUT: usize = 0x00AD_0DD0;
+pub const ENTRY_CALC_OVERLAY_BUF_LAYOUT: &[u8] = &[
+    0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xD6, 0x48, 0x89, 0xCF,
+];
 /// Verified 1.0.2.1 `CPedDecoration` / `PS_DecorationBlend` pipeline RVAs for native
 /// Layer-0 head facepaint (renders cleanly under all retail makeup on both genders):
 /// - `RVA_PED_DECO_STORE_PTR` (`0x08F0_2DD8`): global `CPedDecorationStore*` (`+0x0C` count, `+0x10` arr).
@@ -280,7 +287,6 @@ pub const RVA_UIAPP_MGR_PTR: usize = 0x0999_ABD8;
 pub const RVA_UIAPP_IS_ACTIVE: usize = 0x0006_E5D0;
 pub const RVA_LAUNCH_UIAPP_BY_HASH_WITH_ENTRY: usize = 0x01DB_5050;
 pub const RVA_REQUEST_UIAPP_TRANSITION: usize = 0x044D_0A50;
-pub const RVA_UIAPP_CLOSE_BY_HASH: usize = 0x0230_8A30;
 pub const RVA_UIAPP_CLOSE: usize = 0x022F_D260;
 pub const RVA_PLAY_SOUND_FRONTEND: usize = 0x043D_D870;
 
@@ -800,32 +806,6 @@ pub fn uiapp_state(app_hash: u32) -> Option<u8> {
     unsafe { rd::<u8>(app + 0x3A) }
 }
 
-/// Thread-safe Rockstar `UIAppMgr::CloseAllAppsExcept(mgr, exempt_hash, immediate, force)` (`0x142308A30`).
-/// Passing `exempt_hash = 0` closes ALL active UIApps (including `generic_dynamic_list`) safely on the UI thread.
-pub fn close_all_uiapps_except(exempt_hash: u32, immediate: bool, force: bool) -> bool {
-    let b = base();
-    if b == 0 {
-        return false;
-    }
-    let Some(mgr) = (unsafe { rd::<usize>(b + RVA_UIAPP_MGR_PTR) }).filter(|&p| is_valid_ptr(p)) else {
-        return false;
-    };
-    let f: unsafe extern "win64" fn(usize, u32, u8, u8) =
-        unsafe { std::mem::transmute(b + RVA_UIAPP_CLOSE_BY_HASH) };
-    unsafe { f(mgr, exempt_hash, u8::from(immediate), u8::from(force)) };
-    true
-}
-
-/// Closes a native in-game `UIApp` cleanly: first tries `REQUEST_UIAPP_TRANSITION_BY_HASH(app_hash, back)`,
-/// and falls back to `UIAppMgr::CloseAllAppsExcept(mgr, 0, immediate=1, force=1)` if transition fails.
-pub fn close_uiapp(app_hash: u32) -> bool {
-    const TRANS_BACK: u32 = 0x3741_8674;
-    if request_uiapp_transition(app_hash, TRANS_BACK) {
-        return true;
-    }
-    close_all_uiapps_except(0, true, true)
-}
-
 /// Plays a native in-game frontend UI sound (`0x1443DD870`).
 pub fn play_sound_frontend(sound_hash: u32, soundset: &'static std::ffi::CStr) {
     let b = base();
@@ -1142,11 +1122,13 @@ pub fn identify_ped(ped: usize) -> Option<CharacterSlot> {
         return Some(CharacterSlot::Vicky);
     }
     if lookup_model_record(LUCIA_MODEL_KEY) == Some(model_rec) {
-        if ped_worn_contains_any(ped, &[MANDY_BODYUPPERS, MANDY_BODYLOWERS, MANDY_NIPPLES]) {
-            return Some(CharacterSlot::Mandy);
-        }
-        if ped_worn_contains_any(ped, &[VICKI_BODYUPPERS, VICKI_BODYLOWERS, VICKI_NIPPLES, VICKI_AREOLAS]) {
-            return Some(CharacterSlot::Vicky);
+        if !crate::char_mix::is_lucia_body_mixed() {
+            if ped_worn_contains_any(ped, &[MANDY_BODYUPPERS, MANDY_BODYLOWERS, MANDY_NIPPLES]) {
+                return Some(CharacterSlot::Mandy);
+            }
+            if ped_worn_contains_any(ped, &[VICKI_BODYUPPERS, VICKI_BODYLOWERS, VICKI_NIPPLES, VICKI_AREOLAS]) {
+                return Some(CharacterSlot::Vicky);
+            }
         }
         return Some(CharacterSlot::Lucia);
     }

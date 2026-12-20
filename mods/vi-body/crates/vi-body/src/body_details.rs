@@ -257,6 +257,7 @@ static ORIG_COLLECT_SKIN_OVERLAYS: AtomicUsize = AtomicUsize::new(0);
 static ORIG_BUILD_SKIN_OVERLAYS: AtomicUsize = AtomicUsize::new(0);
 static ORIG_COLLECT_SKIN_OVERLAYS_ALT: AtomicUsize = AtomicUsize::new(0);
 static ORIG_BUILD_SKIN_OVERLAYS_ALT: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CALC_OVERLAY_BUF_LAYOUT: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PACK_MODE4_OVERLAYS: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PACK_MODE5_OVERLAYS: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PACK_MODE7_OVERLAYS: AtomicUsize = AtomicUsize::new(0);
@@ -314,6 +315,12 @@ static LOG_SKINOV_TONE_BUDGET: [AtomicU32; 4] = [
     AtomicU32::new(4),
     AtomicU32::new(4),
     AtomicU32::new(4),
+];
+static LOG_SKINOV_FACE_TINT_BUDGET: [AtomicU32; 4] = [
+    AtomicU32::new(8),
+    AtomicU32::new(8),
+    AtomicU32::new(8),
+    AtomicU32::new(8),
 ];
 static LOG_SKINOV_TAN_BUDGET: [AtomicU32; 4] = [
     AtomicU32::new(6),
@@ -549,6 +556,44 @@ pub fn update_desired_details() {
         DESIRED_FACEPAINT[si].store(fp_bits, Ordering::Release);
         DESIRED_APPEARANCE[si].store(app_bits, Ordering::Release);
     }
+}
+
+/// Resolves the effective appearance `BodyDetails` for `slot` taking active `Character Face`
+/// swaps into account:
+/// - Whenever a non-stock `Character Face` is active (`char_mix::is_face_mixed(slot)`),
+///   `head_ethnicity` is ALWAYS forced to `HeadEthnicity::Default` so an older `Head Ethnicity`
+///   selection (e.g. `African`) never overwrites the swapped character's sculpted head albedo/normal
+///   or leaks into `BodySkinShade::MatchEthnicity`.
+/// - Unless the user manually changed `Body Skin Shade` or `Skin Tone` *after* selecting that face,
+///   `body_skin_shade` is automatically driven by `char_mix::auto_body_skin_shade(slot)` so the
+///   body's skin albedo matches the swapped character's face seamlessly with zero neck seam.
+#[inline]
+pub(crate) fn apply_face_mix_appearance_override(
+    mut details: BodyDetails,
+    face_mixed: bool,
+    manual_skin_override: bool,
+    auto_body_shade: BodySkinShade,
+) -> BodyDetails {
+    if face_mixed {
+        details.head_ethnicity = HeadEthnicity::Default;
+        if !manual_skin_override {
+            details.body_skin_shade = auto_body_shade;
+        }
+    }
+    details
+}
+
+#[inline]
+pub(crate) fn effective_appearance_details(slot: CharacterSlot, details: BodyDetails) -> BodyDetails {
+    if !crate::char_mix::is_face_mixed(slot) {
+        return details;
+    }
+    apply_face_mix_appearance_override(
+        details,
+        true,
+        crate::char_mix::has_manual_skin_override(slot),
+        crate::char_mix::auto_body_skin_shade(slot),
+    )
 }
 
 #[inline]
@@ -945,8 +990,41 @@ fn sunburn_delta_for_base(base: [f32; 3]) -> [f32; 3] {
     [d_mel, d_blend, d_hemo]
 }
 
+/// Lock-free custom mixed-character `SLOT_BODYUPPERS` / `SLOT_BODYLOWERS` item hashes per slot
+/// (`0` = stock). Checked by `classify_body_item` so Cellulite, Stretchmarks, Tanlines, Body Oil,
+/// and Facepaint continue working on ANY mixed-and-matched character body!
+static CUSTOM_BODY_UPPERS: [AtomicU32; 4] = [
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+];
+static CUSTOM_BODY_LOWERS: [AtomicU32; 4] = [
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+];
+
+pub fn set_custom_body_items(slot: CharacterSlot, upper: u32, lower: u32) {
+    let si = slot_idx(slot);
+    CUSTOM_BODY_UPPERS[si].store(upper, Ordering::Release);
+    CUSTOM_BODY_LOWERS[si].store(lower, Ordering::Release);
+}
+
 /// Classifies a worn body piece hash into `(CharacterSlot, zone)` where `zone = 1` (upper) or `2` (lower).
 fn classify_body_item(item: u32) -> Option<(CharacterSlot, u8)> {
+    if item != 0 {
+        for slot in CharacterSlot::ALL {
+            let si = slot_idx(slot);
+            if CUSTOM_BODY_UPPERS[si].load(Ordering::Acquire) == item {
+                return Some((slot, 1));
+            }
+            if CUSTOM_BODY_LOWERS[si].load(Ordering::Acquire) == item {
+                return Some((slot, 2));
+            }
+        }
+    }
     if item == rva::MANDY_BODYUPPERS {
         return Some((CharacterSlot::Mandy, 1));
     }
@@ -1156,6 +1234,138 @@ fn collect_active_overlays(
     n
 }
 
+/// Exact GPU Mode 4 `skinalbedolut` chromophore shift for a swapped `Character Face` whose
+/// player chose a custom `Skin Tone` or `Body Skin Shade` after selecting that face.
+///
+/// `PS_DeferredPedTexturedNC` evaluates `albedo_out = albedo_in * LUT(base + delta) / LUT(base)`.
+/// By pinning `[out_obj + 0x2D4] = src_tone_hash` (`base = src_chromo`) and injecting a full-skin
+/// (`mask_handle = 0`) Mode 4 record with `delta = target_chromo - src_chromo`, BOTH lightening
+/// (e.g. Dre'Quan -> Fair) and darkening (e.g. Fair -> Deep Ebony) preserve 100% of the swapped
+/// character's sculpted facial detail, normal map, pores, and stubble — and when `apply_to_body`
+/// is true (Head + Upper + Lower all share the source character's skin albedo base), all 3 zones
+/// shift identically with a mathematically `0.000` neck seam.
+#[derive(Clone, Copy, Debug)]
+struct SwappedFaceTint {
+    src_tone_hash: u32,
+    target_tone_hash: u32,
+    delta: [f32; 3],
+    apply_to_body: bool,
+}
+
+impl SwappedFaceTint {
+    #[inline]
+    fn applies_to_zone(self, zone: u8) -> bool {
+        zone == 0 || (self.apply_to_body && (zone == 1 || zone == 2))
+    }
+}
+
+/// Computes `target_chromo - src_chromo` for Mode 4 `skinalbedolut` tinting, returning `None`
+/// when the two chromophores are already effectively identical (`<= 0.005` on all 3 axes).
+#[inline]
+fn compute_swapped_face_mode4_delta(src: [f32; 3], target: [f32; 3]) -> Option<[f32; 3]> {
+    let d0 = target[0] - src[0];
+    let d1 = target[1] - src[1];
+    let d2 = target[2] - src[2];
+    if !d0.is_finite() || !d1.is_finite() || !d2.is_finite() {
+        return None;
+    }
+    if d0.abs() <= 0.005 && d1.abs() <= 0.005 && d2.abs() <= 0.005 {
+        return None;
+    }
+    Some([d0, d1, d2])
+}
+
+/// Shifts a 40-byte (`[u32; 10]`) `CalcOverlayBufLayout` (`0x140AD0DD0`) header to reserve 1
+/// additional 32-byte Mode 4 record right after any existing Mode 4 records.
+/// Verified bit-for-bit against `0x140AD0F00..0x140AD0FFE` and `0x140AD0C10..0x140AD0CE7`:
+/// - `hdr[3]` (Mode 4): `offset_u16 | (0x20 << 16) | (cnt << 28)` (`cnt` 4-bit max 15)
+/// - `hdr[4]` (Mode 5), `hdr[5]` (Mode 6), `hdr[6]` (Mode 8a), `hdr[7]` (Mode 8b), `hdr[9]` (Mode 9):
+///   byte offset in low 16 bits (`+32`)
+/// - `hdr[8]` (Mode 7): byte offset in high 16 bits (`+(32 << 16)`)
+#[inline]
+fn shift_overlay_hdr_for_extra_mode4(hdr: &mut [u32; 10], total_size: u32) -> Option<u32> {
+    if total_size < 0x28 || total_size > 0xFFFF - 32 {
+        return None;
+    }
+    let cnt = hdr[3] >> 28;
+    if cnt >= 15 {
+        return None;
+    }
+    for &idx in &[4usize, 5, 6, 7, 9] {
+        let off = hdr[idx] & 0xFFFF;
+        if off > 0xFFFF - 32 {
+            return None;
+        }
+    }
+    let m7_off = hdr[8] >> 16;
+    if m7_off > 0xFFFF - 32 {
+        return None;
+    }
+
+    hdr[3] = hdr[3].wrapping_add(1u32 << 28);
+    for &idx in &[4usize, 5, 6, 7, 9] {
+        let off = (hdr[idx] & 0xFFFF) + 32;
+        hdr[idx] = (hdr[idx] & 0xFFFF_0000) | off;
+    }
+    hdr[8] = (hdr[8] & 0x0000_FFFF) | ((m7_off + 32) << 16);
+    Some(total_size + 32)
+}
+
+fn swapped_face_mode4_tint(slot: CharacterSlot) -> Option<SwappedFaceTint> {
+    if !crate::char_mix::is_face_mixed(slot) || !crate::char_mix::has_manual_skin_override(slot) {
+        return None;
+    }
+    let src_tone_hash = crate::char_mix::active_face_native_skin_tone_hash(slot)?;
+    let target_tone_hash = USER_SKIN_TONE[slot_idx(slot)].load(Ordering::Acquire);
+    if target_tone_hash == 0 || target_tone_hash == src_tone_hash {
+        return None;
+    }
+    let src_chromo = read_live_skin_chromo(src_tone_hash)?;
+    let target_chromo = read_live_skin_chromo(target_tone_hash)?;
+    let delta = compute_swapped_face_mode4_delta(src_chromo, target_chromo)?;
+    let apply_to_body = crate::char_mix::active_face_has_matched_body_base(slot);
+    Some(SwappedFaceTint {
+        src_tone_hash,
+        target_tone_hash,
+        delta,
+        apply_to_body,
+    })
+}
+
+/// Appends invisible 1% Mode 7 carrier overlays (`OV_OIL_HEAD` / `OV_OIL_UPPER` / `OV_OIL_LOWER`,
+/// zeroed to `0.0f32` opacity inside `hook_pack_mode7_overlays`) whenever a swapped-face Mode 4
+/// skin-tone tint is active and `body_oil == 0%`, so `BuildZoneOverlayObject` (`0x1410D5320`)
+/// never early-exits on `zone_list.count == 0` for any zone that needs Mode 4 tinting.
+fn append_swapped_face_carrier_overlays(
+    slot: CharacterSlot,
+    details: BodyDetails,
+    zone_filter: u8,
+    extra: &mut [(u32, i32); 12],
+    extra_n: &mut usize,
+) {
+    if details.body_oil >= 0.005 {
+        return;
+    }
+    let Some(tint) = swapped_face_mode4_tint(slot) else {
+        return;
+    };
+    let mut push_carrier = |h: u32| {
+        if *extra_n < extra.len() && !extra[..*extra_n].iter().any(|&(x, _)| x == h) {
+            extra[*extra_n] = (h, 1);
+            *extra_n += 1;
+        }
+    };
+    if zone_filter == 0 || zone_filter == 1 {
+        push_carrier(OV_OIL_HEAD);
+        if tint.apply_to_body {
+            push_carrier(OV_OIL_UPPER);
+        }
+    }
+    if tint.apply_to_body && (zone_filter == 0 || zone_filter == 2) {
+        push_carrier(OV_OIL_LOWER);
+    }
+}
+
 // --- Hook 1: StreamSkinOverlayBatch (`0x0278_AA20`) ---
 unsafe extern "system" fn hook_stream_skin_ov_batch(
     a1: usize,
@@ -1181,10 +1391,11 @@ unsafe extern "system" fn hook_stream_skin_ov_batch(
     ) = unsafe { std::mem::transmute(orig_addr) };
 
     if let Some((slot, zone)) = classify_body_item(item_hash) {
-        let details = desired_details(slot);
+        let details = effective_appearance_details(slot, desired_details(slot));
         let shade = details.effective_body_skin_shade();
         let mut extra = [(0u32, 0i32); 12];
         let mut extra_n = collect_active_overlays(details, slot.is_male(), zone, &mut extra);
+        append_swapped_face_carrier_overlays(slot, details, zone, &mut extra, &mut extra_n);
         if zone == 1 && needs_mandy_native_areola_overlay(slot, shade) && extra_n < extra.len() {
             extra[extra_n] = (OV_AREOLA_FR1_NATIVE, 100);
             extra_n += 1;
@@ -1295,16 +1506,39 @@ unsafe extern "system" fn hook_collect_skin_overlays_alt(out_obj: usize, ped_var
     });
     unsafe { orig(out_obj, ped_var) };
 
-    // Read-only capture of `[out_obj + 0x2D4]` (`CSkinTone` hash written by `ApplySkinTone`
-    // `0x1407C6C60`). We NEVER overwrite `[out_obj + 0x2D4]` so Mode 5 overlays (nipples/areolae,
-    // freckles, blush) stay 100% original; `hook_pack_mode4_overlays` calibrates only the Mode 4
-    // tanline/sunburn delta against this exact untouched base chromophore.
+    // Capture `[out_obj + 0x2D4]` (`CSkinTone` hash written by `ApplySkinTone` `0x1407C6C60`).
+    // Normally we NEVER overwrite `[out_obj + 0x2D4]` so Mode 5 overlays (nipples/areolae,
+    // freckles, blush) stay 100% original. The ONLY exception is when a swapped `Character Face`
+    // has an active manual `Skin Tone` / `Body Skin Shade` override (`swapped_face_mode4_tint`):
+    // pinning `[out_obj + 0x2D4] = tint.src_tone_hash` sets the GPU `skinalbedolut` denominator
+    // to the swapped character's native skin tone so our Mode 4 `delta = target - src` yields
+    // exact `LUT(target) / LUT(src)` recoloring across BOTH lightening and darkening.
     if let Some(slot) = identified {
         if is_valid_ptr(out_obj) {
             let cur_tone = unsafe { rd::<u32>(out_obj + 0x2D4) }.unwrap_or(0);
             let si = slot_idx(slot);
             if cur_tone != 0 {
                 LAST_SKIN_TONE[si].store(cur_tone, Ordering::Relaxed);
+            }
+            if let Some(tint) = swapped_face_mode4_tint(slot) {
+                unsafe {
+                    ((out_obj + 0x2D4) as *mut u32).write_unaligned(tint.src_tone_hash);
+                }
+                if LOG_SKINOV_FACE_TINT_BUDGET[si]
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                    .is_ok()
+                {
+                    tracing::info!(
+                        "vi_body [skinov-face-tint]: slot={} base_tone={cur_tone:#010x}->{:#010x} target={:#010x} delta=[{:+.3},{:+.3},{:+.3}] body={}",
+                        slot.display_name(),
+                        tint.src_tone_hash,
+                        tint.target_tone_hash,
+                        tint.delta[0],
+                        tint.delta[1],
+                        tint.delta[2],
+                        tint.apply_to_body
+                    );
+                }
             }
             let details = desired_details(slot);
             if details.tanlines > 0.0 && !matches!(details.tanlines_style, TanlinesStyle::Off) {
@@ -1468,10 +1702,11 @@ unsafe extern "system" fn hook_build_skin_overlays(
 
     let cur_idx = CURRENT_SKINOV_SLOT.with(|c| c.get());
     if let Some(slot) = slot_from_idx(cur_idx) {
-        let details = desired_details(slot);
+        let details = effective_appearance_details(slot, desired_details(slot));
         let shade = details.effective_body_skin_shade();
         let mut extra = [(0u32, 0i32); 12];
         let mut extra_n = collect_active_overlays(details, slot.is_male(), 0, &mut extra);
+        append_swapped_face_carrier_overlays(slot, details, 0, &mut extra, &mut extra_n);
         if needs_mandy_native_areola_overlay(slot, shade) && extra_n < extra.len() {
             extra[extra_n] = (OV_AREOLA_FR1_NATIVE, 100);
             extra_n += 1;
@@ -1542,10 +1777,11 @@ unsafe extern "system" fn hook_build_skin_overlays_alt(
 
     let cur_idx = CURRENT_SKINOV_SLOT.with(|c| c.get());
     if let Some(slot) = slot_from_idx(cur_idx) {
-        let details = desired_details(slot);
+        let details = effective_appearance_details(slot, desired_details(slot));
         let shade = details.effective_body_skin_shade();
         let mut extra = [(0u32, 0i32); 12];
         let mut extra_n = collect_active_overlays(details, slot.is_male(), 0, &mut extra);
+        append_swapped_face_carrier_overlays(slot, details, 0, &mut extra, &mut extra_n);
         if needs_mandy_native_areola_overlay(slot, shade) && extra_n < extra.len() {
             extra[extra_n] = (OV_AREOLA_FR1_NATIVE, 100);
             extra_n += 1;
@@ -1594,10 +1830,51 @@ unsafe extern "system" fn hook_build_skin_overlays_alt(
     unsafe { orig(groups, group_ops, presets, preset_ops, out) };
 }
 
+// --- Hook 5b: CalcOverlayBufLayout (`0x00AD_0DD0`) ---
+// Verified against `0x140AD0DD0..0x140AD0FFE` and `0x140AD0C10..0x140AD0CE7`:
+// Reserves 1 extra 32-byte Mode 4 record in the GPU overlay constant buffer header for zones
+// affected by an active swapped-face Mode 4 skin-tone tint (`zone == 0`, and `zone == 1 | 2`
+// when `apply_to_body` is true), shifting all subsequent mode offsets (`hdr[4..=9]`) by +32.
+unsafe extern "system" fn hook_calc_overlay_layout(builder: usize, hdr_out: *mut [u32; 10]) -> u32 {
+    let orig_addr = ORIG_CALC_OVERLAY_BUF_LAYOUT.load(Ordering::Acquire);
+    if orig_addr == 0 {
+        return 0;
+    }
+    let orig: unsafe extern "system" fn(usize, *mut [u32; 10]) -> u32 =
+        unsafe { std::mem::transmute(orig_addr) };
+
+    let total = unsafe { orig(builder, hdr_out) };
+
+    let cur_idx = CURRENT_SKINOV_SLOT.with(|c| c.get());
+    let Some(slot) = slot_from_idx(cur_idx) else {
+        return total;
+    };
+    let Some(tint) = swapped_face_mode4_tint(slot) else {
+        return total;
+    };
+    if !is_valid_ptr(builder) || hdr_out.is_null() {
+        return total;
+    }
+    let zone = unsafe { rd::<u8>(builder + 0xF3C) }.unwrap_or(u8::MAX);
+    if !tint.applies_to_zone(zone) {
+        return total;
+    }
+    let mut hdr = unsafe { std::ptr::read_unaligned(hdr_out) };
+    if let Some(new_total) = shift_overlay_hdr_for_extra_mode4(&mut hdr, total) {
+        unsafe { std::ptr::write_unaligned(hdr_out, hdr) };
+        return new_total;
+    }
+    total
+}
+
 // --- Hook 6: PackMode4Overlays (`0x00AD_13A0`) ---
-// Patches the game's hardcoded `[+0.19, -2.0, 0.0]` tanline chromophore delta inside the per-ped
-// Mode 4 GPU constant buffer so tanlines & sunburn respect Mandy, Lucia, Vicky, and Jason's real
-// skintone and natural melanin_blend undertone instead of slamming every character to dark orange-brown.
+// 1. Patches the game's hardcoded `[+0.19, -2.0, 0.0]` tanline chromophore delta inside the per-ped
+//    Mode 4 GPU constant buffer so tanlines & sunburn respect Mandy, Lucia, Vicky, and Jason's real
+//    skintone and natural melanin_blend undertone instead of slamming every character to dark orange-brown.
+// 2. When a swapped `Character Face` has an active custom `Skin Tone` / `Body Skin Shade`
+//    (`swapped_face_mode4_tint`), appends the 1 synthetic full-skin (`mask_handle = 0`) 32-byte
+//    Mode 4 record reserved by `hook_calc_overlay_layout` so Head (+ matched Upper/Lower) recolors
+//    cleanly through native GPU `skinalbedolut` without touching normals, pores, or beard stubble.
 unsafe extern "system" fn hook_pack_mode4_overlays(
     builder: usize,
     out_buf: *mut u8,
@@ -1617,85 +1894,118 @@ unsafe extern "system" fn hook_pack_mode4_overlays(
     let Some(slot) = slot_from_idx(cur_idx) else {
         return;
     };
-    let details = desired_details(slot);
-    if details.tanlines <= 0.0 || matches!(details.tanlines_style, TanlinesStyle::Off) {
-        return;
-    }
     if !is_valid_ptr(builder) || out_buf.is_null() {
         return;
     }
-    let count = unsafe { rd::<i32>(builder + 0x7C0) }.unwrap_or(0);
-    if count <= 0 || count > 16 {
+
+    let details = desired_details(slot);
+    let want_tan = details.tanlines > 0.0 && !matches!(details.tanlines_style, TanlinesStyle::Off);
+    let face_tint = swapped_face_mode4_tint(slot);
+    if !want_tan && face_tint.is_none() {
         return;
     }
 
     // Count packed Mode 4 entries using the exact validity predicate in `0x140AD13EB..0x140AD1409`.
+    let count = unsafe { rd::<i32>(builder + 0x7C0) }.unwrap_or(0);
     let mut written = 0usize;
-    for i in 0..(count as usize) {
-        let layer = builder + 0x640 + i * 0x80;
-        let enabled = unsafe { rd::<u8>(layer + 0x75) }.unwrap_or(0);
-        if enabled != 1 {
-            continue;
+    if count > 0 && count <= 16 {
+        for i in 0..(count as usize) {
+            let layer = builder + 0x640 + i * 0x80;
+            let enabled = unsafe { rd::<u8>(layer + 0x75) }.unwrap_or(0);
+            if enabled != 1 {
+                continue;
+            }
+            let Some(mat_ref) = (unsafe { rd::<usize>(layer + 0x60) }) else {
+                continue;
+            };
+            if !is_valid_ptr(mat_ref) {
+                continue;
+            }
+            let Some(tile_mat) = (unsafe { rd::<usize>(mat_ref + 0x40) }) else {
+                continue;
+            };
+            if !is_valid_ptr(tile_mat) {
+                continue;
+            }
+            written += 1;
         }
-        let Some(mat_ref) = (unsafe { rd::<usize>(layer + 0x60) }) else {
-            continue;
-        };
-        if !is_valid_ptr(mat_ref) {
-            continue;
-        }
-        let Some(tile_mat) = (unsafe { rd::<usize>(mat_ref + 0x40) }) else {
-            continue;
-        };
-        if !is_valid_ptr(tile_mat) {
-            continue;
-        }
-        written += 1;
-    }
-    if written == 0 {
-        return;
     }
 
     let base_ptr = unsafe { out_buf.add((offset_u16 as u16) as usize) };
-    let (tone_hash, base_chromo) = skin_base_chromo_for_slot(slot);
-    let tan_d = tanline_delta_for_base(base_chromo);
-    let burn_d = sunburn_delta_for_base(base_chromo);
     let si = slot_idx(slot);
 
-    for e in 0..written {
-        let entry = unsafe { base_ptr.add(e * 32) };
-        let d0 = unsafe { (entry.add(0x04) as *const f32).read_unaligned() };
-        let d1 = unsafe { (entry.add(0x08) as *const f32).read_unaligned() };
-        let d2 = unsafe { (entry.add(0x0C) as *const f32).read_unaligned() };
+    if want_tan && written > 0 {
+        let (tone_hash, base_chromo) = skin_base_chromo_for_slot(slot);
+        let tan_d = tanline_delta_for_base(base_chromo);
+        let burn_d = sunburn_delta_for_base(base_chromo);
 
-        let replacement = if (d0 - 0.19).abs() < 0.025 && d1 < -1.0 {
-            Some(("tan", tan_d))
-        } else if d0.abs() < 0.01 && (d2 - 0.48).abs() < 0.03 {
-            Some(("sunburn", burn_d))
-        } else {
-            None
-        };
+        for e in 0..written {
+            let entry = unsafe { base_ptr.add(e * 32) };
+            let d0 = unsafe { (entry.add(0x04) as *const f32).read_unaligned() };
+            let d1 = unsafe { (entry.add(0x08) as *const f32).read_unaligned() };
+            let d2 = unsafe { (entry.add(0x0C) as *const f32).read_unaligned() };
 
-        if let Some((kind, rep)) = replacement {
-            unsafe {
-                (entry.add(0x04) as *mut f32).write_unaligned(rep[0]);
-                (entry.add(0x08) as *mut f32).write_unaligned(rep[1]);
-                (entry.add(0x0C) as *mut f32).write_unaligned(rep[2]);
+            let replacement = if (d0 - 0.19).abs() < 0.025 && d1 < -1.0 {
+                Some(("tan", tan_d))
+            } else if d0.abs() < 0.01 && (d2 - 0.48).abs() < 0.03 {
+                Some(("sunburn", burn_d))
+            } else {
+                None
+            };
+
+            if let Some((kind, rep)) = replacement {
+                unsafe {
+                    (entry.add(0x04) as *mut f32).write_unaligned(rep[0]);
+                    (entry.add(0x08) as *mut f32).write_unaligned(rep[1]);
+                    (entry.add(0x0C) as *mut f32).write_unaligned(rep[2]);
+                }
+                if LOG_SKINOV_TAN_BUDGET[si]
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                    .is_ok()
+                {
+                    let mask_h = unsafe { (entry as *const u32).read_unaligned() };
+                    let op = unsafe { (entry.add(0x10) as *const f32).read_unaligned() };
+                    tracing::info!(
+                        "vi_body [skinov-tan-tune]: slot={} tone={tone_hash:#010x} base=[{:.3},{:.3},{:.3}] kind={kind} mask_h={mask_h:#x} op={op:.2} delta=[{d0:.3},{d1:.3},{d2:.3}]->[{:.3},{:.3},{:.3}]",
+                        slot.display_name(),
+                        base_chromo[0],
+                        base_chromo[1],
+                        base_chromo[2],
+                        rep[0],
+                        rep[1],
+                        rep[2]
+                    );
+                }
             }
-            if LOG_SKINOV_TAN_BUDGET[si]
+        }
+    }
+
+    if let Some(tint) = face_tint {
+        let zone = unsafe { rd::<u8>(builder + 0xF3C) }.unwrap_or(u8::MAX);
+        let packed_cnt = (offset_u16 >> 28) as usize;
+        if tint.applies_to_zone(zone) && packed_cnt == written + 1 {
+            let entry = unsafe { base_ptr.add(written * 32) };
+            unsafe {
+                (entry.add(0x00) as *mut u32).write_unaligned(0);
+                (entry.add(0x04) as *mut f32).write_unaligned(tint.delta[0]);
+                (entry.add(0x08) as *mut f32).write_unaligned(tint.delta[1]);
+                (entry.add(0x0C) as *mut f32).write_unaligned(tint.delta[2]);
+                (entry.add(0x10) as *mut f32).write_unaligned(1.0f32);
+                (entry.add(0x14) as *mut f32).write_unaligned(1.0f32);
+                (entry.add(0x18) as *mut u32).write_unaligned(0);
+                (entry.add(0x1C) as *mut u32).write_unaligned(0);
+            }
+            if LOG_SKINOV_FACE_TINT_BUDGET[si]
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
                 .is_ok()
             {
-                let mask_h = unsafe { (entry as *const u32).read_unaligned() };
-                let op = unsafe { (entry.add(0x10) as *const f32).read_unaligned() };
                 tracing::info!(
-                    "vi_body [skinov-tan-tune]: slot={} tone={tone_hash:#010x} base=[{:.3},{:.3},{:.3}] kind={kind} mask_h={mask_h:#x} op={op:.2} delta=[{d0:.3},{d1:.3},{d2:.3}]->[{:.3},{:.3},{:.3}]",
+                    "vi_body [skinov-face-tint-pack]: slot={} zone={zone} slot_idx={written}/{packed_cnt} off={:#x} delta=[{:+.3},{:+.3},{:+.3}]",
                     slot.display_name(),
-                    base_chromo[0],
-                    base_chromo[1],
-                    base_chromo[2],
-                    rep[0],
-                    rep[1],
-                    rep[2]
+                    (offset_u16 as u16) as usize + written * 32,
+                    tint.delta[0],
+                    tint.delta[1],
+                    tint.delta[2]
                 );
             }
         }
@@ -1731,7 +2041,7 @@ unsafe extern "system" fn hook_pack_mode5_overlays(
         return;
     };
     let si = slot_idx(slot);
-    let details = desired_details(slot);
+    let details = effective_appearance_details(slot, desired_details(slot));
     let has_custom_tone = USER_SKIN_TONE[si].load(Ordering::Relaxed) != 0;
     if details.effective_body_skin_shade().is_none() && !has_custom_tone {
         return;
@@ -1838,6 +2148,20 @@ unsafe extern "system" fn hook_pack_mode7_overlays(
     };
     let details = desired_details(slot);
     if details.body_oil < 0.005 {
+        // When a swapped-face Mode 4 skin-tone tint injected a 1% Mode 7 carrier overlay so
+        // `BuildZoneOverlayObject` would not early-exit on an empty zone, zero its roughness
+        // opacity to `0.0f32` so skin gloss stays 100% untouched.
+        if swapped_face_mode4_tint(slot).is_some() && is_valid_ptr(builder) && !out_buf.is_null() {
+            let count = unsafe { rd::<i32>(builder + 0xC70) }.unwrap_or(0);
+            if count == 1 {
+                let byte_off = (offset_packed >> 16) as usize;
+                let entry = unsafe { out_buf.add(byte_off) };
+                let op = unsafe { (entry.add(0x0C) as *const f32).read_unaligned() };
+                if op.is_finite() && op > 0.0 && op <= 0.025 {
+                    unsafe { (entry.add(0x0C) as *mut f32).write_unaligned(0.0f32) };
+                }
+            }
+        }
         return;
     }
     if !is_valid_ptr(builder) || out_buf.is_null() {
@@ -3582,10 +3906,27 @@ unsafe extern "win64" fn hook_hash_variation_items(
     let Some(slot) = identify_slot_from_req_items(item_count, items) else {
         return ret;
     };
-    let details = desired_details(slot);
+    let details = effective_appearance_details(slot, desired_details(slot));
     let app_sig = details.appearance_sig();
     let hair_sig = details.body_hair_sig();
-    let salt: u64 = (app_sig as u64) | ((hair_sig as u64) << 24);
+    let (face_up_alb, face_lo_alb, face_mg_alb) = crate::char_mix::auto_face_body_albedos(slot);
+    let alb_mix = face_up_alb
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ face_lo_alb.rotate_left(17)
+        ^ face_mg_alb.rotate_left(33);
+    let si = slot_idx(slot);
+    let tone_mix = if crate::char_mix::is_face_mixed(slot)
+        && crate::char_mix::has_manual_skin_override(slot)
+    {
+        let u_tone = USER_SKIN_TONE[si].load(Ordering::Acquire) as u64;
+        let s_tone = crate::char_mix::active_face_native_skin_tone_hash(slot).unwrap_or(0) as u64;
+        (u_tone.wrapping_mul(0x9E37_79B1) ^ s_tone.rotate_left(13)) << 32
+    } else {
+        0
+    };
+    let salt: u64 = ((app_sig as u64) | ((hair_sig as u64) << 24))
+        ^ (alb_mix & 0xFFFF_FFFF_0000_0000)
+        ^ tone_mix;
     let orig_h = unsafe { std::ptr::read_unaligned((out_key as usize + 4) as *const u32) };
     let final_h = mix_variation_hash(orig_h, salt);
     if final_h != orig_h {
@@ -3593,7 +3934,6 @@ unsafe extern "win64" fn hook_hash_variation_items(
     }
     record_var_key_app(slot, final_h, details.pack_appearance_u32());
 
-    let si = slot_idx(slot);
     let prev = LAST_VAR_CACHE_LOG[si].swap(salt, Ordering::Relaxed);
     if prev != salt {
         tracing::info!(
@@ -3666,17 +4006,25 @@ unsafe extern "win64" fn hook_resolve_piece_assets(
     let app_override = CURRENT_RESOLVE_APP_OVERRIDE.with(|c| c.get());
     let details = if app_override != u32::MAX {
         let si = slot_idx(slot);
-        BodyDetails::unpack_all(
+        let mut unpacked = BodyDetails::unpack_all(
             DESIRED_PACKED[si].load(Ordering::Acquire),
             DESIRED_FACEPAINT[si].load(Ordering::Acquire),
             app_override,
-        )
+        );
+        if crate::char_mix::is_face_mixed(slot) {
+            unpacked.head_ethnicity = HeadEthnicity::Default;
+        }
+        unpacked
     } else {
-        desired_details(slot)
+        effective_appearance_details(slot, desired_details(slot))
     };
+    let (face_up_alb, face_lo_alb, face_mg_alb) = crate::char_mix::auto_face_body_albedos(slot);
     if matches!(details.eye_color, EyeColor::Default)
         && matches!(details.head_ethnicity, HeadEthnicity::Default)
         && details.effective_body_skin_shade().is_none()
+        && face_up_alb == 0
+        && face_lo_alb == 0
+        && face_mg_alb == 0
     {
         return unsafe { orig(piece_desc, out_resolved, out_flex, tbl_idx, bodytype_tag) };
     }
@@ -3785,6 +4133,45 @@ unsafe extern "win64" fn hook_resolve_piece_assets(
             | Some(SLOT_FEMALE_GENITALS)
             | Some(SLOT_MALE_GENITALS)
     ) {
+        // 1. Primary (0.000 sRGB neck match for swapped `Character Face`): use the exact
+        //    `albedo_hash` (`variant + 0x10`) extracted from the swapped character's own
+        //    `SLOT_BODYUPPERS` / `SLOT_BODYLOWERS` / `SLOT_MALE_GENITALS` `ItemDef`!
+        let (exact_kind, exact_alb) = match item_slot {
+            Some(SLOT_BODYUPPERS) => ("body_upper_char", face_up_alb),
+            Some(SLOT_BODYNIPPLES) => ("body_nipples_char", face_up_alb),
+            Some(SLOT_BODYLOWERS) => ("body_lower_char", face_lo_alb),
+            Some(SLOT_FEMALE_GENITALS) => ("female_genitals_char", face_lo_alb),
+            Some(SLOT_MALE_GENITALS) if slot.is_male() => ("male_genitals_char", face_mg_alb),
+            _ => ("body_char", 0),
+        };
+        if exact_alb != 0 {
+            let alb_ptr = (piece_desc + 0x18) as *mut u64;
+            let orig_alb = unsafe { std::ptr::read_unaligned(alb_ptr) };
+            if orig_alb != 0 {
+                unsafe { std::ptr::write_unaligned(alb_ptr, exact_alb) };
+                let ok = unsafe { orig(piece_desc, out_resolved, out_flex, tbl_idx, bodytype_tag) };
+                let out_alb = unsafe { rd::<usize>(out_resolved + 0x10) }.unwrap_or(0);
+                unsafe { std::ptr::write_unaligned(alb_ptr, orig_alb) };
+                if ok != 0 && out_alb != 0 {
+                    if LOG_APPEARANCE_BUDGET
+                        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                        .is_ok()
+                    {
+                        tracing::info!(
+                            "vi_body [appearance]: slot={} kind={exact_kind} item={item_hash:#010x} alb={orig_alb:#018x}->{exact_alb:#018x} out_alb={out_alb:#x}",
+                            slot.display_name(),
+                        );
+                    }
+                    return ok;
+                }
+                tracing::warn!(
+                    "vi_body [appearance]: slot={} {exact_kind} exact albedo {exact_alb:#018x} failed (ok={ok}, out_alb={out_alb:#x}) on item={item_hash:#010x}; falling back",
+                    slot.display_name(),
+                );
+            }
+        }
+
+        // 2. Secondary / manual `BodySkinShade` (and fallback if exact character albedo failed).
         if let Some(shade) = details.effective_body_skin_shade() {
             let mandy_keep_patched_light =
                 slot == CharacterSlot::Mandy && shade == BodySkinShade::Light;
@@ -4241,6 +4628,13 @@ pub fn install(base: usize) {
             "BuildSkinOverlaysAlt",
         ),
         (
+            rva::RVA_CALC_OVERLAY_BUF_LAYOUT,
+            rva::ENTRY_CALC_OVERLAY_BUF_LAYOUT,
+            hook_calc_overlay_layout as *const () as usize,
+            &ORIG_CALC_OVERLAY_BUF_LAYOUT,
+            "CalcOverlayBufLayout",
+        ),
+        (
             rva::RVA_PACK_MODE4_OVERLAYS,
             rva::ENTRY_PACK_MODE4_OVERLAYS,
             hook_pack_mode4_overlays as *const () as usize,
@@ -4643,6 +5037,40 @@ mod tests {
     }
 
     #[test]
+    fn swapped_character_face_bypasses_head_ethnicity_and_auto_matches_body_shade() {
+        let mut d = BodyDetails::default();
+        d.head_ethnicity = HeadEthnicity::African;
+        d.body_skin_shade = BodySkinShade::MatchEthnicity;
+
+        // Stock face: HeadEthnicity::African and its RichBrown body shade remain intact.
+        let stock = apply_face_mix_appearance_override(d, false, false, BodySkinShade::Light);
+        assert_eq!(stock.head_ethnicity, HeadEthnicity::African);
+        assert_eq!(stock.effective_body_skin_shade(), Some(BodySkinShade::RichBrown));
+
+        // Swapped Caucasian face (even while HeadEthnicity is left on African!):
+        // head_ethnicity MUST become Default (face never distorted) and body shade MUST become Light.
+        let cal = apply_face_mix_appearance_override(d, true, false, BodySkinShade::Light);
+        assert_eq!(cal.head_ethnicity, HeadEthnicity::Default);
+        assert_eq!(cal.effective_body_skin_shade(), Some(BodySkinShade::Light));
+
+        // Swapped face with no shade override (e.g. same character's own body worn):
+        // head_ethnicity MUST become Default and African shade MUST NOT leak onto the body.
+        let same_body =
+            apply_face_mix_appearance_override(d, true, false, BodySkinShade::MatchEthnicity);
+        assert_eq!(same_body.head_ethnicity, HeadEthnicity::Default);
+        assert_eq!(same_body.effective_body_skin_shade(), None);
+
+        // Swapped face + explicit manual BodySkinShade override after picking the face:
+        // head_ethnicity STILL stays Default (face never distorted), while manual shade wins.
+        let mut manual = d;
+        manual.body_skin_shade = BodySkinShade::DeepEbony;
+        let after_manual =
+            apply_face_mix_appearance_override(manual, true, true, BodySkinShade::Light);
+        assert_eq!(after_manual.head_ethnicity, HeadEthnicity::Default);
+        assert_eq!(after_manual.effective_body_skin_shade(), Some(BodySkinShade::DeepEbony));
+    }
+
+    #[test]
     fn male_tanlines_use_verified_male_overlays_never_female_bikini() {
         let mut out = [(0u32, 0i32); 12];
         let female_only_tops = [OV_TAN_BIKINI_UP, OV_TAN_HALTER_UP, OV_TAN_CROP_UP, OV_TAN_SUNBURN_UP, 0x9FF7_9141];
@@ -4812,5 +5240,62 @@ mod tests {
         assert_eq!(target_armpit_matmap_hash(ArmpitHairStyle::Thick), MATMAP_FULL_THICK);
         assert_eq!(target_pubic_matmap_hash(PubicHairStyle::Natural), MATMAP_SHORT_LOWGLOSS);
         assert_eq!(target_pubic_matmap_hash(PubicHairStyle::FullBush), MATMAP_FUR_THICK_LOWGLOSS);
+    }
+
+    #[test]
+    fn swapped_face_mode4_header_shift_and_delta_math() {
+        // Case 1: 0 existing Mode 4 entries, Mode 7 at 0x28 (high 16 bits of hdr[8]).
+        let mut hdr = [
+            0x0000_0000,
+            0x0000_0000,
+            0x0000_0028,
+            0x0020_0028,          // Mode 4: off=0x28, stride=0x20, cnt=0
+            0x005C_0028,          // Mode 5: off=0x28, cnt=0
+            0x0040_0028,          // Mode 6: off=0x28, cnt=0
+            0x0044_0028,          // Mode 8a: off=0x28, cnt=0
+            0x0030_0028,          // Mode 8b: off=0x28, cnt=0
+            (0x0028 << 16) | 1,   // Mode 7: flag=1 (low 16), off=0x28 (high 16)
+            0x0038_0058,          // Mode 9: off=0x58 (after 0x30 Mode 7), cnt=0
+        ];
+        let new_sz = shift_overlay_hdr_for_extra_mode4(&mut hdr, 0x58).expect("shift cnt=0");
+        assert_eq!(new_sz, 0x78);
+        assert_eq!(hdr[3], 0x1020_0028); // cnt=1, stride=0x20, off=0x28
+        assert_eq!(hdr[4], 0x005C_0048);
+        assert_eq!(hdr[5], 0x0040_0048);
+        assert_eq!(hdr[6], 0x0044_0048);
+        assert_eq!(hdr[7], 0x0030_0048);
+        assert_eq!(hdr[8], (0x0048 << 16) | 1);
+        assert_eq!(hdr[9], 0x0038_0078);
+
+        // Case 2: 2 existing Mode 4 entries (e.g. tanlines) -> cnt becomes 3.
+        hdr[3] = 0x2020_0028;
+        let new_sz2 = shift_overlay_hdr_for_extra_mode4(&mut hdr, 0xB8).expect("shift cnt=2");
+        assert_eq!(new_sz2, 0xD8);
+        assert_eq!(hdr[3] >> 28, 3);
+        assert_eq!(hdr[3] & 0xFFFF, 0x28);
+
+        // Guard: cnt=15 (max 4-bit) or total_size > 0xFFFF - 32 must refuse cleanly.
+        let mut full = hdr;
+        full[3] = 0xF020_0028;
+        assert_eq!(shift_overlay_hdr_for_extra_mode4(&mut full, 0x200), None);
+        assert_eq!(shift_overlay_hdr_for_extra_mode4(&mut hdr, 0xFFF0), None);
+
+        // Delta math: lightening (Dre'Quan -> Fair) and darkening (Fair -> Deep Ebony)
+        let lighten = compute_swapped_face_mode4_delta([0.431, 1.000, 0.100], [0.080, 0.000, 0.130])
+            .expect("lighten");
+        assert!((lighten[0] - (-0.351)).abs() < 1e-4);
+        assert!((lighten[1] - (-1.000)).abs() < 1e-4);
+        assert!((lighten[2] - 0.030).abs() < 1e-4);
+
+        let darken = compute_swapped_face_mode4_delta([0.080, 0.000, 0.130], [0.431, 1.000, 0.100])
+            .expect("darken");
+        assert!((darken[0] - 0.351).abs() < 1e-4);
+        assert!((darken[1] - 1.000).abs() < 1e-4);
+
+        // Identical chromophores return None (no wasted Mode 4 record).
+        assert_eq!(
+            compute_swapped_face_mode4_delta([0.431, 1.000, 0.100], [0.433, 0.998, 0.101]),
+            None
+        );
     }
 }

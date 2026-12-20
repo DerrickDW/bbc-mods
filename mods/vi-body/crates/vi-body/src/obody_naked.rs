@@ -153,7 +153,6 @@ pub fn resolve_female_nude_profile(
 
 struct NakedNpcEntry {
     ped: usize,
-    handle: u32,
     story_slot: Option<CharacterSlot>,
     profile: FemaleNudeProfile,
     pre_strip_worn: Vec<WornPiece>,
@@ -525,7 +524,8 @@ pub(crate) fn build_restore_steps(
         }
     }
     for orig in pre_strip_worn {
-        if !cur.iter().any(|c| c.item == orig.item) {
+        if !cur.iter().any(|c| c.item == orig.item
+            && (orig.variant == 0 || c.variant == 0 || c.variant == orig.variant)) {
             steps.push(Step {
                 item: orig.item,
                 variant: if orig.variant != 0 {
@@ -540,59 +540,78 @@ pub(crate) fn build_restore_steps(
     steps
 }
 
-/// Toggles OBody Naked mode (`OFF` <-> `ON`) on the targeted female ped.
-/// Returns `Ok(true)` if now naked, `Ok(false)` if clothes were restored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToggleResult {
+    Applied,
+    Restoring,
+    Restored,
+}
+
+pub fn restore_label(ped: usize, handle: u32) -> Option<&'static str> {
+    let q = pending_restores().lock().unwrap_or_else(|e| e.into_inner());
+    q.iter().find(|r| (r.ped, r.handle) == (ped, handle)).map(|r| {
+        if r.retries_left == 0 { "Retry restore" } else { "Restoring..." }
+    })
+}
+
+impl PendingRestore {
+    fn reschedule(&mut self, now_ms: u64) {
+        self.retries_left = self.retries_left.saturating_sub(1);
+        self.next_retry_ms = now_ms.saturating_add(250);
+    }
+
+    // The composer accepts work asynchronously. Only a later snapshot
+    // showing all pieces in place confirms that the outfit was restored.
+    fn try_restore(&self) -> bool {
+        let cur = wardrobe_naked::worn_pieces(self.ped);
+        if cur.is_empty() { return false; }
+        let steps = build_restore_steps(&cur, &self.pre_strip_worn, &self.added_nude_items);
+        if steps.is_empty() { return true; }
+        // Reserve the final poll for verification of the last submission.
+        if self.retries_left > 1 {
+            let _ = wardrobe_naked::apply_pieces_locked(self.ped, &steps);
+        }
+        false
+    }
+}
+
 pub fn toggle_naked_for_ped(
     ped: usize,
     handle: u32,
     story_slot: Option<CharacterSlot>,
     now_ms: u64,
-) -> Result<bool, &'static str> {
+) -> Result<ToggleResult, &'static str> {
     if !rva::is_ped_handle_live(ped, handle) {
         return Err("target ped is no longer live");
     }
     let key = (ped, handle);
-
-    // 1. If currently stripped by OBody -> toggle OFF and restore saved clothes!
-    let existing = naked_map().lock().ok().and_then(|mut m| m.remove(&key));
+    {
+        let mut q = pending_restores().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(r) = q.iter_mut().find(|r| (r.ped, r.handle) == key) {
+            if r.retries_left == 0 {
+                r.retries_left = 8;
+                r.next_retry_ms = now_ms;
+            }
+            return Ok(ToggleResult::Restoring);
+        }
+    }
+    let existing = naked_map().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
     if let Some(entry) = existing {
         sync_has_locked_flag();
-        let cur = wardrobe_naked::worn_pieces(ped);
-        let steps = build_restore_steps(&cur, &entry.pre_strip_worn, &entry.added_nude_items);
-        let res = wardrobe_naked::apply_pieces_locked(ped, &steps);
-        match res {
-            Ok(()) => {
-                tracing::info!(
-                    "vi_body [obody/naked]: restored outfit on ped={ped:#x} ({} steps)",
-                    steps.len()
-                );
-            }
-            Err(code) => {
-                tracing::info!(
-                    "vi_body [obody/naked]: restore deferred (err={code}) on ped={ped:#x}, queuing retry"
-                );
-                if let Ok(mut q) = pending_restores().lock() {
-                    q.push(PendingRestore {
-                        ped,
-                        handle,
-                        pre_strip_worn: entry.pre_strip_worn,
-                        added_nude_items: entry.added_nude_items,
-                        retries_left: 8,
-                        next_retry_ms: now_ms.saturating_add(180),
-                    });
-                }
-            }
+        let r = PendingRestore {
+            ped, handle, pre_strip_worn: entry.pre_strip_worn, added_nude_items: entry.added_nude_items,
+            retries_left: 8, next_retry_ms: now_ms.saturating_add(250),
+        };
+        if r.try_restore() {
+            return Ok(ToggleResult::Restored);
         }
-        return Ok(false);
-    }
-
-    // Remove any pending restore for this ped before re-stripping.
-    if let Ok(mut q) = pending_restores().lock() {
-        q.retain(|r| !(r.ped == ped && r.handle == handle));
+        pending_restores().lock().unwrap_or_else(|e| e.into_inner()).push(r);
+        return Ok(ToggleResult::Restoring);
     }
 
     // 2. Toggle ON -> snapshot worn clothes, detect skin-tone profile, preload if needed, strip!
     let pre_strip_worn = wardrobe_naked::worn_pieces(ped);
+    if pre_strip_worn.is_empty() { return Err("outfit not available yet"); }
     let profile = resolve_female_nude_profile(story_slot, &pre_strip_worn);
     let (steps, added_nude_items, waiting_for_stream) =
         build_strip_steps_for_profile(&pre_strip_worn, story_slot, profile, &pre_strip_worn);
@@ -610,7 +629,6 @@ pub fn toggle_naked_for_ped(
             key,
             NakedNpcEntry {
                 ped,
-                handle,
                 story_slot,
                 profile,
                 pre_strip_worn,
@@ -629,14 +647,14 @@ pub fn toggle_naked_for_ped(
         steps.len(),
         waiting_for_stream
     );
-    Ok(true)
+    Ok(ToggleResult::Applied)
 }
 
 /// Called every script-thread tick from `obody_ui::tick`:
 /// - Cleans up despawned peds so no stale `APPLY_OUTFIT` guard ever lingers.
 /// - Retries deferred nude-pack anatomy upgrades once streamed in (`item_def_exists`).
 /// - Retries deferred outfit restores if the composer was temporarily busy.
-pub fn tick(now_ms: u64) {
+pub fn tick(now_ms: u64) -> bool {
     // 1. Prune despawned peds and collect due strip/stream-upgrade retries.
     let mut strip_work: Vec<(usize, u32)> = Vec::new();
     let mut pruned = false;
@@ -694,14 +712,12 @@ pub fn tick(now_ms: u64) {
 
     // 2. Process any deferred outfit restore retries.
     let due_restores = {
-        let Ok(mut q) = pending_restores().lock() else {
-            return;
-        };
-        q.retain(|r| r.retries_left > 0 && rva::is_ped_handle_live(r.ped, r.handle));
+        let mut q = pending_restores().lock().unwrap_or_else(|e| e.into_inner());
+        q.retain(|r| rva::is_ped_handle_live(r.ped, r.handle));
         let mut ready = Vec::new();
         let mut i = 0;
         while i < q.len() {
-            if now_ms >= q[i].next_retry_ms {
+            if q[i].retries_left > 0 && now_ms >= q[i].next_retry_ms {
                 ready.push(q.swap_remove(i));
             } else {
                 i += 1;
@@ -710,22 +726,50 @@ pub fn tick(now_ms: u64) {
         ready
     };
 
+    let mut changed = false;
     for mut r in due_restores {
-        let cur = wardrobe_naked::worn_pieces(r.ped);
-        let steps = build_restore_steps(&cur, &r.pre_strip_worn, &r.added_nude_items);
-        if wardrobe_naked::apply_pieces_locked(r.ped, &steps).is_err() && r.retries_left > 1 {
-            r.retries_left -= 1;
-            r.next_retry_ms = now_ms.saturating_add(200);
-            if let Ok(mut q) = pending_restores().lock() {
-                q.push(r);
-            }
+        if r.try_restore() {
+            changed = true;
+            continue;
         }
+        r.reschedule(now_ms);
+        if r.retries_left == 0 {
+            tracing::warn!("vi_body [obody]: restore not confirmed, retaining original outfit for retry");
+            changed = true;
+        }
+        pending_restores().lock().unwrap_or_else(|e| e.into_inner()).push(r);
     }
+    changed
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exhausted_restore_stays_recoverable() {
+        let mut r = PendingRestore {
+            ped: 1, handle: 12, pre_strip_worn: vec![WornPiece { item: 42, slot: 5, variant: 9 }],
+            added_nude_items: vec![3], retries_left: 1, next_retry_ms: 0,
+        };
+        r.reschedule(50);
+        assert_eq!(r.retries_left, 0);
+        pending_restores().lock().unwrap().push(r);
+        assert_eq!(restore_label(1,12), Some("Retry restore"));
+        assert_eq!(restore_label(1,13), None);
+        assert_eq!(pending_restores().lock().unwrap().pop().unwrap().pre_strip_worn[0].item,42);
+    }
+
+    #[test]
+    fn restoration_waits_for_the_original_swatch() {
+        let want = WornPiece { item: 5, slot: 2, variant: 4 };
+        let cur = WornPiece { variant: 9, ..want };
+        let steps = build_restore_steps(&[cur], &[want], &[]);
+        assert_eq!(steps.len(), 1);
+        assert!(steps[0].add);
+        assert_eq!(steps[0].variant, 4);
+        assert!(build_restore_steps(&[want], &[want], &[]).is_empty());
+    }
 
     #[test]
     fn resolves_story_and_ambient_skin_tone_profiles() {
