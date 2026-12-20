@@ -94,9 +94,9 @@ static START_INSTANT: OnceLock<Instant> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static AUTO_UNDRESS: AtomicBool = AtomicBool::new(true);
 static SCENE_TOASTS: AtomicBool = AtomicBool::new(true);
-const HAPTICS_NAMES: &[&str] = &["Off", "Subtle", "Medium", "Strong"];
+const HAPTICS_NAMES: &[&str] = &["关", "微弱", "中", "强"];
 const HAPTICS_GAINS: &[f32] = &[0.0, 0.55, 0.90, 1.30];
-const RUMBLE_NAMES: &[&str] = &["Off", "Low", "Medium", "High"];
+const RUMBLE_NAMES: &[&str] = &["关", "低", "中", "高"];
 const RUMBLE_SCALES: &[f32] = &[0.0, 0.32, 0.62, 1.00];
 static DS_HAPTICS_CHOICE: AtomicUsize = AtomicUsize::new(2);
 static PELVIS_IMPACT: Mutex<haptics::PelvisImpactTracker> =
@@ -1863,7 +1863,7 @@ fn tick_frame() {
         }
         PendingExitStep::Armed { exit_at_ms } => {
             PENDING_USER_EXIT_AT_MS.store(exit_at_ms, Ordering::Release);
-            scene_toast("INTIMACY", "Ending scene...", 0.6);
+            scene_toast("亲密", "正在结束场景…", 0.6);
             tracing::info!(
                 "intimacy: user exit requested -> ending scene in {USER_EXIT_DELAY_MS}ms"
             );
@@ -2289,13 +2289,13 @@ fn register_switches() {
         set: strip_club::set_enabled,
     });
     register_choice(Choice {
-        group: "Intimacy",
+        group: "亲密",
         key: "intimacy.lucia_fappages_mode",
-        label: "Lucia Fappages Mode",
-        help: "Choose whether Lucia's Fappages app lists her as an escort/dancer taking paying apartment incall clients (earn cash + 3D tips) or hires male escorts (pay cash).",
+        label: "Lucia Fappages 模式",
+        help: "选择 Lucia 的 Fappages 应用是把她列为陪侍 / 舞者来接待付费的公寓上门客户（赚取现金 + 3D 小费），还是雇佣男陪侍（支付现金）。",
         values: || vec![
-            "Take Paying Clients (Earn Cash)".to_owned(),
-            "Hire Male Escorts (Pay Cash)".to_owned(),
+            "接待付费客户（赚取现金）".to_owned(),
+            "雇佣男陪侍（支付现金）".to_owned(),
         ],
         get: fappages::lucia_fappages_mode_choice,
         set: fappages::set_lucia_fappages_mode_choice,

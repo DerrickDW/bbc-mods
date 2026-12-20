@@ -119,13 +119,15 @@ def esc(s):
         else: out.append(ch)
     return '"' + ''.join(out) + '"'
 
-files = subprocess.run(['git', 'diff', '--name-only'], capture_output=True, text=True, encoding='utf-8').stdout.split()
+import os
+BASE = os.environ.get('GENLANG_BASE', 'HEAD')
+files = subprocess.run(['git', 'diff', '--name-only', BASE], capture_output=True, text=True, encoding='utf-8').stdout.split()
 cnt = collections.Counter()
 all_new_zh = {}
 for f in files:
     if not f.endswith('.rs'):
         continue
-    old = subprocess.run(['git', 'show', 'HEAD:' + f], capture_output=True, text=True, encoding='utf-8', errors='ignore').stdout
+    old = subprocess.run(['git', 'show', BASE + ':' + f], capture_output=True, text=True, encoding='utf-8', errors='ignore').stdout
     new = open(f, encoding='utf-8', errors='ignore').read()
     a = scan_literals(old)
     b = scan_literals(new)

@@ -2126,8 +2126,8 @@ pub fn request_start_client_floor_dance() -> bool {
     sync_tid0_work_atomic(&st);
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
     undress::request_toast(
-        "PRIVATE DANCE SHOW",
-        "Dancing for your client! [Y/E] Next Dance, [X/G] Strip, [B] Finish & Collect Cash",
+        "私人舞蹈秀",
+        "正在为你的客户跳舞！[Y/E] 下一个舞蹈，[X/G] 脱衣，[B] 结束并收钱",
         4.0,
     );
     tracing::info!("intimacy[dance]: started Private Floor/Twerk Show for paying incall client");
@@ -3533,25 +3533,25 @@ fn compute_desired_prompts(
         }
         return match st.dance_mode {
             DanceMode::Pole { .. } => (
-                Some("Next Pole Move"),
+                Some("下一个钢管动作"),
                 Some(match st.solo_outfit {
-                    SoloOutfitStage::Clothed => "Strip Top",
-                    SoloOutfitStage::TopOff => "Strip Naked",
-                    SoloOutfitStage::FullNude => "Put Outfit Back On",
+                    SoloOutfitStage::Clothed => "脱掉上衣",
+                    SoloOutfitStage::TopOff => "脱光",
+                    SoloOutfitStage::FullNude => "穿回服装",
                 }),
-                Some("Stop Dancing"),
+                Some("停止跳舞"),
             ),
             DanceMode::StreetTwerk => (
-                Some("Next Dance Style"),
+                Some("下一个电臀舞风格"),
                 Some(match st.solo_outfit {
-                    SoloOutfitStage::Clothed => "Strip Top",
-                    SoloOutfitStage::TopOff => "Strip Naked",
-                    SoloOutfitStage::FullNude => "Put Outfit Back On",
+                    SoloOutfitStage::Clothed => "脱掉上衣",
+                    SoloOutfitStage::TopOff => "脱光",
+                    SoloOutfitStage::FullNude => "穿回服装",
                 }),
-                Some("Finish Show"),
+                Some("结束表演"),
             ),
             DanceMode::None if in_veh.is_none() && st.nearby_pole.is_some() => {
-                (Some("Dance on Pole for Client"), None, None)
+                (Some("为客户跳钢管舞"), None, None)
             }
             _ => (None, None, None),
         };

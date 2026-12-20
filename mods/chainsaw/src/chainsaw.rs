@@ -200,7 +200,7 @@ fn poll_direct_pad_and_mouse(now: u64) -> (bool, f32, f32) {
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 pub static AUTO_GRANT: AtomicBool = AtomicBool::new(true);
 pub static GORE_VFX_ON: AtomicBool = AtomicBool::new(true);
-pub const RUMBLE_NAMES: &[&str] = &["Off", "Low", "Medium", "High"];
+pub const RUMBLE_NAMES: &[&str] = &["关", "低", "中", "高"];
 const RUMBLE_SCALES: &[f32] = &[0.0, 0.32, 0.62, 1.00];
 pub static RUMBLE_CHOICE: AtomicUsize = AtomicUsize::new(1); // 0=Off, 1=Low (default), 2=Medium, 3=High
 pub static DS_HAPTICS_CHOICE: AtomicUsize = AtomicUsize::new(2); // 0=Off, 1=Low, 2=Medium, 3=High

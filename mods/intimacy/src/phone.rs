@@ -474,12 +474,12 @@ fn active_partner_info(slot_idx: i32) -> Option<ActivePartnerInfo> {
         let ad = &crate::fappages::active_ads()[idx];
         let client_mode = crate::fappages::is_lucia_client_mode_active();
         let sent_msg = if client_mode {
-            c"Come on up to my apartment — door's unlocked. Bring cash ;)"
+            c"上楼来我的公寓吧 —— 门没锁，带现金 ;)"
         } else {
             RAW_ESCORT_JASON_MSG
         };
         let resp_again = if client_mode {
-            c"Invite him over again ;)"
+            c"再邀请他过来一次 ;)"
         } else {
             RAW_ESCORT_RESP_AGAIN
         };
@@ -849,15 +849,15 @@ pub fn open_escort_booking_chat(ad_idx: usize) {
     let rate = crate::fappages::effective_ad_rate(idx);
     let sent_msg = if client_mode {
         if near_crib {
-            c"Come on up to my apartment — door's unlocked. Bring cash ;)"
+            c"上楼来我的公寓吧 —— 门没锁，带现金 ;)"
         } else {
-            c"Meet me at my Crosstown apartment — I'm heading back now ;)"
+            c"来 Crosstown 公寓找我 —— 我这就回去 ;)"
         }
     } else {
         RAW_ESCORT_JASON_MSG
     };
     let resp_again = if client_mode {
-        c"Invite him over again ;)"
+        c"再邀请他过来一次 ;)"
     } else {
         RAW_ESCORT_RESP_AGAIN
     };
@@ -865,7 +865,7 @@ pub fn open_escort_booking_chat(ad_idx: usize) {
     bbc_mods::pause_entries::set_label(TXT_ESCORT_OPENING, Some(ad.chat_opening_cstr));
     if client_mode && crate::fappages::lucia_listing_tier() == crate::fappages::LuciaListingTier::VipHighRoller {
         if let Ok(r) = std::ffi::CString::new(format!(
-            "Accept {} (+${rate} VIP) — Come to my apartment",
+            "接受 {}（+${rate} VIP）—— 来我的公寓",
             ad.display_name
         )) {
             bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(Box::leak(r.into_boxed_c_str())));

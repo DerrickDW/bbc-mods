@@ -423,7 +423,7 @@ pub fn open_lucia_listing_modal(status_summary: &str) {
         return;
     }
     if let Ok(b) = std::ffi::CString::new(format!(
-        "Current status: {status_summary}. Choose your Fappages incall rates or pause incoming requests:"
+        "当前状态：{status_summary}。选择你的 Fappages 上门服务费率，或暂停接收客户："
     )) {
         bbc_mods::pause_entries::set_label(TXT_LUCIA_LISTING_BODY, Some(Box::leak(b.into_boxed_c_str())));
     }
@@ -451,19 +451,19 @@ pub fn open_incall_couch_modal(client_name: &str, rate_usd: u32, already_paid_ba
         bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_TITLE, Some(Box::leak(t.into_boxed_c_str())));
     }
     if let Ok(b) = std::ffi::CString::new(format!(
-        "{client_name} is ready on your couch. Give him a private lap dance or jump straight into a full VIP session:"
+        "{client_name} 已准备好坐在你的沙发上。给他一段私人膝上舞，或直接开始全套 VIP 场次："
     )) {
         bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_BODY, Some(Box::leak(b.into_boxed_c_str())));
     }
     let lap_str = if already_paid_base {
-        "Give Private Lap Dance (Bonus Show)".to_owned()
+        "提供私人膝上舞（奖励表演）".to_owned()
     } else {
-        format!("Give Private Lap Dance (+${rate_usd})")
+        format!("提供私人膝上舞（+${rate_usd}）")
     };
     let vip_str = if already_paid_base {
-        format!("Full VIP Session — VISF (+${upsell_usd} Upsell)")
+        format!("全套 VIP 场次 — VISF（+${upsell_usd} 升级）")
     } else {
-        format!("Full VIP Session — VISF (+${rate_usd})")
+        format!("全套 VIP 场次 — VISF（+${rate_usd}）")
     };
     if let Ok(l) = std::ffi::CString::new(lap_str) {
         bbc_mods::pause_entries::set_label(TXT_INCALL_COUCH_LAP, Some(Box::leak(l.into_boxed_c_str())));
@@ -498,19 +498,19 @@ pub fn open_incall_standing_modal(client_name: &str, rate_usd: u32, already_paid
         bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_TITLE, Some(Box::leak(t.into_boxed_c_str())));
     }
     if let Ok(b) = std::ffi::CString::new(format!(
-        "{client_name} is ready for a private show at your place. Twerk & strip for cash tips, or start a full VIP session:"
+        "{client_name} 已准备好来你的住处看私人表演。跳电臀舞并脱衣赚取现金小费，或开始全套 VIP 场次："
     )) {
         bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_BODY, Some(Box::leak(b.into_boxed_c_str())));
     }
     let dance_str = if already_paid_base {
-        "Private Twerk & Strip Show (+3D Tips)".to_owned()
+        "私人电臀舞与脱衣秀（+3D 小费）".to_owned()
     } else {
-        format!("Private Twerk & Strip Show (+${rate_usd} + Tips)")
+        format!("私人电臀舞与脱衣秀（+${rate_usd} + 小费）")
     };
     let vip_str = if already_paid_base {
-        format!("Full VIP Session — VISF (+${upsell_usd} Upsell)")
+        format!("全套 VIP 场次 — VISF（+${upsell_usd} 升级）")
     } else {
-        format!("Full VIP Session — VISF (+${rate_usd})")
+        format!("全套 VIP 场次 — VISF（+${rate_usd}）")
     };
     if let Ok(d) = std::ffi::CString::new(dance_str) {
         bbc_mods::pause_entries::set_label(TXT_INCALL_STAND_DANCE, Some(Box::leak(d.into_boxed_c_str())));
