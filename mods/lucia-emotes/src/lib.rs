@@ -335,7 +335,7 @@ unsafe fn pump_native_stream_locked(ped: usize, now: u64) {
         let Ok(mut g) = ACTIVE_EMOTE.lock() else {
             return;
         };
-        let ActiveEmote::Native { slot, var_idx, active_clip, pending, .. } = &mut *g else {
+        let ActiveEmote::Native { active_clip, pending, .. } = &mut *g else {
             return;
         };
         let Some(req) = pending.as_mut() else {

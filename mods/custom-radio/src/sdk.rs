@@ -221,3 +221,6 @@ pub fn log_host(msg: &str) {
         unsafe { f(msg.as_ptr(), msg.len()) };
     }
 }
+
+#[path = "../../ui_language.rs"]
+pub(crate) mod language;

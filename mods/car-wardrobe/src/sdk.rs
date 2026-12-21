@@ -91,3 +91,6 @@ pub fn bbc_log(msg: &str) {
         }
     }
 }
+
+#[path = "../../ui_language.rs"]
+pub(crate) mod language;

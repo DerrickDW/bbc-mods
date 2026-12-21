@@ -1212,10 +1212,10 @@ pub unsafe fn post_feed_toast(title: &str, body: &str, duration_secs: f32) -> bo
     if !is_valid_ptr(feed_obj) {
         return false;
     }
-    let Ok(c_title) = std::ffi::CString::new(title.replace('\0', "")) else {
+    let Ok(c_title) = std::ffi::CString::new(crate::sdk::language::tr(title).replace('\0', "")) else {
         return false;
     };
-    let Ok(c_body) = std::ffi::CString::new(body.replace('\0', "")) else {
+    let Ok(c_body) = std::ffi::CString::new(crate::sdk::language::tr(body).replace('\0', "")) else {
         return false;
     };
 

@@ -511,7 +511,7 @@ unsafe fn create_and_register_slot(
             std::ptr::write_volatile((prompt + UIPROMPT_USE_EXPLICIT_ORDER_OFF) as *mut u8, 1);
             std::ptr::write_volatile((prompt + UIPROMPT_SORT_ORDER_CACHE_OFF) as *mut i32, SORT_ORDER_UNSET);
         }
-        set_prompt_text_cstr(base, prompt, initial_label);
+        set_prompt_text_cstr(base, prompt, &bbc_mods::lang::tr(initial_label));
         set_prompt_enabled(base, prompt, false);
         register(sys, prompt);
 
@@ -630,6 +630,8 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
     }
     match text {
         Some(lbl) if !lbl.is_empty() => {
+            let shown = bbc_mods::lang::tr(lbl);
+            let lbl = shown.as_ref();
             if slot.last_text != lbl {
                 unsafe { set_prompt_text_cstr(base, slot.ptr, lbl) };
                 slot.last_text.clear();

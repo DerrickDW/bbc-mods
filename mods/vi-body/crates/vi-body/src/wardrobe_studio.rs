@@ -889,6 +889,7 @@ pub(crate) fn set_local_label(hash: u32, text: &str) {
     if (hash & LOCAL_TEXT_MASK) != TXT_TAB_BODY {
         return;
     }
+    let text = crate::sdk::language::tr(text);
     let slot = (hash & LOCAL_TEXT_SLOT_MASK) as usize;
     let _g = LOCAL_TEXT_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let cleaned: String = text.chars().filter(|&c| c != '\0').collect();

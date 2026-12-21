@@ -2277,8 +2277,8 @@ fn register_switches() {
     register(Switch {
         group: "Intimacy",
         key: "intimacy.strip_club_job",
-        label: "Strip Club Job (The Jack of Hearts)",
-        help: "Let Lucia/Mandy/Vicki clock in at The Jack of Hearts, perform stage pole shifts for live patron crowd tips, invite customers to native VIP lap dances, and offer VISF VIP happy endings for real Wallet cash.",
+        label: "Strip Club Job (Lucia)",
+        help: "Clock in at Jack of Hearts, Delights Cabaret or NINE1NINE. Return to Floor keeps your shift active. Clock Out ends it.",
         get: strip_club::enabled,
         set: strip_club::set_enabled,
     });
@@ -2286,7 +2286,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.club_happy_ending",
         label: "Strip Club VIP Happy Ending (Jason)",
-        help: "Hold X or G during a private dance when the offer appears. At Jack of Hearts, spend down to $250 or less. At Delights and NINE1NINE, four tips make the encore offer free.",
+        help: "Hold X or G to accept a private dance offer. At Jack of Hearts, spend down to $250. At Delights and NINE1NINE, four tips make the offer free. Reads small areas of the game HUD locally.",
         get: strip_club::patron_enabled,
         set: strip_club::set_patron_enabled,
     });

@@ -171,7 +171,7 @@ unsafe fn set_enabled(b: usize, prompt: usize, enabled: bool) {
 }
 
 unsafe fn set_text_cstr(b: usize, prompt: usize, text: &str) {
-    let Ok(cs) = CString::new(text) else { return };
+    let Ok(cs) = CString::new(crate::sdk::language::tr(text).as_ref()) else { return };
     let set_cstr: unsafe extern "win64" fn(usize, *const i8) -> u8 =
         unsafe { core::mem::transmute(b + RVA_UIPROMPT_SET_TEXT_CSTR) };
     let after: unsafe extern "win64" fn(usize, usize) =

@@ -4484,7 +4484,7 @@ pub unsafe fn create_native_blip_at_coords_locked(
             set_sprite(cblip, sprite_hash, 1);
         }
         if !label.is_empty() {
-            if let Ok(clabel) = std::ffi::CString::new(label.replace('\0', "")) {
+            if let Ok(clabel) = std::ffi::CString::new(bbc_mods::lang::tr(label).replace('\0', "")) {
                 #[repr(C, align(16))]
                 struct BlipNameBuf([u8; 0x30]);
                 let mut buf = BlipNameBuf([0u8; 0x30]);
@@ -5053,7 +5053,7 @@ pub fn set_native_objective_text(text: &str, duration_ms: u32) -> bool {
     if !is_valid_ptr(aux_ptr) {
         return false;
     }
-    let Ok(ctext) = std::ffi::CString::new(text.replace('\0', "")) else {
+    let Ok(ctext) = std::ffi::CString::new(bbc_mods::lang::tr(text).replace('\0', "")) else {
         return false;
     };
     let clamped_ms = duration_ms.clamp(3_000, 120_000);

@@ -76,6 +76,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .title { font-family: "Anton"; font-size: 22px; letter-spacing: 3px; color: #fff; text-shadow: 2px 2px 0 var(--ink); }
 .win { display: flex; height: 100%; }
 .win button { width: 52px; height: 100%; border: 0; background: transparent; font-size: 15px; color: var(--dim); }
+.win #ui-language { width: auto; padding: 0 16px; font-size: 13px; }
 .win button:hover { background: rgba(255,255,255,.1); color: #fff; }
 #win-close:hover { background: var(--red); color: #fff; }
 

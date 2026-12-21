@@ -157,10 +157,12 @@ fn set_local_text(hash: u32, text: &str) {
     if hash < TXT_BASE || (hash - TXT_BASE) as usize >= TXT_SLOT_COUNT {
         return;
     }
+    let text = sdk::language::tr(text);
     let idx = (hash - TXT_BASE) as usize;
     if let Ok(mut tbl) = TEXT_TABLE.lock() {
         let mut n = 0usize;
-        for &b in text.as_bytes().iter().take(TXT_BUF_LEN - 1) {
+        let end = text.floor_char_boundary(TXT_BUF_LEN - 1);
+        for &b in &text.as_bytes()[..end] {
             if b != 0 {
                 tbl.bufs[idx][n] = b;
                 n += 1;
@@ -958,7 +960,7 @@ unsafe extern "win64" fn hook_text_lookup(mgr: usize, hash: u32, flag: u32) -> *
         if TEXT_LOOKUP_LOG_COUNT.fetch_add(1, Ordering::Relaxed) < 12 {
             sdk::log("lucia_emotes[wheel]: TextLookup served TXT_TAB_EMOTES -> 'EMOTES'");
         }
-        return c"EMOTES".as_ptr();
+        return if sdk::language::mode() == 1 { c"表情动作" } else { c"EMOTES" }.as_ptr();
     }
     if hash >= TXT_BASE && hash < TXT_BASE + TXT_SLOT_COUNT as u32 {
         if let Some(p) = ptr_local_text(hash) {

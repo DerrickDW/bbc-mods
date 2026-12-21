@@ -201,3 +201,6 @@ pub fn register_choice(
     };
     unsafe { f(g.as_ptr(), k.as_ptr(), l.as_ptr(), h.as_ptr(), values, get, set) };
 }
+
+#[path = "../../ui_language.rs"]
+pub(crate) mod language;

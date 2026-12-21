@@ -145,3 +145,6 @@ pub(crate) fn preview_pins(current: &[crate::wardrobe_naked::WornPiece]) -> Vec<
     let Some(valid) = out.get(..n) else { return Vec::new() };
     valid.iter().map(|&[item, variant, add]| crate::wardrobe_naked::Step { item, variant, add: add == 1 }).collect()
 }
+
+#[path = "../../../../ui_language.rs"]
+pub(crate) mod language;

@@ -31,9 +31,15 @@ Close the game and open BBC Mod Manager with your existing VODKA or LARP folder 
 
 [See all changes in this update](PATCH-NOTES.md)
 
+## Interface language
+
+In **Mod Settings → Language**, choose **简体中文** for Simplified Chinese or **English** to use English throughout. **Default** keeps the interface in English and lets Custom Radio follow the game language. The choice is stored in `bbc-language.txt` beside `mods.ini`. In BBC Mod Manager, use **简体中文 / English** in the title bar to set the manager language separately. Text with no translation stays in English.
+
 ## VISF club shifts
 
 Lucia can clock in at Delights Cabaret and NINE1NINE as well as Jack of Hearts. At Delights, approach the cage to start a show or switch moves. At NINE1NINE, choose **Dance on Stage** and then **Return to Floor** to continue the same shift. Use **Clock Out** to finish work. VIP placement at NINE1NINE is experimental.
+
+Jason can hold **X** or **G** when a VIP offer appears. The mod reads small areas of the foreground game HUD locally to detect the cash stack or timed choice. It does not save or send those images. At Delights and NINE1NINE, a successful booking costs $150 and $500 respectively, or is free after four tips. Disable **Strip Club VIP Happy Ending (Jason)** to turn off the offers and HUD sampling.
 
 ## Partner prompts
 

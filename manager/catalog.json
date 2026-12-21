@@ -336,6 +336,20 @@
           "default_on": false
         },
         {
+          "key": "intimacy.strip_club_job",
+          "label": "Strip Club Job (Lucia)",
+          "help": "Clock in at Jack of Hearts, Delights Cabaret or NINE1NINE. Return to Floor keeps your shift active. Clock Out ends it.",
+          "needs": "intimacy.enabled",
+          "default_on": true
+        },
+        {
+          "key": "intimacy.club_happy_ending",
+          "label": "Strip Club VIP Happy Ending (Jason)",
+          "help": "Hold X or G to accept a private dance offer. At Jack of Hearts, spend down to $250. At Delights and NINE1NINE, four tips make the offer free. Reads small areas of the game HUD locally.",
+          "needs": "intimacy.enabled",
+          "default_on": true
+        },
+        {
           "key": "intimacy.auto_undress",
           "label": "Auto Undress Actors (Mandy Skin-Tone Body)",
           "help": "Automatically strips actors for scenes, equips Mandy's skin-tone-matched vagina & nipples, and restores original outfits on exit.",

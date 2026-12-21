@@ -917,6 +917,8 @@ fn dyn_labels() -> &'static std::sync::Mutex<DynRing> {
 /// Serves a dynamic runtime UTF-8 string for `hash` (`None` removes the override). Truncates safely at UTF-8 char
 /// boundaries to fit the 255-byte slot and strips interior NUL bytes.
 pub fn set_dynamic_label(hash: u32, text: Option<&str>) {
+    let translated = text.map(crate::lang::tr);
+    let text = translated.as_deref();
     let mut d = dyn_labels().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(s) = text {
         let cleaned: String = s.chars().filter(|&c| c != '\0').collect();
@@ -966,10 +968,10 @@ unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u3
     if let Ok(l) = LABELS.try_lock()
         && let Some((_, t)) = l.iter().find(|(h, _)| *h == hash)
     {
-        return t.as_ptr();
+        return crate::lang::static_label(t).as_ptr();
     }
     if hash == HASH_MODS {
-        return c"Mod Settings".as_ptr();
+        return if crate::lang::is_zh() { c"模组设置".as_ptr() } else { c"Mod Settings".as_ptr() };
     }
     if let Some(text) = crate::native_screen::text_for(hash) {
         return text;

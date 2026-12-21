@@ -105,7 +105,7 @@ unsafe extern "win64" fn hook_localized_text_resolve(this: *mut u8, override_str
                 unsafe {
                     std::ptr::write_unaligned(
                         this.add(0x10) as *mut *const c_char,
-                        c"Chainsaw".as_ptr(),
+                        if sdk::language::mode() == 1 { c"电锯" } else { c"Chainsaw" }.as_ptr(),
                     );
                 }
                 if LOGGED_TEXT_OVERRIDES.fetch_add(1, Ordering::Relaxed) < 8 {

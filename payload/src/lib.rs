@@ -134,6 +134,59 @@ pub unsafe extern "C" fn bbc_sdk_register_choice(
     bbc_mods::switches::register_c_choice(group, key, label, help, values, get, set);
 }
 
+/// 0 = default (use game language for radio), 1 = Simplified Chinese, 2 = English.
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_ui_language() -> u8 {
+    bbc_mods::lang::mode()
+}
+
+/// Copy a translated UTF-8 label into caller-owned storage. A zero result means
+/// use the original input. A result over capacity is a size query, with no write.
+///
+/// # Safety
+/// Input must be readable for len bytes. A non-null output must be writable
+/// for capacity bytes. Input and output must not overlap.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_translate_utf8(
+    input: *const u8, len: usize, output: *mut u8, capacity: usize,
+) -> usize {
+    if input.is_null() || len == 0 || len > isize::MAX as usize || !bbc_mods::lang::is_zh() {
+        return 0;
+    }
+    let Ok(original) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(input, len) }) else {
+        return 0;
+    };
+    let text = bbc_mods::lang::tr(original);
+    unsafe { copy_translation(original, &text, output, capacity) }
+}
+
+// Same output buffer requirements as bbc_sdk_translate_utf8.
+unsafe fn copy_translation(original: &str, text: &str, output: *mut u8, capacity: usize) -> usize {
+    if text == original {
+        return 0;
+    }
+    if !output.is_null() && text.len() <= capacity {
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), output, text.len()) };
+    }
+    text.len()
+}
+
+#[test]
+fn translation_buffer_does_not_write_partial_utf8_or_overrun() {
+    let label = "模组设置";
+    let n = label.len();
+    let mut buf = vec![0xffu8; n + 1];
+    unsafe {
+        assert_eq!(copy_translation("Mods", "Mods", buf.as_mut_ptr(), n), 0);
+        assert_eq!(copy_translation("Mods", label, std::ptr::null_mut(), 0), n);
+        assert_eq!(copy_translation("Mods", label, buf.as_mut_ptr(), n - 1), n);
+        assert!(buf.iter().all(|&b| b == 0xff));
+        assert_eq!(copy_translation("Mods", label, buf.as_mut_ptr(), n), n);
+    }
+    assert_eq!(&buf[..n], label.as_bytes());
+    assert_eq!(buf[n], 0xff);
+}
+
 /// Logs an info line from a plugin DLL into `logs/bbc-mods.log`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bbc_sdk_log(utf8_ptr: *const u8, utf8_len: usize) {

@@ -319,3 +319,6 @@ pub fn safe_read<T: Copy>(addr: usize) -> Option<T> {
         None
     }
 }
+
+#[path = "../../ui_language.rs"]
+pub(crate) mod language;
