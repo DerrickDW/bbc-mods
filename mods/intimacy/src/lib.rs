@@ -20,6 +20,10 @@ mod audio;
 mod bootycall;
 mod camera;
 mod dualsense;
+mod climax;
+mod mesh_contact;
+mod live_mesh;
+pub use live_mesh::receive_drawable;
 mod escort;
 mod face;
 mod fappages;
@@ -34,6 +38,7 @@ mod mandy_sink;
 mod math;
 mod mouse;
 mod native_ui;
+mod ocum_d3d12;
 mod pack;
 mod pester;
 mod phone;
@@ -147,6 +152,7 @@ fn mute_dualsense_outputs() {
     dualsense::update_triggers(rva::base(), dualsense::IntimacyTriggerState::Off);
 }
 static PACKS: OnceLock<Mutex<Vec<AnimPack>>> = OnceLock::new();
+static CLIMAX_PACK: OnceLock<Option<AnimPack>> = OnceLock::new();
 static SELECTED_PACK: AtomicUsize = AtomicUsize::new(0);
 static SELECTED_STAGE: AtomicUsize = AtomicUsize::new(0);
 /// Which keybind block the Intimacy pause menu is showing.
@@ -297,6 +303,7 @@ struct SceneSession {
     anchor_yaw: f32,
     pack_idx: usize,
     stage_idx: usize,
+    climax_clip_active: bool,
     speed: f32,
     strip_level: StripLevel,
 }
@@ -316,6 +323,7 @@ static SESSION: Mutex<SceneSession> = Mutex::new(SceneSession {
     anchor_yaw: 0.0,
     pack_idx: 0,
     stage_idx: 0,
+    climax_clip_active: false,
     speed: 1.0,
     strip_level: StripLevel::None,
 });
@@ -604,6 +612,10 @@ fn game_is_foreground() -> bool {
 
 fn packs() -> &'static Mutex<Vec<AnimPack>> {
     PACKS.get_or_init(|| Mutex::new(pack::load_all_packs()))
+}
+
+fn climax_pack() -> Option<&'static AnimPack> {
+    CLIMAX_PACK.get_or_init(pack::load_climax_pack).as_ref()
 }
 
 /// Returns true if `pack` belongs to the active anchor filter.
@@ -928,6 +940,7 @@ fn start_scene(
             anchor_yaw,
             pack_idx,
             stage_idx: 0,
+            climax_clip_active: false,
             speed,
             strip_level: applied_strip,
         };
@@ -939,6 +952,7 @@ fn start_scene(
     trigger_pad_rumble_fallback(130, 110.0);
     audio::start_scene_audio(actor0, actor1, &stage_id, &stage_label, oral_mouth_open, oral_role, speed, now);
     face::start_scene(&stage_id, &stage_label, oral_mouth_open, oral_role, speed, now);
+    climax::on_scene_start(contact_mode, oral_role, &stage_id, &stage_label, now);
     DIAG_FOLLOWUP_AT_MS.store(now + 4500, Ordering::Relaxed);
     let outfit_tag = if bikini_mode {
         " [Bikini]"
@@ -977,7 +991,7 @@ fn start_scene(
     };
     scene_toast(
         "INTIMACY",
-        &format!("{anchor_tag}{pack_tag}{stage_label}{outfit_tag} [1/{stage_total}] | [/]: stage | \\/Ins (L1/LB+X/A): pack | L1/LB+Circle/B: exit"),
+        &format!("{anchor_tag}{pack_tag}{stage_label}{outfit_tag} [1/{stage_total}] | C: climax | [/]: stage | \\/Ins (L1/LB+X/A): pack | L1/LB+Circle/B: exit"),
         6.0,
     );
     tracing::info!(
@@ -1139,6 +1153,7 @@ fn switch_stage(delta: isize, whole_pack: bool) {
         if let Ok(mut s) = SESSION.lock() {
             s.pack_idx = new_pack_idx;
             s.stage_idx = new_idx;
+            s.climax_clip_active = false;
             s.speed = speed;
             if !bikini_mode && AUTO_UNDRESS.load(Ordering::Relaxed) && effective_strip != StripLevel::None {
                 s.strip_level = effective_strip;
@@ -1157,6 +1172,7 @@ fn switch_stage(delta: isize, whole_pack: bool) {
         trigger_pad_rumble_fallback(75, 95.0);
         audio::update_stage(&stage_id, &label, oral_mouth_open, oral_role, speed, now);
         face::update_stage(&stage_id, &label, oral_mouth_open, oral_role, speed, now);
+        climax::on_stage_change(contact_mode, oral_role, &stage_id, &label, now);
         if crossed_pack {
             tracing::info!(
                 "intimacy: seamlessly advanced to pack #{new_pack_idx} '{pack_name}' ({pack_pos}/{pack_total}) stage #{new_idx} '{label}' (speed={speed:.2}x, mouth_open={oral_mouth_open:.2}, oral_role={oral_role:?})"
@@ -1166,6 +1182,166 @@ fn switch_stage(delta: isize, whole_pack: bool) {
                 "intimacy: switched to stage #{new_idx} '{label}' (speed={speed:.2}x, mouth_open={oral_mouth_open:.2}, oral_role={oral_role:?})"
             );
         }
+    }
+}
+
+/// Smoothly blends the active couple into the best position-matched authored Skyrim OStim
+/// climax `.panim` animation from `mods/intimacy/climax/` (skipping constrained car cabins).
+fn activate_climax_body_clip(now: u64) {
+    let Some(cpack) = climax_pack() else { return };
+    let (actor0, actor1, anchor, anchor_yaw, pack_idx, stage_idx, speed, anchor_filter, car_constraint) = {
+        let Ok(s) = SESSION.lock() else { return };
+        if !s.active {
+            return;
+        }
+        (
+            s.actor0,
+            s.actor1,
+            s.anchor,
+            s.anchor_yaw,
+            s.pack_idx,
+            s.stage_idx,
+            s.speed,
+            s.anchor_filter,
+            s.car_constraint,
+        )
+    };
+    let (key, stage_id, stage_label, contact_mode, oral_role, open, bend, depth) = {
+        let Ok(guard) = packs().lock() else { return };
+        let Some(pack) = guard.get(pack_idx) else { return };
+        let Some(st) = pack.stages.get(stage_idx) else { return };
+        (
+            format!("{}__{}", pack.id, st.id), st.id.clone(), st.label.clone(),
+            st.contact_mode, st.oral_role, st.oral_mouth_open, st.penis_bend_deg, st.depth_limit_m,
+        )
+    };
+    let Some(default_id) = climax::select_climax_clip_id(
+        anchor_filter, contact_mode, oral_role, &stage_id, &stage_label,
+    ) else { return };
+    let cst = if let Some(exact) = cpack.stages.iter().find(|st| st.id == key) {
+        exact
+    } else {
+        tracing::warn!("intimacy[climax]: no matched clip for {key}, using legacy {default_id}");
+        let Some(legacy) = cpack.stages.iter().find(|st| st.id == default_id) else { return };
+        legacy
+    };
+    if cst.clip.actors.len() != 2 || cst.clip.frame_count < 2 || cst.clip.fps <= 0.0 {
+        tracing::warn!("intimacy[climax]: rejected invalid clip {}", cst.id);
+        return;
+    }
+    let (live_anchor, live_yaw) = skeleton::current_scene_anchor().unwrap_or((anchor, anchor_yaw));
+    if skeleton::set_stage(
+        live_anchor,
+        live_yaw,
+        [actor0, actor1],
+        cst.clip.fps,
+        cst.clip.frame_count,
+        false,
+        &cst.clip.actors,
+        bend,
+        open,
+        oral_role,
+        contact_mode,
+        depth,
+        car_constraint,
+        true,
+    ) {
+        if let Ok(mut s) = SESSION.lock() {
+            if s.active {
+                s.climax_clip_active = true;
+            }
+        }
+        if let Some((ped0, pos0, yaw0)) = skeleton::actor_world_transform(0) {
+            undress::update_locked_target(ped0, pos0, yaw0);
+        }
+        if let Some((ped1, pos1, yaw1)) = skeleton::actor_world_transform(1) {
+            undress::update_locked_target(ped1, pos1, yaw1);
+        }
+        face::update_stage(&cst.id, &cst.label, open, oral_role, speed, now);
+        tracing::info!(
+            "intimacy[climax]: started one-shot clip '{}' ({:.1}s, contact={:?}, oral={:?})",
+            cst.id,
+            cst.clip.duration,
+            contact_mode,
+            oral_role
+        );
+    }
+}
+
+/// Smoothly blends the couple back into their previous looping stage once the authored climax clip finishes.
+fn restore_stage_after_climax(now: u64) {
+    let (actor0, actor1, anchor, anchor_yaw, pack_idx, stage_idx, speed, car_constraint) = {
+        let Ok(mut s) = SESSION.lock() else { return };
+        if !s.active || !s.climax_clip_active {
+            return;
+        }
+        s.climax_clip_active = false;
+        (
+            s.actor0,
+            s.actor1,
+            s.anchor,
+            s.anchor_yaw,
+            s.pack_idx,
+            s.stage_idx,
+            s.speed,
+            s.car_constraint,
+        )
+    };
+    let (
+        stage_id,
+        label,
+        fps,
+        fc,
+        looping,
+        penis_bend_deg,
+        oral_mouth_open,
+        oral_role,
+        contact_mode,
+        depth_limit_m,
+        clips,
+    ) = {
+        let Ok(guard) = packs().lock() else { return };
+        let Some(st) = guard.get(pack_idx).and_then(|p| p.stages.get(stage_idx)) else { return };
+        (
+            st.id.clone(),
+            st.label.clone(),
+            st.clip.fps,
+            st.clip.frame_count,
+            st.clip.looping,
+            st.penis_bend_deg,
+            st.oral_mouth_open,
+            st.oral_role,
+            st.contact_mode,
+            st.depth_limit_m,
+            st.clip.actors.clone(),
+        )
+    };
+    let (live_anchor, live_yaw) = skeleton::current_scene_anchor().unwrap_or((anchor, anchor_yaw));
+    if skeleton::set_stage(
+        live_anchor,
+        live_yaw,
+        [actor0, actor1],
+        fps,
+        fc,
+        looping,
+        &clips,
+        penis_bend_deg,
+        oral_mouth_open,
+        oral_role,
+        contact_mode,
+        depth_limit_m,
+        car_constraint,
+        true,
+    ) {
+        if let Some((ped0, pos0, yaw0)) = skeleton::actor_world_transform(0) {
+            undress::update_locked_target(ped0, pos0, yaw0);
+        }
+        if let Some((ped1, pos1, yaw1)) = skeleton::actor_world_transform(1) {
+            undress::update_locked_target(ped1, pos1, yaw1);
+        }
+        audio::update_stage(&stage_id, &label, oral_mouth_open, oral_role, speed, now);
+        face::update_stage(&stage_id, &label, oral_mouth_open, oral_role, speed, now);
+        tracing::info!("intimacy[climax]: smoothly returned to stage '{label}' after climax");
     }
 }
 
@@ -1183,6 +1359,7 @@ fn stop_scene(reason: &str) {
         let p0 = s.actor0;
         let p1 = s.actor1;
         s.active = false;
+        s.climax_clip_active = false;
         s.from_mandy_sink = false;
         s.bikini_mode = false;
         s.anchor_filter = None;
@@ -1198,6 +1375,7 @@ fn stop_scene(reason: &str) {
     USER_SPEED.store(0, Ordering::Relaxed);
     skeleton::clear();
     face::clear();
+    climax::on_scene_stop();
     audio::request_stop_scene_audio();
     camera::set_scene(false, Vec3::ZERO, 0.0, 0, 0);
     // Queue clothing restoration BEFORE unlocking so `request_unlock_all` sees pending restore
@@ -1328,9 +1506,9 @@ fn tick_frame() {
     pester::tick();
 
     // Validate live actors while scene is running.
-    let (active, speed, actor0, actor1) = {
+    let (active, speed, actor0, actor1, clip_active) = {
         let Ok(s) = SESSION.lock() else { return };
-        (s.active, s.speed, s.actor0, s.actor1)
+        (s.active, s.speed, s.actor0, s.actor1, s.climax_clip_active)
     };
     if active {
         if !is_ped_live(actor0) || !is_ped_live(actor1) {
@@ -1340,7 +1518,26 @@ fn tick_frame() {
         if RESET_FREE_MOVE.swap(false, Ordering::AcqRel) {
             apply_scene_nudge(Vec3::ZERO, 0.0, true, true);
         }
-        skeleton::advance_clock(dt, speed);
+        let paused = rva::is_game_paused();
+        let clip_finished = clip_active.then(skeleton::reached_last_frame);
+        match climax::tick_main(now, paused, clip_finished) {
+            climax::ClimaxTickEvent::AutoTriggered(lbl) => {
+                activate_climax_body_clip(now);
+                scene_toast("CLIMAX", lbl, 2.5);
+            }
+            climax::ClimaxTickEvent::BodyClipFinished { end_scene } => {
+                if end_scene {
+                    stop_scene("climax complete");
+                    return;
+                }
+                restore_stage_after_climax(now);
+            }
+            climax::ClimaxTickEvent::None => {}
+        }
+        let eff_speed = (speed * climax::speed_multiplier()).clamp(0.35, 3.0);
+        if !paused {
+            skeleton::advance_clock(dt, eff_speed);
+        }
         camera::update_collision_probe();
         undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
         if skeleton::take_cabin_auto_dirty() {
@@ -1937,6 +2134,18 @@ fn tick_frame() {
         scene_toast("OUTFIT", toast_label, 2.5);
         tracing::info!("intimacy: outfit mode -> {toast_label} (level={next:?}, bikini_mode={bikini_mode})");
     }
+    let climax_kb = !kb_move_held && check_kb_scene(keybinds::Action::Climax, &mut wheel_consumed);
+    let climax_pad = pad_act_ex(keybinds::PadAction::Climax, scene_mods);
+    if climax_kb || climax_pad {
+        if !climax::enabled() {
+            scene_toast("CLIMAX", "Climax effects are OFF (enable in Mod Settings > Intimacy)", 2.5);
+        } else if SESSION.lock().is_ok_and(|s| s.climax_clip_active) {
+            // Let the current paired clip finish. Manual stage switches still cancel it.
+        } else if let Some(lbl) = climax::trigger_climax(now, if climax_pad { "gamepad" } else { "keyboard" }) {
+            activate_climax_body_clip(now);
+            scene_toast("CLIMAX", lbl, 2.5);
+        }
+    }
 
     // Drain raw mouse deltas once so orbit camera & optional `kb_move_mod` never fight over them.
     let (mdx, mdy, mwheel) = if want_mouse { mouse::take_deltas() } else { (0, 0, 0) };
@@ -2345,6 +2554,40 @@ fn register_switches() {
     });
     register(Switch {
         group: "Intimacy",
+        key: "intimacy.climax_effects",
+        label: "Ejaculate & Climax Effects",
+        help: "Enable native GTA 6 ejaculation spurts, facial/pelvic aftermath drips, rhythmic shaft pulses, climax expressions, and peak moans (trigger mid-scene with C / LB+RS).",
+        get: climax::enabled,
+        set: climax::set_enabled,
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.climax_intensity",
+        label: "Ejaculate Intensity",
+        help: "Control climax burst volume & contraction pulse count (Subtle = 4 pulses, Standard = 5 pulses, Heavy = 6 pulses).",
+        values: || climax::ClimaxIntensity::labels().iter().map(|&s| s.to_owned()).collect(),
+        get: || climax::intensity() as usize,
+        set: climax::set_intensity,
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.climax_auto",
+        label: "Auto-Climax Timer",
+        help: "Trigger climax manually anytime (C / LB+RS) or also fire automatically every 30s / 60s during active scenes.",
+        values: || climax::AutoClimaxMode::labels().iter().map(|&s| s.to_owned()).collect(),
+        get: || climax::auto_mode() as usize,
+        set: climax::set_auto_mode,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.climax_end_scene",
+        label: "End Scene After Climax",
+        help: "When OFF (default), returns smoothly to the animation loop after cumming so you can keep going or switch stages. Turn ON to end the scene automatically after climax.",
+        get: climax::end_scene_after,
+        set: climax::set_end_scene_after,
+    });
+    register(Switch {
+        group: "Intimacy",
         key: "intimacy.breast_physics",
         label: "Breast Jiggle Physics",
         help: "Real-time 3D spring-damper physics on female SEC_L/R_Full_Breast and SEC_L/R_Mid_Breast bones.",
@@ -2634,6 +2877,15 @@ fn register_switches() {
     });
     register_choice(Choice {
         group: "Intimacy",
+        key: "intimacy.pad_climax",
+        label: "Pad: Climax / Ejaculate",
+        help: "Controller combo to trigger ejaculation & climax effects mid-scene (default LB+RS, or RB+RS when swapped).",
+        values: || keybinds::pad_choice_values(keybinds::PadAction::Climax),
+        get: || keybinds::pad_choice_get(keybinds::PadAction::Climax),
+        set: |i| keybinds::pad_choice_set(keybinds::PadAction::Climax, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
         key: "intimacy.pad_next_pack",
         label: "Pad: Next Pack",
         help: "Controller combo to jump to the next animation pack mid-scene.",
@@ -2757,6 +3009,15 @@ fn register_switches() {
         values: || keybinds::choice_values(keybinds::Action::CycleOutfit),
         get: || keybinds::choice_get(keybinds::Action::CycleOutfit),
         set: |i| keybinds::choice_set(keybinds::Action::CycleOutfit, i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.key_climax",
+        label: "KB+M: Climax / Ejaculate",
+        help: "KB+M key, combo, or mouse button to trigger ejaculation & climax effects mid-scene (default C).",
+        values: || keybinds::choice_values(keybinds::Action::Climax),
+        get: || keybinds::choice_get(keybinds::Action::Climax),
+        set: |i| keybinds::choice_set(keybinds::Action::Climax, i),
     });
     register_choice(Choice {
         group: "Intimacy",
@@ -3186,6 +3447,8 @@ pub fn install(base: usize) {
     fappages::register_labels();
     pester::register_labels();
     let pack_count = packs().lock().map(|g| g.len()).unwrap_or(0);
+    let _ = climax_pack();
+    ocum_d3d12::install();
     mouse::start();
     let (pad_ok, ds_trig_ok) = dualsense::install_pad_hooks(base);
     strangers_textures::install(base);

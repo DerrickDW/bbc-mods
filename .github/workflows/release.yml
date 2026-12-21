@@ -160,6 +160,12 @@ jobs:
             --version "${{ steps.ver.outputs.version }}" `
             --out dist
 
+      - name: Test Update Mods with the final VODKA and LARP package
+        shell: pwsh
+        run: |
+          $env:BBC_RELEASE_DIR = (Resolve-Path dist).Path
+          cargo test --manifest-path manager/Cargo.toml install_packaged_visf_update -- --ignored
+
       - name: Publish GitHub Release
         shell: pwsh
         env:

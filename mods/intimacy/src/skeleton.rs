@@ -80,6 +80,8 @@ static MORPH_LIFT_Z_BITS: AtomicU32 = AtomicU32::new(0);
 static VAGINAL_ENTRY_W: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 static VAGINAL_DEEP_W: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 static VAGINAL_TARGET_VALID: AtomicBool = AtomicBool::new(false);
+// Report once per actor from the actual write path, after the entry blend.
+static FINISH_SAMPLED: [AtomicBool; 2] = [AtomicBool::new(false),AtomicBool::new(false)];
 static VAGINAL_LOCK_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
 static LAST_THRUST_IMPACT_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_THRUST_IMPACT_STRENGTH_BITS: AtomicU32 = AtomicU32::new(0);
@@ -135,6 +137,13 @@ struct PartnerBodySnapshot {
     hand: [Option<Vec3>; 2],
 }
 static PARTNER_BODY_SNAP: Mutex<[Option<PartnerBodySnapshot>; 2]> = Mutex::new([None, None]);
+
+pub(crate) fn foreground_body() -> Option<[Vec3; 3]> {
+    if !ACTOR_TORSO_VALID[0].load(Ordering::Acquire) { return None; }
+    let snap = PARTNER_BODY_SNAP.lock().ok()?[0]?;
+    Some([snap.pelvis, snap.spine3, snap.head])
+}
+
 static ARM_CLEARANCE_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
 static LEG_CLEARANCE_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
 static SURFACE_CLEARANCE_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
@@ -804,7 +813,7 @@ struct DriverState {
     frame_count: u32,
     looping: bool,
     time_secs: f32,
-    prev_time_secs: f32,
+    previous: (usize,usize,f32,bool),
     blend: f32, // 0..1 cross-fade from prev_clip -> clip
     blend_duration: f32,
     stage_penis_bend_deg: f32,
@@ -865,7 +874,7 @@ static DRIVER: Mutex<DriverState> = Mutex::new(DriverState {
     frame_count: 1,
     looping: true,
     time_secs: 0.0,
-    prev_time_secs: 0.0,
+    previous: (0,0,0.0,false),
     blend: 1.0,
     blend_duration: 0.35,
     stage_penis_bend_deg: 0.0,
@@ -1822,7 +1831,9 @@ pub fn set_stage(
     let skels = [s0, s1];
 
     let Ok(mut st) = DRIVER.lock() else { return false };
-    let prev_t = st.time_secs;
+    // Freeze the outgoing pose with its own FPS, frame count and wrap mode.
+    let (a,b,u)=frame_cursor(st.time_secs,st.fps,st.frame_count,st.looping);
+    let previous=(a,b,u,st.looping);
     let prev_blend = smoothstep(st.blend);
     let cur_oral = st.prev_oral_mouth_open + (st.oral_mouth_open - st.prev_oral_mouth_open) * prev_blend;
     let cur_lift_z = st.prev_stage_lift_z + (st.stage_lift_z - st.prev_stage_lift_z) * prev_blend;
@@ -1904,7 +1915,8 @@ pub fn set_stage(
     st.fps = fps;
     st.frame_count = frame_count.max(1);
     st.looping = looping;
-    st.prev_time_secs = prev_t;
+    for sampled in &FINISH_SAMPLED {sampled.store(false,Ordering::Relaxed);}
+    st.previous = previous;
     st.time_secs = 0.0;
     st.stage_penis_bend_deg = stage_penis_bend_deg;
     st.prev_oral_mouth_open = if crossfade { cur_oral } else { oral_mouth_open };
@@ -2095,6 +2107,13 @@ pub fn advance_clock(dt_secs: f32, speed: f32) {
         ORAL_MOUTH_OPEN_BITS.store(open.to_bits(), Ordering::Release);
         crate::face::set_anim_time(st.time_secs);
     }
+}
+
+/// Follow the same advancing clock used by frame_cursor, including speed changes,
+/// pauses and skipped ticks. A busy pose update cannot confirm completion.
+pub fn reached_last_frame() -> bool {
+    let Ok(st) = DRIVER.try_lock() else { return false };
+    st.fps > 0.0 && st.frame_count > 0 && st.time_secs * st.fps >= (st.frame_count - 1) as f32
 }
 
 /// Returns true while a stage cross-fade is interpolating actor root offsets.
@@ -2967,6 +2986,11 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
             {
                 unsafe { apply_foreplay_penis_tuck(skel, &st) };
             }
+            crate::climax::publish_male_penis_anchors(unsafe { sample_climax_source(skel, &st) });
+        }
+    } else if idx == 1 {
+        if let Ok(st) = DRIVER.lock() {
+            unsafe { publish_climax_female_anchors(skel, &st) };
         }
     }
 }
@@ -2980,8 +3004,7 @@ fn sample_resolved_bone(
     alpha: f32,
     looping: bool,
     blend: f32,
-    prev_time_secs: f32,
-    fps: f32,
+    previous: (usize, usize, f32, bool),
 ) -> (Option<Quat>, Option<Vec3>) {
     let tr = &actor.clip.tracks[rb.track_idx];
     let (mut q_tgt, mut t_tgt) = tr.sample_smooth(f0, f1, alpha, looping);
@@ -2989,9 +3012,8 @@ fn sample_resolved_bone(
     if blend < 0.999 {
         if let Some(prev) = actor.prev_clip.as_ref() {
             if let Some(prb) = actor.prev_resolved.iter().find(|p| p.bone_idx == rb.bone_idx) {
-                let pfc = prev.tracks[prb.track_idx].rot.as_ref().map_or(1, |v| v.len() as u32);
-                let (pf0, pf1, palpha) = frame_cursor(prev_time_secs, fps, pfc, true);
-                let (pq, pt) = prev.tracks[prb.track_idx].sample_smooth(pf0, pf1, palpha, true);
+                let (pf0,pf1,palpha,wrap)=previous;
+                let (pq,pt)=prev.tracks[prb.track_idx].sample_smooth(pf0,pf1,palpha,wrap);
                 if let (Some(a), Some(b)) = (pq, q_tgt) {
                     q_tgt = Some(a.slerp(b, blend));
                 }
@@ -3067,7 +3089,7 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
     let mut root_q_def = Quat::IDENTITY;
     let mut root_t_def = Vec3::ZERO;
     if let Some(root_rb) = actor.resolved.iter().find(|r| r.bone_hash == h_root) {
-        let (rq, rt) = sample_resolved_bone(actor, root_rb, f0, f1, alpha, st.looping, blend, st.prev_time_secs, st.fps);
+        let (rq, rt) = sample_resolved_bone(actor, root_rb, f0, f1, alpha, st.looping, blend, st.previous);
         let q_anim = rq.unwrap_or(root_rb.q_def).normalize();
         let t_anim = rt.unwrap_or(root_rb.t_def);
         root_q_def = root_rb.q_def.normalize();
@@ -3098,7 +3120,7 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
             // Keep SKEL_ROOT at exact vanilla bind pose!
             (rb.q_def.normalize(), rb.t_def)
         } else {
-            let (q_tgt, t_tgt) = sample_resolved_bone(actor, rb, f0, f1, alpha, st.looping, blend, st.prev_time_secs, st.fps);
+            let (q_tgt, t_tgt) = sample_resolved_bone(actor, rb, f0, f1, alpha, st.looping, blend, st.previous);
             let q_base = q_tgt.unwrap_or(rb.q_def).normalize();
             // Untranslated tracks keep the live (morphed) translation instead of the bind pose,
             // as long as it stays within 5 cm of bind (body-shape offsets are small).
@@ -3159,6 +3181,14 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
             std::ptr::write_unaligned((dst + 0x10) as *mut [f32; 4], [t_final.x, t_final.y, t_final.z, t_w]);
             std::ptr::write_unaligned((dst + 0x20) as *mut [f32; 4], [s_out.x, s_out.y, s_out.z, s_w]);
         }
+        if !st.looping && rb.bone_hash==SKEL_HEAD_TAG && blend>=0.999 && st.time_secs>=0.85
+            && !FINISH_SAMPLED[actor_idx].swap(true,Ordering::Relaxed) {
+            let first = actor.clip.tracks[rb.track_idx].rot.as_ref().and_then(|r|r.first());
+            if let Some(q0)=first {
+                let delta=2.0*q0.conj().mul(q_final).normalize().w.abs().min(1.0).acos().to_degrees();
+                tracing::info!("intimacy[climax]: pose written actor={actor_idx} frame={f0}/{} head_change={delta:.2}deg",st.frame_count);
+            }
+        }
         note_written_in_map(live_map.as_deref_mut(), rb.bone_idx, t_final, s_out);
     }
 
@@ -3217,7 +3247,8 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
             let q_cur_raw = unsafe { rd::<[f32; 4]>(dst) }.unwrap_or([0.0, 0.0, 0.0, 1.0]);
             let s_cur_raw = unsafe { rd::<[f32; 4]>(dst + 0x20) }.unwrap_or([1.0, 1.0, 1.0, 0.0]);
             let q_cur = Quat::new(q_cur_raw[0], q_cur_raw[1], q_cur_raw[2], q_cur_raw[3]).normalize();
-            let total_bend = (st.stage_penis_bend_deg + st.penis_bend_deg).clamp(-45.0, 55.0);
+            let climax_pulse = crate::climax::penis_pulse_deg();
+            let total_bend = (st.stage_penis_bend_deg + st.penis_bend_deg + climax_pulse).clamp(-45.0, 58.0);
             let deg = pb.lift_deg + if pb.takes_bend { total_bend } else { 0.0 };
             let q_erect = q_cur.mul(Quat::from_axis_angle(z_axis, deg.to_radians())).normalize();
             let written_sx = s_cur_raw[0] * pb.scale[0];
@@ -4283,6 +4314,190 @@ unsafe fn publish_oral_mouth_target(skel: usize, st: &DriverState) {
         ORAL_MOUTH_TARGET_W[2].store(mouth_w.z.to_bits(), Ordering::Relaxed);
         ORAL_MOUTH_TARGET_VALID.store(true, Ordering::Release);
     }
+}
+
+/// The effect uses the same live matrix written by anchor_ped_matrix. If the
+/// actor is unavailable, do not project old bones from an estimated scene root.
+unsafe fn read_live_ped_basis(ped: usize) -> Option<(Vec3, Vec3, Vec3, Vec3, Quat)> {
+    if !is_ped_live(ped) {
+        return None;
+    }
+    let axis = |offset: usize| {
+        let [x, y, z] = unsafe { rd::<[f32; 3]>(ped + offset) }?;
+        let v = Vec3::new(x, y, z);
+        (v.len_sq().is_finite() && v.len_sq() > 0.25).then(|| v.normalize())
+    };
+    let right = axis(ENT_RIGHT_OFF)?;
+    let fwd = axis(ENT_FWD_OFF)?;
+    let up = axis(ENT_UP_OFF)?;
+    let pos = crate::math::unpack_world_pos(unsafe { rd::<[u32; 4]>(ped + ENT_POS_OFF) }?);
+    if !pos.x.is_finite() || !pos.y.is_finite() || !pos.z.is_finite() {
+        return None;
+    }
+    let yaw = right.y.atan2(right.x);
+    Some((right, fwd, up, pos, Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), yaw)))
+}
+
+/// Sample the complete post-IK chain. A partial remap can omit the tip, so
+/// indexing the final two entries of a partial chain would misidentify them.
+unsafe fn sample_climax_source(skel: usize, st: &DriverState) -> Option<[Vec3; 3]> {
+    let actor = st.actors[0].as_ref()?;
+    if actor.skel != skel || actor.penis_bones.len() != PENIS_CHAIN.len() {
+        return None;
+    }
+    let pose_buf = unsafe { rd::<usize>(skel) }?;
+    let total_bones = unsafe { rd::<i32>(skel + 0x1D4) }?;
+    let active_slots = unsafe { rd::<i32>(skel + 0x1D8) }?;
+    if !is_valid_ptr(pose_buf) || total_bones <= 0 || active_slots <= 0 {
+        return None;
+    }
+    let n = active_slots as usize;
+    let obj_base = pose_buf + n * 0x30 + 0x30;
+    let remap_base = pose_buf + n * 0x60 + 0x30;
+    let read_obj_t = |bidx: i32| -> Option<Vec3> {
+        if bidx < 0 || bidx >= total_bones {
+            return None;
+        }
+        let s = unsafe { rd::<i16>(remap_base + (bidx as usize) * 2) }.unwrap_or(-1);
+        if s < 0 || (s as i32) >= active_slots {
+            return None;
+        }
+        let p = obj_base + (s as usize) * 0x30;
+        let t = unsafe { rd::<[f32; 3]>(p + 0x10) }?;
+        Some(Vec3::new(t[0], t[1], t[2]))
+    };
+
+    let chain = &actor.penis_bones;
+    let (r, f, u, pos, _) = unsafe { read_live_ped_basis(actor.ped) }?;
+    let to_world = |o: Vec3| pos.add(r.scale(o.x)).add(f.scale(o.y)).add(u.scale(o.z));
+    Some([
+        to_world(read_obj_t(chain[0].bone_idx)?),
+        to_world(read_obj_t(chain[chain.len() - 2].bone_idx)?),
+        to_world(read_obj_t(chain[chain.len() - 1].bone_idx)?),
+    ])
+}
+
+/// Publish the current set of surface frames together, clearing invalid landmarks.
+unsafe fn publish_climax_female_anchors(skel: usize, st: &DriverState) {
+    let clear = || crate::climax::publish_female_target_frames(0, None, None, None);
+    let Some(actor) = st.actors[1].as_ref() else { return clear() };
+    if actor.skel != skel {
+        return clear();
+    }
+    let (Some(pose_buf), Some(total_bones), Some(active_slots)) = (
+        unsafe { rd::<usize>(skel) },
+        unsafe { rd::<i32>(skel + 0x1D4) },
+        unsafe { rd::<i32>(skel + 0x1D8) },
+    ) else {
+        return clear();
+    };
+    if !is_valid_ptr(pose_buf) || total_bones <= 0 || active_slots <= 0 {
+        return clear();
+    }
+    let n = active_slots as usize;
+    let obj_base = pose_buf + n * 0x30 + 0x30;
+    let remap_base = pose_buf + n * 0x60 + 0x30;
+    let read_obj_qt = |bidx: i32| -> Option<(Quat, Vec3)> {
+        if bidx < 0 || bidx >= total_bones {
+            return None;
+        }
+        let s = unsafe { rd::<i16>(remap_base + (bidx as usize) * 2) }.unwrap_or(-1);
+        if s < 0 || (s as i32) >= active_slots {
+            return None;
+        }
+        let p = obj_base + (s as usize) * 0x30;
+        let q = unsafe { rd::<[f32; 4]>(p) }?;
+        let t = unsafe { rd::<[f32; 3]>(p + 0x10) }?;
+        Some((Quat::new(q[0], q[1], q[2], q[3]).normalize(), Vec3::new(t[0], t[1], t[2])))
+    };
+
+    let Some((r1, f1, u1, p1, _)) = (unsafe { read_live_ped_basis(actor.ped) }) else {
+        return clear();
+    };
+    let to_world = |o: Vec3| p1.add(r1.scale(o.x)).add(f1.scale(o.y)).add(u1.scale(o.z));
+
+    let vector = |v: Vec3| r1.scale(v.x).add(f1.scale(v.y)).add(u1.scale(v.z));
+    if crate::live_mesh::update(actor.ped,skel,total_bones as usize,n,obj_base,remap_base,[r1,f1,u1,p1]).is_none() {
+        crate::live_mesh::clear();
+    }
+    // 1. Face / Lips surface frame (exact `sixng-core` lip midpoint in `SKEL_Head`: +X=up, +Y=fwd, +Z=left)
+    let head_qt = read_obj_qt(ACTOR_HEAD_IDX[1].load(Ordering::Relaxed));
+    let head_surface = match head_qt {
+        Some((hq, ht)) => {
+            let mouth_w = to_world(ht.add(hq.rotate_vec(Vec3::new(-0.019, 0.098, 0.0))));
+            let normal = vector(hq.rotate_vec(Vec3::new(0.0, 1.0, 0.0))).normalize();
+            let up = vector(hq.rotate_vec(Vec3::new(1.0, 0.0, 0.0))).normalize();
+            let right = normal.cross(up).normalize();
+            Some(crate::climax::SurfaceAnchor { pos: mouth_w, normal, right, up, profile: crate::climax::Profile::Rounded(mouth_w.dist(to_world(ht))) })
+        }
+        None => None,
+    };
+
+    // Root frame and paired peaks from the current post-physics pose.
+    let chest_surface = (|| {
+        let (q, spine) = read_obj_qt(actor.arm_rig.spine3_idx)?;
+        let read = |side: usize| {
+            let rig = actor.breast_rig[side]?;
+            Some((read_obj_qt(rig.full.bone_idx)?.1, read_obj_qt(rig.mid.bone_idx)?.1))
+        };
+        let (l, lm) = read(0)?;
+        let (r, rm) = read(1)?;
+        let center = l.lerp(r, 0.5);
+        let up = vector(q.rotate_vec(Vec3::new(1.0, 0.0, 0.0))).normalize();
+        let lateral = vector(center.sub(spine)).cross(up);
+        if lateral.len_sq() < 1e-6 { return None; }
+        let right = lateral.normalize();
+        let normal = up.cross(right).normalize();
+        let mut peaks = [Vec3::ZERO; 2];
+        for (peak, mid) in peaks.iter_mut().zip([lm, rm]) {
+            let v = vector(mid.sub(center));
+            *peak = Vec3::new(v.dot(right), v.dot(up), v.dot(normal));
+            if !((0.01..0.25).contains(&peak.z) && peak.len_sq() < 0.09) { return None; }
+        }
+        Some(crate::climax::SurfaceAnchor {
+            pos: to_world(center), normal, right, up,
+            profile: crate::climax::Profile::Paired(peaks),
+        })
+    })();
+
+    // 3. Pelvis / Vaginal-Anal entrance surface frame (already exact skin surface!)
+    let pelvis_surface = read_obj_qt(ACTOR_PELVIS_IDX[1].load(Ordering::Relaxed)).map(|(pq, pt)| {
+        let local_off = if st.contact_mode == ContactMode::Anal {
+            FR1_ANAL_IN_PELVIS
+        } else {
+            FR1_VAGINA_IN_PELVIS
+        };
+        let pel_w = to_world(pt);
+        let surf_w = to_world(pt.add(pq.rotate_vec(local_off)));
+        // Outward normal from pelvis center through vaginal/anal entrance
+        let out_raw = surf_w.sub(pel_w);
+        let normal = if out_raw.len_sq() > 1e-5 {
+            out_raw.normalize()
+        } else {
+            f1
+        };
+        let up_hint = Vec3::new(0.0, 0.0, 1.0);
+        let right = if normal.cross(up_hint).len_sq() > 1e-4 {
+            normal.cross(up_hint).normalize()
+        } else {
+            r1
+        };
+        let up = right.cross(normal).normalize();
+        crate::climax::SurfaceAnchor {
+            pos: surf_w,
+            normal,
+            right,
+            up,
+            profile: crate::climax::Profile::Rounded(out_raw.len_sq().sqrt().max(0.06)),
+        }
+    });
+
+    crate::climax::publish_female_target_frames(
+        actor.ped,
+        head_surface,
+        chest_surface,
+        pelvis_surface,
+    );
 }
 
 /// Locks Jason's erect penis chain (`MH_C_PenisBase..Tip`) onto Mandy's live world-space open-mouth
@@ -7553,6 +7768,40 @@ pub extern "system" fn hook_secmo_init_node_flags(ctx: usize, node: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matched_finishes_drive_both_skeletons_and_stop_on_last_frame() {
+        use crate::pack::load_pack_dir;
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let library=load_pack_dir(&here.join("climax")).unwrap();
+        let mut seen=0;
+        for entry in std::fs::read_dir(here.join("packs")).unwrap().flatten() {
+            if !entry.path().join("pack.json").is_file(){continue}
+            let pack=load_pack_dir(&entry.path()).unwrap();
+            if pack.anchor_type.starts_with("car_"){continue}
+            for stage in &pack.stages {
+                let id=format!("{}__{}",pack.id,stage.id);
+                let shot=&library.stages.iter().find(|st|st.id==id).unwrap_or_else(||panic!("missing {id}")).clip;
+                assert!(!shot.looping && shot.actors.len()==2);
+                let last=shot.frame_count as usize-1;
+                assert_eq!(frame_cursor(shot.duration+1.,shot.fps,shot.frame_count,false),(last,last,0.));
+                for actor in &shot.actors{
+                    let head=actor.tracks.iter().find(|tr|tr.bone_hash==joaat32("SKEL_Head")).unwrap();
+                    let sample=|sec| {
+                        let (x,y,t)=frame_cursor(sec,shot.fps,shot.frame_count,false);
+                        head.sample_smooth(x,y,t,false).0.unwrap()
+                    };
+                    let q=sample(0.);
+                    let angle=|t|q.conj().mul(sample(t)).normalize().w.abs().min(1.).acos()*2.;
+                    let peak=(0..=last).map(|frame|angle(frame as f32/shot.fps)).fold(0.0f32,f32::max);
+                    assert!(peak>0.01,"static head {id}");
+                    assert!(angle(shot.duration)<0.002,"end pose {id}");
+                }
+                seen+=1;
+            }
+        }
+        assert_eq!(seen,126);
+    }
 
     #[test]
     fn breast_spring_bounces_and_settles_cleanly() {

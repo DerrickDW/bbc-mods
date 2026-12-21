@@ -83,6 +83,18 @@ def main() -> None:
                             "mods/intimacy/packs/" + pf.relative_to(a.intimacy_packs).as_posix(),
                             pf,
                         )
+                # Ship the paired clips and GPU resources through Update Mods.
+                climax = a.intimacy_packs.parent / "climax"
+                stages = json.loads((climax / "pack.json").read_text(encoding="utf-8"))["stages"]
+                files = ["pack.json", "ocum/ocum_meshes.bin", "ocum/ocum_textures.bin",
+                         "ocum/contact-mask.bc7.linear"] + [stage["file"] for stage in stages]
+                if not stages or len(files) != len(set(files)):
+                    raise ValueError("Missing or duplicate climax clips")
+                for rel in sorted(files):
+                    src = climax / rel
+                    if not src.resolve().is_relative_to(climax.resolve()) or src.stat().st_size == 0:
+                        raise ValueError(f"Invalid climax asset {rel}")
+                    write_zip_entry(z, "mods/intimacy/climax/" + rel, src)
             if a.body_presets and a.body_presets.is_dir():
                 for pf in sorted(a.body_presets.glob("*.json")):
                     if pf.is_file():

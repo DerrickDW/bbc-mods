@@ -48,6 +48,7 @@ pub enum Action {
     SpeedDown,
     CycleCamera,
     CycleOutfit,
+    Climax,
     MoveMod,
     CamYawLeft,
     CamYawRight,
@@ -84,6 +85,7 @@ impl Action {
         Action::SpeedDown,
         Action::CycleCamera,
         Action::CycleOutfit,
+        Action::Climax,
         Action::MoveMod,
         Action::CamYawLeft,
         Action::CamYawRight,
@@ -120,6 +122,7 @@ impl Action {
             Self::SpeedDown => "speed_down",
             Self::CycleCamera => "cycle_camera",
             Self::CycleOutfit => "cycle_outfit",
+            Self::Climax => "climax",
             Self::MoveMod => "kb_move_mod",
             Self::CamYawLeft => "cam_yaw_left",
             Self::CamYawRight => "cam_yaw_right",
@@ -388,6 +391,7 @@ pub enum PadAction {
     SpeedDown,
     CycleCamera,
     CycleOutfit,
+    Climax,
     MoveMod,
     ResetPos,
     ErectUp,
@@ -409,6 +413,7 @@ impl PadAction {
         PadAction::SpeedDown,
         PadAction::CycleCamera,
         PadAction::CycleOutfit,
+        PadAction::Climax,
         PadAction::MoveMod,
         PadAction::ResetPos,
         PadAction::ErectUp,
@@ -430,6 +435,7 @@ impl PadAction {
             Self::SpeedDown => "pad_speed_down",
             Self::CycleCamera => "pad_cycle_camera",
             Self::CycleOutfit => "pad_cycle_outfit",
+            Self::Climax => "pad_climax",
             Self::MoveMod => "pad_move_mod",
             Self::ResetPos => "pad_reset_pos",
             Self::ErectUp => "pad_erect_up",
@@ -532,6 +538,7 @@ impl Bindings {
         keys[Action::SpeedDown.idx()] = KeyPair::dual(0xBD, 0x6D); // Minus (-), NumpadSub
         keys[Action::CycleCamera.idx()] = KeyPair::single(0x75); // F6
         keys[Action::CycleOutfit.idx()] = KeyPair::single(0x78); // F9
+        keys[Action::Climax.idx()] = KeyPair::single(b'C' as i32); // C
 
         // Orbit camera (I/J/K/L + O/P)
         keys[Action::CamYawLeft.idx()] = KeyPair::single(b'J' as i32);
@@ -606,6 +613,7 @@ impl Bindings {
         pad[PadAction::SpeedDown.idx()] = PadBind::combo(act, gamepad::BTN_DPAD_DOWN);
         pad[PadAction::CycleCamera.idx()] = PadBind::combo(act, mv);
         pad[PadAction::CycleOutfit.idx()] = PadBind::combo(act, gamepad::BTN_Y);
+        pad[PadAction::Climax.idx()] = PadBind::combo(act, gamepad::BTN_RTHUMB);
         pad[PadAction::MoveMod.idx()] = PadBind::single(mv);
         pad[PadAction::ResetPos.idx()] = PadBind::combo(mv, gamepad::BTN_LTHUMB);
         pad[PadAction::ErectUp.idx()] = PadBind::NONE;
@@ -669,6 +677,7 @@ impl Bindings {
             PadAction::SpeedDown,
             PadAction::CycleCamera,
             PadAction::CycleOutfit,
+            PadAction::Climax,
             PadAction::ResetPos,
             PadAction::ErectUp,
             PadAction::ErectDown,
@@ -720,6 +729,7 @@ impl Bindings {
             Action::SpeedDown,
             Action::CycleCamera,
             Action::CycleOutfit,
+            Action::Climax,
             Action::ErectUp,
             Action::ErectDown,
             Action::NudgeTarget,
@@ -1460,6 +1470,17 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         KeyPair::single(0x7A),                    // F11
         KeyPair::NONE,
     ];
+    const CLIMAX: &[KeyPair] = &[
+        KeyPair::single(b'C' as i32),             // C
+        KeyPair::single(b'X' as i32),             // X
+        KeyPair::single(b'G' as i32),             // G
+        KeyPair::single(0x20),                    // Space
+        KeyPair::combo(VK_MENU, b'C' as i32),     // Alt+C
+        KeyPair::combo(VK_CONTROL, b'C' as i32),  // Ctrl+C
+        KeyPair::single(VK_MBUTTON),              // MMB
+        KeyPair::single(VK_XBUTTON1),             // Mouse4
+        KeyPair::NONE,
+    ];
     const MOVE_MOD: &[KeyPair] = &[
         KeyPair::NONE,
         KeyPair::single(VK_MENU),                 // Alt
@@ -1509,6 +1530,7 @@ pub fn choice_options_for(action: Action) -> &'static [KeyPair] {
         Action::SpeedDown => SPEED_DOWN,
         Action::CycleCamera => CYCLE_CAMERA,
         Action::CycleOutfit => CYCLE_OUTFIT,
+        Action::Climax => CLIMAX,
         Action::MoveMod => MOVE_MOD,
         Action::NudgeReset => NUDGE_RESET,
         Action::ErectUp => ERECT_UP,
@@ -1618,6 +1640,16 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
         PadBind::combo(BTN_RB, BTN_A),
         PadBind::NONE,
     ];
+    const CLIMAX: &[PadBind] = &[
+        PadBind::combo(BTN_LB, BTN_A),
+        PadBind::combo(BTN_RB, BTN_A),
+        PadBind::combo(BTN_LT, BTN_A),
+        PadBind::combo(BTN_RT, BTN_A),
+        PadBind::combo(BTN_LB, BTN_RTHUMB),
+        PadBind::combo(BTN_RB, BTN_RTHUMB),
+        PadBind::single(BTN_A),
+        PadBind::NONE,
+    ];
     const NEXT_PACK: &[PadBind] = &[
         PadBind::combo(BTN_LB, BTN_X),
         PadBind::combo(BTN_RB, BTN_X),
@@ -1685,6 +1717,7 @@ pub fn pad_choice_options_for(action: PadAction) -> &'static [PadBind] {
         PadAction::SpeedDown => SPEED_DOWN,
         PadAction::CycleCamera => CYCLE_CAMERA,
         PadAction::CycleOutfit => CYCLE_OUTFIT,
+        PadAction::Climax => CLIMAX,
         PadAction::NextPack => NEXT_PACK,
         PadAction::PrevPack => PREV_PACK,
         PadAction::MoveMod => MOVE_MOD,

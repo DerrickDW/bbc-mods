@@ -1,3 +1,16 @@
+## BBC Mods v0.7.70 + BBC Mod Manager v0.3.70
+
+Close the game and choose **Update Mods** in BBC Mod Manager. This installs the paired VISF and Body Studio components, animations and textures together. No separate patcher or game file edits are needed.
+
+### VISF v0.1.30
+
+- Press **C** or hold **LB** and click the **right stick** during a scene. Both characters play a short reaction and return to the current stage. Pressing again during playback won’t restart the clip.
+- Added matching animations for 126 stages, including the seven POV positions. Vehicle scenes keep the effect only.
+- The effect follows the body mesh as the character moves. When a surface is unavailable, the mark is skipped to avoid floating in midair.
+- Adjust effects, intensity and automatic timing in the in-game VISF settings.
+
+---
+
 ## BBC Mods v0.7.69 + BBC Mod Manager v0.3.69
 
 Close the game and open BBC Mod Manager. If auto-update is off, select **Update Mods**. Check that mod support shows **v0.7.69**.

@@ -4309,6 +4309,14 @@ unsafe extern "win64" fn hook_maybe_clone_sg(
     if !is_valid_ptr(comp_arr) {
         return ret;
     }
+    if comp_idx < 512 && !slot.is_male() {
+        let entry = comp_arr + comp_idx as usize * 0x110;
+        if let Some(cat @ (SLOT_HEADS | SLOT_BODYUPPERS | SLOT_BODYLOWERS)) = unsafe { rd::<u32>(entry + 0x1c) } {
+            if let Some(item) = unsafe { rd::<u32>(entry + 0x10) } {
+                forward_contact(draw_handler, cat, item, drawable);
+            }
+        }
+    }
     let Some(alb_hash_ptr) = (unsafe { rd::<usize>(comp_arr + (comp_idx as usize) * 0x110 + 0x60) }) else {
         return ret;
     };
@@ -5297,5 +5305,27 @@ mod tests {
             compute_swapped_face_mode4_delta([0.431, 1.000, 0.100], [0.433, 0.998, 0.101]),
             None
         );
+    }
+}
+
+// Synchronous handoff while the engine owns the source buffers. The
+// consumer copies validated data and never retains a game buffer pointer.
+fn forward_contact(handler: usize, cat: u32, item: u32, drawable: usize) {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    type Publish = unsafe extern "C" fn(usize, u32, u32, usize);
+    static PUBLISH: std::sync::OnceLock<Option<Publish>> = std::sync::OnceLock::new();
+    let callback = PUBLISH.get_or_init(|| unsafe {
+        let name: Vec<u16> = "bbc_mods.dll".encode_utf16().chain([0]).collect();
+        let module = GetModuleHandleW(name.as_ptr());
+        let symbol = if module.is_null() {
+            None
+        } else {
+            GetProcAddress(module, c"visf_contact_drawable_v1".as_ptr().cast())
+        };
+        tracing::info!("vi_body [contact_mesh] VISF bridge={}", symbol.is_some());
+        symbol.map(|p| std::mem::transmute::<_, Publish>(p))
+    });
+    if let Some(f) = callback {
+        unsafe { f(handler, cat, item, drawable) }
     }
 }
