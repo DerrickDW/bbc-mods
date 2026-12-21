@@ -2,9 +2,8 @@
 //!
 //! Works transparently on BOTH **VODKA** (`vodka.exe`) and **LARP** (`larp.exe`) with zero
 //! per-build offsets and zero GPU cost when idle:
-//! - Discovers the process's live `IDXGISwapChain` (`Present`, `Present1`, `ResizeBuffers`,
-//!   `ResizeBuffers1`) and `ID3D12CommandQueue` (`ExecuteCommandLists`) COM vtables via a short-lived
-//!   hidden dummy swapchain once `d3d12.dll` + `dxgi.dll` are loaded.
+//! - Captures the presentation queue at DXGI swap-chain creation and ResizeBuffers1.
+//!   A chain without a proven queue is left untouched (including late attachment).
 //! - Fast path when `!climax::has_active_visuals()` is a single relaxed atomic load.
 //! - When active, renders real sculpted Skyrim OCum `DropL`/`DropM`/`DropS` 3D meshes into a
 //!   matched `D32_FLOAT` self-occlusion depth buffer, followed by depth-sorted `CumDrops4x4`
@@ -23,6 +22,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue;
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_SWAP_CHAIN_FLAG_HW_PROTECTED, DXGI_USAGE_READ_ONLY, IDXGIFactory2,
+};
+use windows::core::Interface;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Memory::{PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualProtect};
@@ -44,6 +48,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::camera::LiveCamera;
 use crate::climax::{MeshInstanceGpu, OcumRenderBatch, SpriteInstanceGpu};
 use crate::math::Vec3;
+
+#[path = "present_queue.rs"]
+mod present_queue;
 
 // ============================================================================
 // Embedded Compiled HLSL SM 5.0 DXBC Shaders (`src/shaders/ocum.hlsl`)
@@ -367,7 +374,8 @@ const D3D12_TEXTURE_LAYOUT_ROW_MAJOR: i32 = 1;
 const D3D12_RESOURCE_FLAG_NONE: u32 = 0;
 const D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL: u32 = 0x2;
 
-const D3D12_RESOURCE_STATE_PRESENT: u32 = 0x0;
+const D3D12_RESOURCE_STATE_COMMON: u32 = 0x0;
+const D3D12_RESOURCE_STATE_PRESENT: u32 = D3D12_RESOURCE_STATE_COMMON;
 const D3D12_RESOURCE_STATE_RENDER_TARGET: u32 = 0x4;
 const D3D12_RESOURCE_STATE_DEPTH_WRITE: u32 = 0x10;
 const D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE: u32 = 0x80;
@@ -420,6 +428,14 @@ struct DxgiSwapChainDesc1 {
     swap_effect: i32,
     alpha_mode: i32,
     flags: u32,
+}
+
+impl DxgiSwapChainDesc1 {
+    fn writable_target(&self) -> bool {
+        self.buffer_usage & DXGI_USAGE_RENDER_TARGET_OUTPUT != 0
+            && self.buffer_usage & DXGI_USAGE_READ_ONLY.0 == 0
+            && self.flags & DXGI_SWAP_CHAIN_FLAG_HW_PROTECTED.0 as u32 == 0
+    }
 }
 
 #[repr(C)]
@@ -885,27 +901,9 @@ unsafe fn com_release(obj: *mut c_void) {
 }
 
 #[inline]
-unsafe fn queue_get_device(queue: *mut c_void) -> *mut c_void {
-    let f: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32 =
-        unsafe { std::mem::transmute(vtbl_slot(queue, 7)) };
-    let mut dev = null_mut();
-    if unsafe { f(queue, &IID_ID3D12_DEVICE, &mut dev) } >= 0 {
-        dev
-    } else {
-        null_mut()
-    }
-}
-
-#[inline]
-unsafe fn queue_get_desc(queue: *mut c_void) -> D3D12CommandQueueDesc {
-    // MSVC _WIN32 COM struct-return ABI: hidden out-pointer in RDX!
-    let f: unsafe extern "system" fn(
-        *mut c_void,
-        *mut D3D12CommandQueueDesc,
-    ) -> *mut D3D12CommandQueueDesc = unsafe { std::mem::transmute(vtbl_slot(queue, 18)) };
-    let mut out: D3D12CommandQueueDesc = unsafe { zeroed() };
-    unsafe { f(queue, &mut out) };
-    out
+unsafe fn execute_list(queue: *mut c_void, list: *mut c_void) {
+    let execute: FnExecuteCommandLists = unsafe { std::mem::transmute(vtbl_slot(queue, 10)) };
+    unsafe { execute(queue, 1, &list) };
 }
 
 #[inline]
@@ -1058,20 +1056,16 @@ type FnD3D12SerializeRootSignature = unsafe extern "system" fn(
 type FnCreateDxgiFactory1 = unsafe extern "system" fn(*const Guid, *mut *mut c_void) -> i32;
 
 static INSTALL_STARTED: AtomicBool = AtomicBool::new(false);
-static HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
-static RENDERER_READY: AtomicBool = AtomicBool::new(false);
+static PRESENT_READY: AtomicBool = AtomicBool::new(false);
+static RESIZES_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 
 static ORIG_PRESENT: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PRESENT1: AtomicUsize = AtomicUsize::new(0);
 static ORIG_RESIZE_BUFFERS: AtomicUsize = AtomicUsize::new(0);
 static ORIG_RESIZE_BUFFERS1: AtomicUsize = AtomicUsize::new(0);
-static ORIG_EXEC_CMD_LISTS: AtomicUsize = AtomicUsize::new(0);
 static FN_SERIALIZE_ROOT_SIG: AtomicUsize = AtomicUsize::new(0);
 
-static TARGET_DEVICE: AtomicUsize = AtomicUsize::new(0);
 static SEEN_SWAPCHAIN: AtomicUsize = AtomicUsize::new(0);
-static CAPTURED_DIRECT_QUEUE: AtomicUsize = AtomicUsize::new(0);
-static CAPTURED_QUEUE_DEVICE: AtomicUsize = AtomicUsize::new(0);
 
 static OCUM_ASSETS: OnceLock<OcumAssets> = OnceLock::new();
 static RENDERER: Mutex<Option<D3D12OcumRenderer>> = Mutex::new(None);
@@ -1093,10 +1087,7 @@ impl Drop for ReentryGuard {
 
 /// Returns true once OCum D3D12 hooks are active and the live swapchain + DIRECT queue are ready.
 pub fn is_ready() -> bool {
-    RENDERER_READY.load(Ordering::Relaxed)
-        || (HOOKS_INSTALLED.load(Ordering::Relaxed)
-            && SEEN_SWAPCHAIN.load(Ordering::Relaxed) != 0
-            && CAPTURED_DIRECT_QUEUE.load(Ordering::Relaxed) != 0)
+    PRESENT_READY.load(Ordering::Acquire)
 }
 
 /// Spawns a non-blocking background thread that loads `climax\ocum\` assets and attaches universal
@@ -1153,8 +1144,8 @@ fn install_worker() {
         return;
     }
 
-    // Give VODKA/Streamline/LARP a brief moment to complete initial swapchain setup.
-    std::thread::sleep(Duration::from_millis(1500));
+    // Install before the host creates its chain. GetDevice alone cannot recover
+    // the presentation queue if we miss CreateSwapChainForHwnd.
 
     let p_create_dev = unsafe { GetProcAddress(h_d3d12, b"D3D12CreateDevice\0".as_ptr()) };
     let p_ser_rs = unsafe { GetProcAddress(h_d3d12, b"D3D12SerializeRootSignature\0".as_ptr()) };
@@ -1173,9 +1164,8 @@ fn install_worker() {
         unsafe { std::mem::transmute::<_, FnCreateDxgiFactory1>(p_create_fac) },
     ) {
         Ok(has_sc3) => {
-            HOOKS_INSTALLED.store(true, Ordering::Release);
             tracing::info!(
-                "intimacy[ocum_d3d12]: universal D3D12/DXGI hooks installed (Present, Present1, ResizeBuffers{}, ExecuteCommandLists)",
+                "intimacy[ocum_d3d12]: DXGI hooks installed (CreateSwapChain*, Present, Present1, ResizeBuffers{})",
                 if has_sc3 { ", ResizeBuffers1" } else { "" }
             );
         }
@@ -1219,6 +1209,15 @@ fn discover_and_patch_vtables(
     create_device: FnD3D12CreateDevice,
     create_factory1: FnCreateDxgiFactory1,
 ) -> Result<bool, String> {
+    // Capture new host chains even while the dummy D3D12 device is starting.
+    let mut factory = null_mut();
+    let hr = unsafe { create_factory1(&IID_IDXGI_FACTORY2, &mut factory) };
+    if hr < 0 || factory.is_null() {
+        return Err(format!("dummy CreateDXGIFactory1 failed (hr={hr:#x})"));
+    }
+    let factory = unsafe { IDXGIFactory2::from_raw(factory) };
+    unsafe { present_queue::install(factory.as_raw()) }?;
+
     let cls_w = wide_z("STATIC");
     let title_w = wide_z("visf_ocum_dummy");
     let hwnd: HWND = unsafe {
@@ -1270,17 +1269,6 @@ fn discover_and_patch_vtables(
         return Err(format!("dummy CreateCommandQueue failed (hr={hr:#x})"));
     }
 
-    let mut factory = null_mut();
-    let hr = unsafe { create_factory1(&IID_IDXGI_FACTORY2, &mut factory) };
-    if hr < 0 || factory.is_null() {
-        unsafe {
-            com_release(queue);
-            com_release(dev);
-            DestroyWindow(hwnd);
-        }
-        return Err(format!("dummy CreateDXGIFactory1 failed (hr={hr:#x})"));
-    }
-
     let sc_desc = DxgiSwapChainDesc1 {
         width: 64,
         height: 64,
@@ -1295,19 +1283,11 @@ fn discover_and_patch_vtables(
         flags: 0,
     };
     let mut sc = null_mut();
-    let f_create_sc: unsafe extern "system" fn(
-        *mut c_void,
-        *mut c_void,
-        HWND,
-        *const DxgiSwapChainDesc1,
-        *const c_void,
-        *mut c_void,
-        *mut *mut c_void,
-    ) -> i32 = unsafe { std::mem::transmute(vtbl_slot(factory, 15)) };
-    let hr = unsafe { f_create_sc(factory, queue, hwnd, &sc_desc, null(), null_mut(), &mut sc) };
+    let f_create_sc: present_queue::CreateForHwnd =
+        unsafe { std::mem::transmute(vtbl_slot(factory.as_raw(), 15)) };
+    let hr = unsafe { f_create_sc(factory.as_raw(), queue, hwnd, &sc_desc, null(), null_mut(), &mut sc) };
     if hr < 0 || sc.is_null() {
         unsafe {
-            com_release(factory);
             com_release(queue);
             com_release(dev);
             DestroyWindow(hwnd);
@@ -1318,27 +1298,19 @@ fn discover_and_patch_vtables(
     let sc3 = unsafe { com_query_interface(sc, &IID_IDXGI_SWAP_CHAIN3) };
     let has_sc3 = !sc3.is_null();
     let sc_vtbl = unsafe { *((if has_sc3 { sc3 } else { sc }) as *const *mut usize) };
-    let q_vtbl = unsafe { *(queue as *const *mut usize) };
 
-    // Release all dummy COM objects BEFORE patching vtables so teardown never invokes our hooks.
+    // Release the dummy resources before installing the Present hooks.
     unsafe {
         if !sc3.is_null() {
             com_release(sc3);
         }
         com_release(sc);
-        com_release(factory);
         com_release(queue);
         com_release(dev);
         DestroyWindow(hwnd);
     }
 
     unsafe {
-        patch_vtable_slot(
-            q_vtbl,
-            10,
-            hook_execute_command_lists as *const () as usize,
-            &ORIG_EXEC_CMD_LISTS,
-        )?;
         patch_vtable_slot(
             sc_vtbl,
             8,
@@ -1374,59 +1346,22 @@ fn discover_and_patch_vtables(
 // COM Vtable Hook Callbacks
 // ============================================================================
 
-unsafe extern "system" fn hook_execute_command_lists(
-    queue: *mut c_void,
-    num_lists: u32,
-    lists: *const *mut c_void,
-) {
-    let q_addr = queue as usize;
-    if q_addr != CAPTURED_DIRECT_QUEUE.load(Ordering::Relaxed) && !queue.is_null() {
-        let desc = unsafe { queue_get_desc(queue) };
-        if desc.ty == D3D12_COMMAND_LIST_TYPE_DIRECT {
-            let dev = unsafe { queue_get_device(queue) };
-            if !dev.is_null() {
-                let dev_addr = dev as usize;
-                unsafe { com_release(dev) };
-                let target_dev = TARGET_DEVICE.load(Ordering::Relaxed);
-                if target_dev == 0 || dev_addr == target_dev {
-                    CAPTURED_QUEUE_DEVICE.store(dev_addr, Ordering::Relaxed);
-                    CAPTURED_DIRECT_QUEUE.store(q_addr, Ordering::Release);
-                }
-            }
-        }
-    }
-    let orig: FnExecuteCommandLists =
-        unsafe { std::mem::transmute(ORIG_EXEC_CMD_LISTS.load(Ordering::Acquire)) };
-    unsafe { orig(queue, num_lists, lists) };
-}
-
 fn on_present_common(swap_chain: *mut c_void) {
-    if swap_chain.is_null() {
+    if swap_chain.is_null() || RESIZES_IN_FLIGHT.load(Ordering::Acquire) != 0 {
         return;
     }
-
-    // Record the presenting swapchain's ID3D12Device once so ExecuteCommandLists locks onto the
-    // exact matching DIRECT queue (ignoring copy/compute queues or auxiliary devices).
     if SEEN_SWAPCHAIN.load(Ordering::Relaxed) != swap_chain as usize {
-        let dev = unsafe { swapchain_get_device(swap_chain) };
-        if !dev.is_null() {
-            let dev_addr = dev as usize;
-            unsafe { com_release(dev) };
-            TARGET_DEVICE.store(dev_addr, Ordering::Release);
-            SEEN_SWAPCHAIN.store(swap_chain as usize, Ordering::Release);
-            if CAPTURED_QUEUE_DEVICE.load(Ordering::Relaxed) != dev_addr {
-                CAPTURED_DIRECT_QUEUE.store(0, Ordering::Release);
-            }
-            if let Ok(desc) = unsafe { swapchain_get_desc1(swap_chain) } {
-                tracing::info!(
-                    "intimacy[ocum_d3d12]: attached to live swapchain {}x{} fmt={} buffers={} dev={:#x}",
-                    desc.width,
-                    desc.height,
-                    desc.format,
-                    desc.buffer_count,
-                    dev_addr
-                );
-            }
+        let queue = unsafe { present_queue::get(swap_chain) };
+        let desc = unsafe { swapchain_get_desc1(swap_chain) };
+        let ready = queue.is_some() && desc.as_ref().is_ok_and(|d| d.writable_target());
+        PRESENT_READY.store(ready, Ordering::Release);
+        SEEN_SWAPCHAIN.store(swap_chain as usize, Ordering::Relaxed);
+        if let Ok(desc) = desc {
+            tracing::info!(
+                "intimacy[ocum_d3d12]: swapchain {}x{} fmt={} buffers={} usage={:#x} present_queue={:p} ready={ready}",
+                desc.width, desc.height, desc.format, desc.buffer_count, desc.buffer_usage,
+                queue.as_ref().map_or(null_mut(), Interface::as_raw)
+            );
         }
     }
 
@@ -1444,28 +1379,22 @@ fn on_present_common(swap_chain: *mut c_void) {
         return;
     };
 
-    let queue_addr = CAPTURED_DIRECT_QUEUE.load(Ordering::Acquire);
-    let queue_dev = CAPTURED_QUEUE_DEVICE.load(Ordering::Relaxed);
-    let target_dev = TARGET_DEVICE.load(Ordering::Relaxed);
-    if queue_addr == 0 || target_dev == 0 || queue_dev != target_dev {
-        if !SKIP_QUEUE_LOGGED.swap(true, Ordering::Relaxed) {
-            tracing::warn!(
-                "intimacy[ocum_d3d12]: waiting for matching DIRECT queue (queue={queue_addr:#x} qdev={queue_dev:#x} target_dev={target_dev:#x})"
-            );
-        }
-        return;
-    }
-
     let Ok(mut guard) = RENDERER.try_lock() else {
         return;
     };
-    match render_overlay(
-        &mut guard,
-        swap_chain,
-        queue_addr as *mut c_void,
-        &cam,
-        &batch,
-    ) {
+    // A resize may have released the old targets while we built the batch.
+    if RESIZES_IN_FLIGHT.load(Ordering::Acquire) != 0 {
+        return;
+    }
+    let Some(queue) = (unsafe { present_queue::get(swap_chain) }) else {
+        if !SKIP_QUEUE_LOGGED.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                "intimacy[ocum_d3d12]: unverified DXGI present queue, skipping overlay (#95)"
+            );
+        }
+        return;
+    };
+    match render_overlay(&mut guard, swap_chain, queue, &cam, &batch) {
         Ok(()) => {
             if !FIRST_DRAW_LOGGED.swap(true, Ordering::Relaxed) {
                 let m_tot: usize = batch.meshes.iter().map(Vec::len).sum();
@@ -1519,14 +1448,33 @@ unsafe extern "system" fn hook_present1(
     unsafe { orig(swap_chain, sync_interval, present_flags, present_params) }
 }
 
-fn on_resize_common(swap_chain: *mut c_void) {
-    if let Ok(mut guard) = RENDERER.lock() {
-        if let Some(r) = guard.as_mut() {
+// Keep Present from reacquiring a buffer until DXGI and any queue rebind
+// have both completed, without holding the renderer mutex across DXGI.
+struct ResizeGuard;
+
+impl Drop for ResizeGuard {
+    fn drop(&mut self) {
+        IN_RESIZE.with(|c| c.set(false));
+        RESIZES_IN_FLIGHT.fetch_sub(1, Ordering::Release);
+    }
+}
+
+fn enter_resize(swap_chain: *mut c_void) -> Option<ResizeGuard> {
+    if IN_RESIZE.with(|c| c.replace(true)) {
+        return None;
+    }
+    RESIZES_IN_FLIGHT.fetch_add(1, Ordering::AcqRel);
+    let guard = ResizeGuard;
+    if let Ok(mut renderer) = RENDERER.lock() {
+        if let Some(r) = renderer.as_mut() {
             if r.swap_chain == swap_chain {
                 r.release_swapchain_targets();
             }
         }
     }
+    SEEN_SWAPCHAIN.store(0, Ordering::Relaxed);
+    PRESENT_READY.store(false, Ordering::Release);
+    Some(guard)
 }
 
 unsafe extern "system" fn hook_resize_buffers(
@@ -1537,18 +1485,7 @@ unsafe extern "system" fn hook_resize_buffers(
     new_format: u32,
     flags: u32,
 ) -> i32 {
-    let entered = IN_RESIZE.with(|c| {
-        if c.get() {
-            false
-        } else {
-            c.set(true);
-            true
-        }
-    });
-    if entered {
-        let _guard = ReentryGuard(&IN_RESIZE);
-        on_resize_common(swap_chain);
-    }
+    let _guard = enter_resize(swap_chain);
     let orig: FnResizeBuffers =
         unsafe { std::mem::transmute(ORIG_RESIZE_BUFFERS.load(Ordering::Acquire)) };
     unsafe { orig(swap_chain, buffer_count, width, height, new_format, flags) }
@@ -1564,21 +1501,10 @@ unsafe extern "system" fn hook_resize_buffers1(
     creation_node_mask: *const u32,
     present_queues: *const *mut c_void,
 ) -> i32 {
-    let entered = IN_RESIZE.with(|c| {
-        if c.get() {
-            false
-        } else {
-            c.set(true);
-            true
-        }
-    });
-    if entered {
-        let _guard = ReentryGuard(&IN_RESIZE);
-        on_resize_common(swap_chain);
-    }
+    let _guard = enter_resize(swap_chain);
     let orig: FnResizeBuffers1 =
         unsafe { std::mem::transmute(ORIG_RESIZE_BUFFERS1.load(Ordering::Acquire)) };
-    unsafe {
+    let hr = unsafe {
         orig(
             swap_chain,
             buffer_count,
@@ -1589,7 +1515,11 @@ unsafe extern "system" fn hook_resize_buffers1(
             creation_node_mask,
             present_queues,
         )
+    };
+    if hr >= 0 && !present_queues.is_null() {
+        unsafe { present_queue::rebind(swap_chain, buffer_count, present_queues) };
     }
+    hr
 }
 
 // ============================================================================
@@ -1606,7 +1536,7 @@ struct D3D12OcumRenderer {
     device: *mut c_void,
     swap_chain: *mut c_void,
     swap_chain3: *mut c_void,
-    queue: *mut c_void,
+    queue: ID3D12CommandQueue,
 
     root_sig: *mut c_void,
     pso_mesh: *mut c_void,
@@ -1689,12 +1619,12 @@ impl D3D12OcumRenderer {
     }
 
     fn wait_gpu_idle(&mut self) {
-        if self.queue.is_null() || self.fence.is_null() {
+        if self.fence.is_null() {
             return;
         }
         self.next_fence = self.next_fence.wrapping_add(1);
         let target = self.next_fence;
-        if unsafe { queue_signal(self.queue, self.fence, target) } >= 0 {
+        if unsafe { queue_signal(self.queue.as_raw(), self.fence, target) } >= 0 {
             self.wait_fence_value(target);
         }
     }
@@ -1717,7 +1647,7 @@ impl D3D12OcumRenderer {
 
     fn create(
         swap_chain: *mut c_void,
-        queue: *mut c_void,
+        queue: ID3D12CommandQueue,
         assets: &OcumAssets,
     ) -> Result<Self, String> {
         let device = unsafe { swapchain_get_device(swap_chain) };
@@ -1737,6 +1667,13 @@ impl D3D12OcumRenderer {
             }
             format!("GetDesc1 failed hr={hr:#x}")
         })?;
+        if !sc_desc.writable_target() {
+            unsafe {
+                com_release(swap_chain3);
+                com_release(device);
+            }
+            return Err("swapchain does not allow rendering".to_owned());
+        }
 
         let root_sig = create_root_signature(device)?;
         let (pso_mesh, pso_sprite) = create_psos(device, root_sig, sc_desc.format)?;
@@ -1787,7 +1724,7 @@ impl D3D12OcumRenderer {
         // Upload static OCum meshes + 3 textures into DEFAULT heap via one-time copy cmdlist
         let (static_geo_buf, mesh_spans, textures) = upload_static_assets(
             device,
-            queue,
+            queue.as_raw(),
             allocators[0],
             cmd_list,
             fence,
@@ -1830,7 +1767,6 @@ impl D3D12OcumRenderer {
             frame_counter: 0,
         };
         renderer.rebind_swapchain_targets()?;
-        RENDERER_READY.store(true, Ordering::Release);
         tracing::info!(
             "intimacy[ocum_d3d12]: GPU renderer initialized ({}x{}, fmt={}, {} backbuffers)",
             renderer.width,
@@ -1845,6 +1781,9 @@ impl D3D12OcumRenderer {
         self.release_swapchain_targets();
         let desc = unsafe { swapchain_get_desc1(self.swap_chain3) }
             .map_err(|hr| format!("rebind GetDesc1 failed hr={hr:#x}"))?;
+        if !desc.writable_target() {
+            return Err("resized swapchain does not allow rendering".to_owned());
+        }
         if desc.width == 0 || desc.height == 0 || desc.buffer_count == 0 {
             return Err("swapchain has zero dimensions".to_owned());
         }
@@ -1925,11 +1864,9 @@ impl D3D12OcumRenderer {
 
     fn draw_batch(
         &mut self,
-        queue: *mut c_void,
         cam: &LiveCamera,
         batch: &OcumRenderBatch,
     ) -> Result<(), String> {
-        self.queue = queue;
         if !self.bb_valid {
             self.rebind_swapchain_targets()?;
         }
@@ -2139,11 +2076,8 @@ impl D3D12OcumRenderer {
             return Err(format!("CommandList::Close failed hr={hr:#x}"));
         }
 
-        // Submit directly via ORIGINAL ExecuteCommandLists so we never re-enter our hook.
-        let orig_exec: FnExecuteCommandLists =
-            unsafe { std::mem::transmute(ORIG_EXEC_CMD_LISTS.load(Ordering::Acquire)) };
-        let list_arr = [cl];
-        unsafe { orig_exec(queue, 1, list_arr.as_ptr()) };
+        let queue = self.queue.as_raw();
+        unsafe { execute_list(queue, cl) };
 
         self.next_fence = self.next_fence.wrapping_add(1);
         let fv = self.next_fence;
@@ -2157,12 +2091,12 @@ impl D3D12OcumRenderer {
 fn render_overlay(
     slot: &mut Option<D3D12OcumRenderer>,
     swap_chain: *mut c_void,
-    queue: *mut c_void,
+    queue: ID3D12CommandQueue,
     cam: &LiveCamera,
     batch: &OcumRenderBatch,
 ) -> Result<(), String> {
     if let Some(r) = slot.as_ref() {
-        if r.swap_chain != swap_chain {
+        if r.swap_chain != swap_chain || r.queue != queue {
             *slot = None;
         }
     }
@@ -2173,7 +2107,7 @@ fn render_overlay(
         *slot = Some(D3D12OcumRenderer::create(swap_chain, queue, assets)?);
     }
     if let Some(r) = slot.as_mut() {
-        r.draw_batch(queue, cam, batch)?;
+        r.draw_batch(cam, batch)?;
     }
     Ok(())
 }
@@ -2842,11 +2776,12 @@ fn upload_static_assets(
         staging_total as u64,
         D3D12_RESOURCE_STATE_GENERIC_READ,
     )?;
+    // The first CopyBufferRegion promotes this DEFAULT buffer to COPY_DEST.
     let static_geo_buf = create_buffer(
         device,
         D3D12_HEAP_TYPE_DEFAULT,
         geo_total as u64,
-        D3D12_RESOURCE_STATE_COPY_DEST,
+        D3D12_RESOURCE_STATE_COMMON,
     )?;
     let mut textures = [null_mut(); 3];
     for (i, t) in assets.textures.iter().enumerate() {
@@ -2976,10 +2911,7 @@ fn upload_static_assets(
         return Err(format!("upload cmdlist Close failed hr={hr:#x}"));
     }
 
-    let orig_exec: FnExecuteCommandLists =
-        unsafe { std::mem::transmute(ORIG_EXEC_CMD_LISTS.load(Ordering::Acquire)) };
-    let lists = [cmd_list];
-    unsafe { orig_exec(queue, 1, lists.as_ptr()) };
+    unsafe { execute_list(queue, cmd_list) };
 
     // Wait for upload completion before releasing temporary staging buffer.
     if unsafe { queue_signal(queue, fence, 1) } >= 0 {
@@ -3020,6 +2952,29 @@ mod placement_gpu_test;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_requires_a_writable_render_target() {
+        let mut desc: DxgiSwapChainDesc1 = unsafe { zeroed() };
+        assert!(!desc.writable_target());
+        desc.buffer_usage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.buffer_count = 6;
+        assert!(desc.writable_target());
+        desc.buffer_usage |= DXGI_USAGE_READ_ONLY.0;
+        assert!(!desc.writable_target());
+        desc.buffer_usage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.flags = DXGI_SWAP_CHAIN_FLAG_HW_PROTECTED.0 as u32;
+        assert!(!desc.writable_target());
+    }
+
+    #[test]
+    fn nested_resize_cannot_end_the_outer_resize() {
+        let outer = enter_resize(null_mut()).unwrap();
+        assert!(enter_resize(null_mut()).is_none());
+        assert_eq!(RESIZES_IN_FLIGHT.load(Ordering::Acquire), 1);
+        drop(outer);
+        assert_eq!(RESIZES_IN_FLIGHT.load(Ordering::Acquire), 0);
+    }
 
     #[test]
     fn test_presents_and_nested_presents_never_submit() {

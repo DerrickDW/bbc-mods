@@ -1,5 +1,5 @@
-//! Opt-in readback of the actual D3D12 pipeline, using an unpresented composition
-//! swap chain. This test never loads the game, installs hooks or creates a window.
+//! Opt-in D3D12 integration test. Installs the DXGI hooks inside the test process,
+//! exercises a hidden HWND swap chain, then reads back an offscreen composition chain.
 use super::*;
 use crate::climax::placement_tests::{camera, samples};
 
@@ -39,10 +39,9 @@ unsafe fn commands(r: &mut D3D12OcumRenderer, record: impl FnOnce(*mut c_void)) 
         let close: unsafe extern "system" fn(*mut c_void) -> i32 =
             std::mem::transmute(vtbl_slot(cl, 9));
         check(close(cl));
-        let exec: FnExecuteCommandLists = std::mem::transmute(vtbl_slot(r.queue, 10));
-        exec(r.queue, 1, &cl);
+        execute_list(r.queue.as_raw(), cl);
         r.next_fence += 1;
-        check(queue_signal(r.queue, r.fence, r.next_fence));
+        check(queue_signal(r.queue.as_raw(), r.fence, r.next_fence));
         check(fence_set_event_on_completion(
             r.fence,
             r.next_fence,
@@ -84,7 +83,7 @@ unsafe fn read_frame(
                 D3D12_RESOURCE_STATE_PRESENT,
             );
         });
-        r.draw_batch(r.queue, &camera(), batch).unwrap();
+        r.draw_batch(&camera(), batch).unwrap();
         commands(r, |cl| {
             let copy: unsafe extern "system" fn(
                 *mut c_void,
@@ -148,6 +147,92 @@ unsafe fn read_frame(
     }
 }
 
+// Match the reported 1920x1080, RGBA8, six-buffer setup. Use a separate
+// factory as the host does and exercise the real Present and ResizeBuffers1.
+unsafe fn present_six_buffers(
+    queue: &ID3D12CommandQueue,
+    other: *mut c_void,
+    assets: &OcumAssets,
+    batch: &OcumRenderBatch,
+) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Direct3D12::ID3D12Device;
+    use windows::Win32::Graphics::Dxgi::{self, Common};
+    use windows::core::IUnknown;
+    unsafe {
+        let hwnd = CreateWindowExW(
+            0,
+            wide_z("STATIC").as_ptr(),
+            wide_z("visf-test").as_ptr(),
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            320,
+            180,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null(),
+        );
+        assert!(!hwnd.is_null());
+        let factory: Dxgi::IDXGIFactory2 = Dxgi::CreateDXGIFactory2(Default::default()).unwrap();
+        let desc = Dxgi::DXGI_SWAP_CHAIN_DESC1 {
+            Width: 1920,
+            Height: 1080,
+            Format: Common::DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: Common::DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            BufferUsage: Dxgi::DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            BufferCount: 6,
+            SwapEffect: Dxgi::DXGI_SWAP_EFFECT_FLIP_DISCARD,
+            ..Default::default()
+        };
+        let sc: Dxgi::IDXGISwapChain3 = factory
+            .CreateSwapChainForHwnd(queue, HWND(hwnd), &desc, None, None)
+            .unwrap()
+            .cast()
+            .unwrap();
+        let owner = present_queue::get(sc.as_raw()).unwrap();
+        assert_eq!(&owner, queue);
+        let mut renderer = D3D12OcumRenderer::create(sc.as_raw(), owner, assets).unwrap();
+        let mut seen = [false; 6];
+        for _ in 0..18 {
+            seen[sc.GetCurrentBackBufferIndex() as usize] = true;
+            renderer.draw_batch(&camera(), batch).unwrap();
+            sc.Present(0, Default::default()).ok().unwrap();
+        }
+        assert!(seen.into_iter().all(|used| used));
+        assert!(is_ready());
+        drop(renderer);
+        let replacement = IUnknown::from_raw_borrowed(&other).unwrap();
+        let queues = [Some(replacement.clone()), Some(replacement.clone())];
+        sc.ResizeBuffers1(
+            2,
+            W,
+            H,
+            desc.Format,
+            Default::default(),
+            [1; 2].as_ptr(),
+            queues.as_ptr(),
+        )
+        .unwrap();
+        let new_owner = present_queue::get(sc.as_raw()).unwrap();
+        assert_eq!(new_owner.as_raw(), other);
+        let mut renderer = D3D12OcumRenderer::create(sc.as_raw(), new_owner, assets).unwrap();
+        renderer.draw_batch(&camera(), batch).unwrap();
+        sc.Present(0, Default::default()).ok().unwrap();
+        drop(renderer);
+        sc.GetDevice::<ID3D12Device>()
+            .unwrap()
+            .GetDeviceRemovedReason()
+            .unwrap();
+        drop(sc);
+        DestroyWindow(hwnd);
+    }
+}
+
 #[test]
 #[ignore = "requires a Windows D3D12 adapter"]
 fn moving_plane_gpu_readback() {
@@ -157,6 +242,16 @@ fn moving_plane_gpu_readback() {
     let frames = samples(&extents);
     let mut raw = Vec::with_capacity(BYTES * frames.len());
     unsafe {
+        use windows::Win32::Graphics::Direct3D12::{
+            D3D12_MESSAGE, D3D12_MESSAGE_SEVERITY_ERROR, D3D12GetDebugInterface, ID3D12Debug,
+            ID3D12InfoQueue,
+        };
+        let debug = std::env::var_os("VISF_D3D12_DEBUG").is_some();
+        if debug {
+            let mut layer = None;
+            D3D12GetDebugInterface::<ID3D12Debug>(&mut layer).unwrap();
+            layer.unwrap().EnableDebugLayer();
+        }
         let mut dev = null_mut();
         check(D3D12CreateDevice(
             null_mut(),
@@ -185,13 +280,14 @@ fn moving_plane_gpu_readback() {
         ));
         let mut fac = null_mut();
         check(CreateDXGIFactory1(&IID_IDXGI_FACTORY2, &mut fac));
-        let make_chain: unsafe extern "system" fn(
+        type MakeChain = unsafe extern "system" fn(
             *mut c_void,
             *mut c_void,
             *const DxgiSwapChainDesc1,
             *mut c_void,
             *mut *mut c_void,
-        ) -> i32 = std::mem::transmute(vtbl_slot(fac, 24));
+        ) -> i32;
+        let make_chain: MakeChain = std::mem::transmute(vtbl_slot(fac, 24));
         let sc_desc = DxgiSwapChainDesc1 {
             width: W,
             height: H,
@@ -202,7 +298,7 @@ fn moving_plane_gpu_readback() {
                 quality: 0,
             },
             buffer_usage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-            buffer_count: 2,
+            buffer_count: 6,
             scaling: 0,
             swap_effect: 3,
             alpha_mode: 3,
@@ -210,12 +306,63 @@ fn moving_plane_gpu_readback() {
         };
         let mut sc = null_mut();
         check(make_chain(fac, queue, &sc_desc, null_mut(), &mut sc));
-        ORIG_EXEC_CMD_LISTS.store(vtbl_slot(queue, 10), Ordering::Release);
+        // A chain that predates installation must never borrow the next queue seen.
+        assert!(present_queue::get(sc).is_none());
+        com_release(sc);
+        discover_and_patch_vtables(D3D12CreateDevice, CreateDXGIFactory1).unwrap();
+        let make_chain: MakeChain = std::mem::transmute(vtbl_slot(fac, 24));
+        check(make_chain(fac, queue, &sc_desc, null_mut(), &mut sc));
+        // #95: the last DIRECT queue to submit can be unrelated to this chain.
+        let mut other = null_mut();
+        check(make_queue(
+            dev,
+            &desc,
+            &IID_ID3D12_COMMAND_QUEUE,
+            &mut other,
+        ));
+        let mut other_sc = null_mut();
+        check(make_chain(fac, other, &sc_desc, null_mut(), &mut other_sc));
+        for q in [queue, other] {
+            let alloc = create_command_allocator(dev).unwrap();
+            let list = create_command_list(dev, alloc).unwrap();
+            let close: unsafe extern "system" fn(*mut c_void) -> i32 =
+                std::mem::transmute(vtbl_slot(list, 9));
+            check(close(list));
+            execute_list(q, list);
+            let fence = create_fence(dev).unwrap();
+            check(queue_signal(q, fence, 1));
+            check(fence_set_event_on_completion(fence, 1, null_mut()));
+            com_release(list);
+            com_release(alloc);
+            com_release(fence);
+        }
+        let owner = present_queue::get(sc).unwrap();
+        assert_eq!(owner.as_raw(), queue);
+        assert_eq!(present_queue::get(other_sc).unwrap().as_raw(), other);
+        present_queue::rebind(other_sc, 2, [queue, other].as_ptr());
+        assert!(present_queue::get(other_sc).is_none());
+        present_queue::rebind(other_sc, 6, [other; 6].as_ptr());
+        assert_eq!(present_queue::get(other_sc).unwrap().as_raw(), other);
+        com_release(other_sc);
         FN_SERIALIZE_ROOT_SIG.store(
             D3D12SerializeRootSignature as *const () as usize,
             Ordering::Release,
         );
-        let mut renderer = D3D12OcumRenderer::create(sc, queue, &assets).unwrap();
+        // Reproduce the first logged submission with deterministic fixture data.
+        let batch = OcumRenderBatch {
+            meshes: [vec![frames[0].0.meshes[0][0]; 2], vec![], vec![]],
+            sprites: frames[11]
+                .0
+                .sprites
+                .iter()
+                .copied()
+                .cycle()
+                .take(57)
+                .collect(),
+        };
+        present_six_buffers(&owner, other, &assets, &batch);
+        com_release(other);
+        let mut renderer = D3D12OcumRenderer::create(sc, owner, &assets).unwrap();
         let readback = create_buffer(dev, 3, BYTES as u64, D3D12_RESOURCE_STATE_COPY_DEST).unwrap();
         for (batch, _) in &frames {
             raw.extend(read_frame(&mut renderer, readback, batch));
@@ -225,10 +372,27 @@ fn moving_plane_gpu_readback() {
         com_release(sc);
         com_release(fac);
         com_release(queue);
+        if debug {
+            let info = windows::core::IUnknown::from_raw_borrowed(&dev)
+                .unwrap()
+                .cast::<ID3D12InfoQueue>()
+                .unwrap();
+            for i in 0..info.GetNumStoredMessagesAllowedByRetrievalFilter() {
+                let mut bytes = 0;
+                info.GetMessage(i, None, &mut bytes).unwrap();
+                let mut mem = vec![0u64; bytes.div_ceil(8)];
+                let msg = mem.as_mut_ptr().cast::<D3D12_MESSAGE>();
+                info.GetMessage(i, Some(msg), &mut bytes).unwrap();
+                let description = CStr::from_ptr((*msg).pDescription.cast());
+                eprintln!("D3D12: {description:?}");
+                assert!(
+                    (*msg).Severity.0 > D3D12_MESSAGE_SEVERITY_ERROR.0,
+                    "{description:?}"
+                );
+            }
+        }
         com_release(dev);
-        ORIG_EXEC_CMD_LISTS.store(0, Ordering::Release);
         FN_SERIALIZE_ROOT_SIG.store(0, Ordering::Release);
-        RENDERER_READY.store(false, Ordering::Release);
     }
     if let Some(path) = std::env::var_os("VISF_PLACEMENT_READBACK") {
         fs::write(path, &raw).unwrap();
