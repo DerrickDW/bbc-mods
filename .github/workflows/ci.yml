@@ -26,6 +26,8 @@ jobs:
         run: cargo test --lib --manifest-path mods/custom-radio/Cargo.toml
       - name: Test chainsaw plugin
         run: cargo test --lib --manifest-path mods/chainsaw/Cargo.toml
+      - name: Test Body Studio
+        run: cargo test --lib --manifest-path mods/vi-body/Cargo.toml -p vi-body
       - name: Test car-wardrobe plugin
         run: cargo test --lib --manifest-path mods/car-wardrobe/Cargo.toml
       - name: Test lucia-emotes plugin

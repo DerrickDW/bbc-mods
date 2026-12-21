@@ -5941,6 +5941,27 @@ fn collect_worn_and_fallback_refs(
     }
 }
 
+// The script copies a catalog span into a separate array for each slider row.
+// This limit applies only to the placeholder items that make Studio rows visible.
+// Keep collecting across all tabs before sampling so we don't bias the first tab.
+const STUDIO_VISIBILITY_LIMIT: usize = 32;
+
+fn compact_visibility_pool(pool: &mut Vec<[u8; 0x18]>, worn_hits: usize) {
+    if pool.len() <= STUDIO_VISIBILITY_LIMIT {
+        return;
+    }
+    // collect_worn_and_fallback_refs puts up to 32 distinct worn matches first.
+    let keep = worn_hits.min(STUDIO_VISIBILITY_LIMIT);
+    let slots = STUDIO_VISIBILITY_LIMIT - keep;
+    let candidates = pool.len() - keep;
+    for i in 0..slots {
+        // Read in increasing order, always from the destination index or later.
+        let j = i * (candidates - 1) / slots.saturating_sub(1).max(1);
+        pool[keep + i] = pool[keep + j];
+    }
+    pool.truncate(STUDIO_VISIBILITY_LIMIT);
+}
+
 /// Builds a protagonist-guaranteed item pool (`worn_items` first, followed by multi-tab fallback)
 /// plus a gender-valid 13-byte `leaf_meta` from the active player's matched worn subcategory.
 fn build_pool_and_leaf_meta(
@@ -6031,6 +6052,7 @@ fn build_pool_and_leaf_meta(
             pool.push(r);
         }
     }
+    compact_visibility_pool(&mut pool, worn_hits);
     (pool, matched_meta.unwrap_or(fallback_meta), worn_items.len(), worn_hits)
 }
 
@@ -7923,6 +7945,77 @@ pub fn install(base_addr: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample_refs(count: usize) -> Vec<[u8; 0x18]> {
+        (0..count).map(|n| {
+            let mut r = [0u8; 0x18];
+            r[..4].copy_from_slice(&(n as u32).to_le_bytes());
+            r
+        }).collect()
+    }
+
+    #[test]
+    fn catalog_test_preserves_worn_and_samples_across_tabs() {
+        for (len, worn) in [(240, 0), (244, 4), (244, 5), (242, 3)] {
+            let original = sample_refs(len);
+            let mut pool = original.clone();
+            compact_visibility_pool(&mut pool, worn);
+            assert_eq!(pool.len(), 32);
+            assert_eq!(&pool[..worn], &original[..worn]);
+            for tab in original[worn..].chunks(80).take(3) {
+                assert!(tab.iter().any(|item| pool.contains(item)));
+            }
+            assert_eq!(pool.last(), original.last());
+            assert_eq!(0x28 + pool.len() * 0x18, 808);
+        }
+    }
+
+    #[test]
+    fn catalog_test_preserves_short_lists_and_handles_full_worn_prefix() {
+        for len in [0, 1, 16, 31, 32, 33, 240, 512] {
+            let original = sample_refs(len);
+            for worn in 0..=len.min(32) {
+                let mut pool = original.clone();
+                compact_visibility_pool(&mut pool, worn);
+                assert_eq!(pool.len(), len.min(32));
+                if len <= 32 {
+                    assert_eq!(pool, original);
+                }
+                assert_eq!(pool[..worn], original[..worn]);
+                assert!(pool.iter().all(|r| original.contains(r)));
+                assert!(pool.windows(2).all(|w| w[0] != w[1]));
+                let first = pool.clone();
+                compact_visibility_pool(&mut pool, worn);
+                assert_eq!(first, pool);
+            }
+        }
+    }
+
+    #[test]
+    fn studio_pool_limits_the_actual_list_used_by_wardrobe_rows() {
+        // Three tabs each have eight leaves of ten items, like the 240-item
+        // fallback observed on reload. Keep all backing storage alive for rd().
+        let mut refs = sample_refs(240);
+        let mut leaves: Vec<CatalogNode> = refs.chunks_mut(10).map(|items| CatalogNode {
+            hash: 1, meta: [0; 13], _pad0: [0; 7],
+            kids: std::ptr::null_mut(), num_kids: 0, cap_kids: 0, _pad1: 0,
+            items: items.as_mut_ptr().cast(), num_items: 10, cap_items: 10, _pad2: 0,
+        }).collect();
+        let mut ptrs: Vec<*mut CatalogNode> = leaves.iter_mut().map(std::ptr::from_mut).collect();
+        let mut tabs: Vec<CatalogNode> = ptrs.chunks_mut(8).map(|kids| CatalogNode {
+            hash: NODE_TOPS, meta: [0; 13], _pad0: [0; 7],
+            kids: kids.as_mut_ptr(), num_kids: 8, cap_kids: 8, _pad1: 0,
+            items: std::ptr::null_mut(), num_items: 0, cap_items: 0, _pad2: 0,
+        }).collect();
+        let roots: Vec<*mut CatalogNode> = tabs.iter_mut().map(std::ptr::from_mut).collect();
+        let (pool, _, _, hits) = build_pool_and_leaf_meta(
+            0, roots.as_ptr() as usize, roots.len(), [0; 13],
+        );
+        assert_eq!(hits, 0);
+        assert_eq!(pool.len(), 32);
+        assert!(refs.chunks(80).all(|tab| tab.iter().any(|r| pool.contains(r))));
+        assert_eq!(refs, sample_refs(240));
+    }
 
     #[test]
     fn male_and_female_wardrobe_rows_are_strictly_gender_separated() {

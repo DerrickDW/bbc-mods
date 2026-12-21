@@ -1,3 +1,17 @@
+## BBC Mods v0.7.69 + BBC Mod Manager v0.3.69
+
+Close the game and open BBC Mod Manager. If auto-update is off, select **Update Mods**. Check that mod support shows **v0.7.69**.
+
+### Body Studio v1.5.2
+
+Body Studio now uses smaller clothing lists for its wardrobe sliders. This reduces script memory use and may prevent a crash shortly after loading a save with a customized character.
+
+**Keep your presets, outfits and grooming files.** No reset or reinstall is needed. The update keeps worn clothing first when choosing which items make a slider visible.
+
+If the crash returns or a slider disappears, please include your launcher version, `vi-body.log`, `bbc-mods.log` and the latest game crash report with your bug report. Copy the logs before restarting the game.
+
+---
+
 ## BBC Mods v0.7.68 + BBC Mod Manager v0.3.68
 
 Close the game and open BBC Mod Manager. If auto-update is off, select **Update Mods**. Check that mod support shows **v0.7.68**.
