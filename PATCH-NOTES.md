@@ -1,3 +1,13 @@
+## BBC Mods v0.7.71 + BBC Mod Manager v0.3.71
+
+### VISF v0.1.31
+
+This update addresses a crash when pressing **C** or **LB + right-stick click** during a scene ([#95](https://github.com/fxceless/bbc-mods/issues/95)). VISF now draws the effect on the queue that presents the frame. If it cannot verify the queue or write to the frame safely, the scene continues without the overlay.
+
+Close the game and open BBC Mod Manager. If automatic updates are off, select **Update Mods**. Check that mod support shows **v0.7.71**. Your existing key bindings and settings carry over.
+
+---
+
 ## BBC Mods v0.7.70 + BBC Mod Manager v0.3.70
 
 Close the game and choose **Update Mods** in BBC Mod Manager. This installs the paired VISF and Body Studio components, animations and textures together. No separate patcher or game file edits are needed.

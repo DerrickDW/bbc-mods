@@ -12,9 +12,13 @@ I’ve experienced harassment and racist abuse from some members of the GTA 6 mo
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.70**. Updating the manager app itself is a separate step.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.71**. Updating the manager app itself is a separate step.
 
-## What's new in v0.7.70
+## What's new in v0.7.71
+
+- VISF v0.1.31 addresses a crash when pressing **C** or **LB + right-stick click** in a scene ([#95](https://github.com/fxceless/bbc-mods/issues/95)). If VISF cannot verify that it can safely draw the effect, the scene continues without the overlay.
+
+## In-scene controls
 
 - Press **C** or hold **LB** and click the **right stick** during a scene. Both characters play a short reaction and return to the current stage. Pressing again during playback won’t restart the clip.
 - Added matching animations for 126 stages, including the seven POV positions. Vehicle scenes keep the effect only.
