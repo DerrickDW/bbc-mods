@@ -889,6 +889,7 @@ pub fn on_scene_start(
     stage_label: &str,
     now_ms: u64,
 ) {
+    crate::ocum_d3d12::on_scene_start();
     reset_atomic_outputs();
     let Ok(mut rt) = RUNTIME.lock() else { return };
     rt.clear_visuals();
