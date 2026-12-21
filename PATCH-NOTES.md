@@ -1,3 +1,16 @@
+## BBC Mods v0.7.68 + BBC Mod Manager v0.3.68
+
+Close the game and open BBC Mod Manager. If auto-update is off, select **Update Mods**. Check that mod support shows **v0.7.68**.
+
+### VISF vocal intensity
+
+- Open **Pause → Mod Settings → Intimacy → Vocal Intensity**. Choose **Soft** to keep the original voices, **Normal** for occasional extra reactions, or **Wild** to hear them earlier and more often. Normal is the default.
+- Scenes use the game’s own voice banks. If a new sound fails to play, the regular voice takes over. Lip sync and cooldowns follow actual playback.
+
+This update adds only the vocal changes to v0.7.67. Thanks to [Kino141](https://github.com/fxceless/VISF/pull/40) for the original contribution.
+
+---
+
 ## BBC Mods v0.7.67 + BBC Mod Manager v0.3.67
 
 Close the game and open BBC Mod Manager. If auto-update is off, select **Update Mods**. Check that mod support shows **v0.7.67**.
