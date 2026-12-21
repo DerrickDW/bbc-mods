@@ -2,12 +2,17 @@
 
 In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, and **BBC Mod Manager** for **[LarpCity (LARP)](https://github.com/larpcity/larp/releases)** and **[VODKA](https://github.com/skuza-oss/vodka/releases)**.
 
+# We do not support the VISE framework or the Kerosene mod menu
+
+Please stop requesting support for either tool. This decision is final.
+
+I’ve experienced harassment and racist abuse from some members of the GTA 6 modding community. I’ve also encountered white supremacist views among some of those members. Those experiences led me to set this boundary for the project.
+
+**PC mod compatibility** — We don’t currently support third-party mods, frameworks, or loaders. Once GTA 6 officially launches on PC, we’ll allow compatibility with other PC mods.
+
 **Updating BBC Mods**
 
 Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.66**. Updating the manager app itself is a separate step.
-
-> [!IMPORTANT]
-> **No Support for Third-Party Mods or Other Frameworks:** We do **not** provide support or compatibility for other mods or other people's frameworks/loaders. Do **not** ask or open issues requesting support for external mods or frameworks — it will not happen.
 
 ## What's new in v0.7.66
 
