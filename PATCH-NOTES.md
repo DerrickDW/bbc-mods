@@ -1,3 +1,13 @@
+## BBC Mods v0.7.72 + BBC Mod Manager v0.3.72
+
+### VISF v0.1.32
+
+Fixed a startup crash reported with MFG Unlocker and DLSS frame generation enabled ([#95](https://github.com/fxceless/bbc-mods/issues/95)). VISF now waits until the first scene to start its overlay. You can keep your graphics settings and use the 3D effect as usual with **C** or **LB + right-stick click**.
+
+Close the game and open BBC Mod Manager. If automatic updates are off, select **Update Mods**. Check that mod support shows **v0.7.72**. Your existing key bindings and settings carry over.
+
+---
+
 ## BBC Mods v0.7.71 + BBC Mod Manager v0.3.71
 
 ### VISF v0.1.31

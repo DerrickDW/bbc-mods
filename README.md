@@ -12,11 +12,11 @@ I’ve experienced harassment and racist abuse from some members of the GTA 6 mo
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.71**. Updating the manager app itself is a separate step.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.72**. Updating the manager app itself is a separate step.
 
-## What's new in v0.7.71
+## What's new in v0.7.72
 
-- VISF v0.1.31 addresses a crash when pressing **C** or **LB + right-stick click** in a scene ([#95](https://github.com/fxceless/bbc-mods/issues/95)). If VISF cannot verify that it can safely draw the effect, the scene continues without the overlay.
+- VISF v0.1.32 fixes a startup crash reported with MFG Unlocker and DLSS frame generation enabled ([#95](https://github.com/fxceless/bbc-mods/issues/95)). The 3D overlay starts with the first scene. You can leave your graphics settings unchanged.
 
 ## In-scene controls
 
