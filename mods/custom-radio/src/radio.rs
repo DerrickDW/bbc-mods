@@ -73,6 +73,26 @@ static ACTIVE_POS_MS: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_DUR_MS: AtomicU64 = AtomicU64::new(0);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static LAST_INPUT_KB: AtomicBool = AtomicBool::new(false);
+static KEEP_CUSTOM_OVERRIDE: AtomicBool = AtomicBool::new(false);
+
+fn last_station_file(root: &std::path::Path) -> PathBuf {
+    root.join("cache").join("last_station.txt")
+}
+
+fn load_last_station_id(root: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(last_station_file(root))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn save_last_station_id(root: &std::path::Path, id: &str) {
+    let p = last_station_file(root);
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(p, id);
+}
 
 #[derive(Clone, Debug)]
 enum Cmd {
@@ -501,6 +521,8 @@ fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
     // The active station was picked by a world radio set, not by a vehicle radio: getting into a vehicle
     // must not carry it in (the vehicle plays its own radio, or nothing when that one is off).
     let mut active_from_set = false;
+    let mut keep_custom_override = false;
+    let mut entered_vehicle_at: Option<Instant> = None;
     let mut folder_cache: HashMap<String, Arc<Mutex<FolderPlaylist>>> = HashMap::new();
     let mut yt_cache: HashMap<String, Arc<Mutex<YtStationCache>>> = HashMap::new();
     let mut worker_handle: Option<std::thread::JoinHandle<()>> = None;
@@ -672,7 +694,28 @@ fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
             let headphones = PLAY_ON_FOOT.load(Ordering::Relaxed);
             if snap.in_vehicle {
                 foot_station = if headphones && !active_from_set { active_idx } else { 0 };
+                entered_vehicle_at = Some(Instant::now());
+                if active_idx == 0
+                    && switch_to.is_none()
+                    && native_stations::lookup_by_ptr(snap.game_station_ptr).is_none()
+                {
+                    let root_dir = rt.cfg.lock().unwrap_or_else(|e| e.into_inner()).root_dir.clone();
+                    if let Some(saved_id) = load_last_station_id(&root_dir) {
+                        let found = rt.cfg.lock().unwrap_or_else(|e| e.into_inner())
+                            .stations
+                            .iter()
+                            .position(|s| s.id == saved_id)
+                            .map(|i| (i + 1, saved_id));
+                        if let Some((idx, sid)) = found {
+                            tracing::info!("custom-radio: auto-restored saved station [{sid}] (#{idx})");
+                            switch_to = Some(idx);
+                            keep_custom_override = true;
+                        }
+                    }
+                }
             } else {
+                keep_custom_override = false;
+                entered_vehicle_at = None;
                 if headphones && active_idx == 0 && foot_station != 0 {
                     tracing::info!("custom-radio: out of the vehicle, back to the station played on foot (#{foot_station})");
                     switch_to = Some(foot_station);
@@ -756,6 +799,7 @@ fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
             last_game_station_ptr = snap.game_station_ptr;
             if switch_to.is_none() {
                 if let Some(native_1based) = native_stations::lookup_by_ptr(snap.game_station_ptr) {
+                    keep_custom_override = false;
                     if native_1based != active_idx {
                         PHONE_PICK.store(false, Ordering::Release);
                         tracing::info!("custom-radio: native wheel/emitter selected station #{native_1based}");
@@ -763,9 +807,17 @@ fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
                         active_from_set = !snap.in_vehicle;
                     }
                 } else if active_idx != 0 && snap.in_vehicle {
-                    tracing::info!("custom-radio: native wheel/emitter switched to stock radio / off");
-                    switch_to = Some(0);
-                    active_from_set = false;
+                    let just_entered = entered_vehicle_at.is_some_and(|t| t.elapsed() < Duration::from_millis(2000));
+                    if !just_entered && wheel::audio_menu_recent(1200) {
+                        keep_custom_override = false;
+                        tracing::info!("custom-radio: native wheel/emitter switched to stock radio / off");
+                        let root_dir = rt.cfg.lock().unwrap_or_else(|e| e.into_inner()).root_dir.clone();
+                        save_last_station_id(&root_dir, "");
+                        switch_to = Some(0);
+                        active_from_set = false;
+                    } else {
+                        keep_custom_override = true;
+                    }
                 }
             }
         }
@@ -811,6 +863,8 @@ fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
                     tracing::info!("custom-radio: switched to Stock Radio");
                 }
                 Some(station) => {
+                    let root_dir = rt.cfg.lock().unwrap_or_else(|e| e.into_inner()).root_dir.clone();
+                    save_last_station_id(&root_dir, &station.id);
                     game_bridge::set_mute_game_radio(true);
                     tracing::info!("custom-radio: tuned to [{}] ({:?})", station.name, station.kind);
                     match &station.kind {
@@ -984,8 +1038,17 @@ fn coordinator_thread(rt: Arc<Runtime>, mut volume: volume::VolumeMemory) {
             // The car radio switched off (A in the radio menu) keeps its station: pause until it's back on.
             // Read now, not from the 200 ms cache: right after getting in (or a switch) it still held the
             // previous station's / on-foot state, so an off radio started playing.
+            KEEP_CUSTOM_OVERRIDE.store(keep_custom_override, Ordering::Relaxed);
             if snap.in_vehicle {
-                vehicle_radio_on = native_stations::station_ptr(active_idx).and_then(game_bridge::vehicle_radio_on);
+                vehicle_radio_on = if keep_custom_override {
+                    if snap.game_station_ptr > 0x10000 {
+                        game_bridge::vehicle_radio_on(snap.game_station_ptr).or(Some(true))
+                    } else {
+                        Some(true)
+                    }
+                } else {
+                    native_stations::station_ptr(active_idx).and_then(game_bridge::vehicle_radio_on)
+                };
                 let off = vehicle_radio_on == Some(false);
                 if CAR_RADIO_OFF.swap(off, Ordering::AcqRel) != off {
                     wheel::request_redraw();
@@ -1563,6 +1626,7 @@ fn input_thread() {
     let mut prev_rb_vol = false;
     // Phone player (`phone_app.rs`): A, D-Pad, R3.
     let mut prev_p = [false; 6];
+    let mut logged_xinput_slot: Option<u32> = None;
 
     loop {
         std::thread::sleep(Duration::from_millis(25));
@@ -1624,14 +1688,20 @@ fn input_thread() {
         // (D-Pad Up / Down also still work if tapped while wheel stays open.)
         if let Some(get) = xinput {
             let mut connected = false;
+            let mut connected_slot = 0u32;
             let mut s = [0u8; 16];
             for slot in 0..4u32 {
                 if unsafe { get(slot, &mut s) } == 0 {
                     connected = true;
+                    connected_slot = slot;
                     break;
                 }
             }
             if connected {
+                if logged_xinput_slot != Some(connected_slot) {
+                    logged_xinput_slot = Some(connected_slot);
+                    tracing::info!("custom-radio input: XInput controller active on slot {connected_slot}");
+                }
                 let btns = u16::from_le_bytes([s[4], s[5]]);
                 let lt_val = s[6];
                 let rt_val = s[7];
@@ -1697,9 +1767,13 @@ fn input_thread() {
                     let rt_now = if rt_held { rt_val >= 35 } else { rt_val > 75 };
                     let lt_now = if lt_held { lt_val >= 35 } else { lt_val > 75 };
 
-                    // In a menu, only while it shows our station (not a switched-off set next to one playing ours).
+                    // In a menu, allow skipping when our wheel tile is focused OR the active vehicle radio is ours.
+                    let active_in_car_ours = snap.in_vehicle
+                        && !CAR_RADIO_OFF.load(Ordering::Acquire)
+                        && (native_stations::lookup_by_ptr(snap.game_station_ptr).is_some()
+                            || KEEP_CUSTOM_OVERRIDE.load(Ordering::Relaxed));
                     if SELECTED_STATION.load(Ordering::Acquire) != 0
-                        && (!wheel::is_audio_menu_open() || wheel::shows_ours())
+                        && (!wheel::is_audio_menu_open() || wheel::shows_ours() || active_in_car_ours)
                     {
                         if rt_now && !rt_held { push_cmd(Cmd::NextTrack); }
                         if lt_now && !lt_held { push_cmd(Cmd::PrevTrack); }

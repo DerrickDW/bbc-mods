@@ -88,6 +88,7 @@ static ORIG_LOAD_TILED_IMAGE: AtomicUsize = AtomicUsize::new(0);
 static HAVE_RAW_IMAGE_CREATE: AtomicBool = AtomicBool::new(false);
 static TEMPLATE_ICON_ID: AtomicU64 = AtomicU64::new(0);
 static LOGGED_ICONS: AtomicUsize = AtomicUsize::new(0);
+static LOGGED_STATION_MASK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 struct IconAtlas {
     youtube: Vec<u8>,
@@ -327,7 +328,12 @@ unsafe extern "win64" fn hook_load_tiled_image(
             };
             let img = unsafe { create_scaleform_raw_image(tex_mgr, pixels) };
             if img != 0 {
-                if LOGGED_ICONS.fetch_add(1, Ordering::Relaxed) < 3 {
+                if let Some(si) = station_idx {
+                    let bit = if si < 32 { 1u32 << si } else { 0 };
+                    if bit != 0 && (LOGGED_STATION_MASK.fetch_or(bit, Ordering::Relaxed) & bit) == 0 {
+                        tracing::info!("custom-radio icons: served native 128x128 station #{si} Scaleform RawImage ({img:#x})");
+                    }
+                } else if LOGGED_ICONS.fetch_add(1, Ordering::Relaxed) < 3 {
                     tracing::info!("custom-radio icons: served native 128x128 {tag} Scaleform RawImage ({img:#x})");
                 }
                 return img;

@@ -290,7 +290,7 @@ unsafe extern "win64" fn hook_init_stations(mgr: usize) {
 
         let station_hash = CUSTOM_STATION_HASH_BASE + i as u32;
         let label_hash = CUSTOM_LABEL_HASH_BASE + i as u32;
-        let wheel_pos = max_wheel_pos.saturating_add(1 + i as u32);
+        let wheel_pos = max_wheel_pos.saturating_add(1000u32.saturating_mul(1 + i as u32));
 
         meta_buf.0[0x08..0x0C].copy_from_slice(&station_hash.to_le_bytes());
         meta_buf.0[0x0C..0x10].copy_from_slice(&wheel_pos.to_le_bytes());
@@ -312,7 +312,7 @@ unsafe extern "win64" fn hook_init_stations(mgr: usize) {
         sdk::set_dynamic_label(label_hash, Some(name));
         crate::text_names::set_name(i, name);
 
-        let extra_flags = stock_icons.get(i % stock_icons.len().max(1)).map_or(0, |&(_, f)| f);
+        let extra_flags = stock_icons.first().map_or(0, |&(_, f)| f);
         // Never a visible stock station's own tile (shared tile = vanishing icon + streaming crash).
         let icon_hash = if use_custom_icons { icons::icon_id_for_station(i, kind) } else { 0 };
 

@@ -101,6 +101,14 @@ All BBC Mods and VISF are loaded via a **universal, version-independent DLL load
 
 ## Custom Radio & Free Spotify Setup
 
+The radio wheel expands when you have more than 30 stations in total. Use **LT / RT** to skip tracks on the active custom station. Custom Radio remembers your last station in `custom-radios\cache\last_station.txt`. To reset it, close the game and delete that file.
+
+### New Game crash with the original radio wheel patch
+
+If you installed the [original wheel patch](https://github.com/fxceless/bbc-mods/issues/55) and New Game stops at `0x03BDDB83`, check `logs\custom-radio.log` for `custom icons via RequestTiledTex`. That patch can keep icon requests alive when the game unloads the store ([#85](https://github.com/fxceless/bbc-mods/issues/85)). The corrected build logs `streaming=on-demand` when it registers the icon store.
+
+Close the game and restore the bundled `custom_radio.dll` from your BBC Mods release to `mods\` on VODKA or `bin\mods\` on LARP. On LARP, move any override at `mods\custom_radio.dll` outside the plugin folders first. Keep your `custom-radios\` folder and `mods.ini`.
+
 ### Easiest Way: Use the GUI Station Editor (`Edit-Radio-Stations.cmd`)
 
 You do **not** need to edit any text files to create stations or change radio options:

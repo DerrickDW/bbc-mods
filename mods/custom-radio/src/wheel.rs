@@ -8,8 +8,15 @@ use crate::sdk::{self, ms, read};
 
 pub const WHEEL_ROOT_HASH: u32 = 0xAAE9_639C;
 pub const WHEEL_CTRL_HASH: u32 = 0xD00D_4C5F;
+const WHEEL_RADIO_LIST_HASH: u32 = 0xF0A8_4036;
 
 const RVA_UI_REFRESH_FIELD: usize = 0x044D_1200;
+const RVA_GET_MAX_POOL: usize = 0x0230_1D90;
+const ENTRY_GET_MAX_POOL: &[u8] = &[0x8B, 0x81, 0x10, 0x02, 0x00, 0x00];
+const RVA_SET_LIST_TOTAL_FOCUS: usize = 0x0230_E4B0;
+const ENTRY_SET_LIST_TOTAL_FOCUS: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28,
+];
 const ENTRY_UI_REFRESH_FIELD: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89];
 
 // Standalone minimal hooks (verified in `game_scarlett_master.exe` 1.0.2.1):
@@ -59,8 +66,14 @@ static CR_ORIG_LOCK: AtomicUsize = AtomicUsize::new(0);
 #[unsafe(no_mangle)]
 static CR_NATIVES_LOCK_OBJ: AtomicUsize = AtomicUsize::new(usize::MAX);
 
+static ORIG_GET_MAX_POOL: AtomicUsize = AtomicUsize::new(0);
+static ORIG_SET_LIST_TOTAL_FOCUS: AtomicUsize = AtomicUsize::new(0);
+static LOGGED_POOL_EXPAND: AtomicBool = AtomicBool::new(false);
+
 static AUDIO_MENU_OPEN: AtomicBool = AtomicBool::new(false);
 static AUDIO_MENU_SEEN_MS: AtomicU64 = AtomicU64::new(0);
+static AUDIO_MENU_CLOSED_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_SET_FOCUSED: AtomicI32 = AtomicI32::new(-1);
 static LAST_ROOT: AtomicUsize = AtomicUsize::new(0);
 static LAST_ROOT_MS: AtomicU64 = AtomicU64::new(0);
 static WHEEL_CTX: AtomicUsize = AtomicUsize::new(0);
@@ -168,6 +181,58 @@ extern "C" fn cr_tick_callback() {
     crate::radio::tick();
 }
 
+fn compute_radio_pool_cap(cap: u32, total: u32, known: u32) -> u32 {
+    total.max(known).saturating_add(2).max(cap).min(128)
+}
+
+unsafe extern "win64" fn hook_get_max_pool(this: usize) -> u32 {
+    type Orig = unsafe extern "win64" fn(usize) -> u32;
+    let orig: Orig = unsafe { std::mem::transmute(ORIG_GET_MAX_POOL.load(Ordering::Acquire)) };
+    let cap = unsafe { orig(this) };
+    if this > 0x10000
+        && read::<u32>(this + 0x108) == Some(WHEEL_ROOT_HASH)
+        && read::<u32>(this + 0x10C) == Some(WHEEL_RADIO_LIST_HASH)
+    {
+        let tot = read::<u32>(this + 0x120).unwrap_or(0);
+        let known = (crate::native_stations::stock_wheel_count()
+            + crate::native_stations::registered_count()) as u32;
+        let needed = compute_radio_pool_cap(cap, tot, known);
+        if needed > cap {
+            unsafe { ((this + 0x210) as *mut u32).write_volatile(needed) };
+            if !LOGGED_POOL_EXPAND.swap(true, Ordering::AcqRel) {
+                tracing::info!(
+                    "custom-radio wheel: expanded Radio Wheel UI list pool cap {cap} -> {needed} (total={tot}, known={known}, persisted=[+0x210])"
+                );
+            }
+            return needed;
+        }
+    }
+    cap
+}
+
+unsafe extern "win64" fn hook_set_list_total_focus(this_list: usize, total: u32, focus: i32) {
+    if this_list > 0x10000
+        && read::<u32>(this_list + 0x118) == Some(WHEEL_ROOT_HASH)
+        && read::<u32>(this_list + 0x11C) == Some(WHEEL_RADIO_LIST_HASH)
+    {
+        let cap = read::<u32>(this_list + 0x220).unwrap_or(0);
+        let known = (crate::native_stations::stock_wheel_count()
+            + crate::native_stations::registered_count()) as u32;
+        let needed = compute_radio_pool_cap(cap, total, known);
+        if needed > cap {
+            unsafe { ((this_list + 0x220) as *mut u32).write_volatile(needed) };
+            if !LOGGED_POOL_EXPAND.swap(true, Ordering::AcqRel) {
+                tracing::info!(
+                    "custom-radio wheel: expanded Radio Wheel UI list pool cap {cap} -> {needed} (total={total}, known={known}, via=set_total_focus)"
+                );
+            }
+        }
+    }
+    type Orig = unsafe extern "win64" fn(usize, u32, i32);
+    let orig: Orig = unsafe { std::mem::transmute(ORIG_SET_LIST_TOTAL_FOCUS.load(Ordering::Acquire)) };
+    unsafe { orig(this_list, total, focus) };
+}
+
 pub fn install(base: usize) {
     BASE.store(base, Ordering::Release);
     CR_NATIVES_LOCK_OBJ.store(base + RVA_NATIVES_LOCK_OBJ, Ordering::Release);
@@ -191,9 +256,32 @@ pub fn install(base: usize) {
         sdk::detour(base + RVA_NATIVES_LOCK_FN, ENTRY_NATIVES_LOCK_FN, &[], cr_lock_stub as *const () as usize, &CR_ORIG_LOCK)
     }
     .is_ok();
+    let ok_pool = check(RVA_GET_MAX_POOL, ENTRY_GET_MAX_POOL)
+        && read::<u8>(base + RVA_GET_MAX_POOL + 6) == Some(0xC3)
+        && unsafe {
+            sdk::detour(
+                base + RVA_GET_MAX_POOL,
+                ENTRY_GET_MAX_POOL,
+                &[],
+                hook_get_max_pool as *const () as usize,
+                &ORIG_GET_MAX_POOL,
+            )
+        }
+        .is_ok();
+    let ok_focus = check(RVA_SET_LIST_TOTAL_FOCUS, ENTRY_SET_LIST_TOTAL_FOCUS)
+        && unsafe {
+            sdk::detour(
+                base + RVA_SET_LIST_TOTAL_FOCUS,
+                ENTRY_SET_LIST_TOTAL_FOCUS,
+                &[],
+                hook_set_list_total_focus as *const () as usize,
+                &ORIG_SET_LIST_TOTAL_FOCUS,
+            )
+        }
+        .is_ok();
 
     tracing::info!(
-        "custom-radio wheel: hooks placed (ui_event={ok_ev}, ui_reply={ok_rp}, natives_lock={ok_lk}, refresh={})",
+        "custom-radio wheel: hooks placed (ui_event={ok_ev}, ui_reply={ok_rp}, natives_lock={ok_lk}, refresh={}, pool_cap={ok_pool}, list_focus={ok_focus})",
         HAVE_REFRESH_FIELD.load(Ordering::Relaxed)
     );
 }
@@ -204,6 +292,17 @@ pub fn is_audio_menu_open() -> bool {
     }
     let age = (ms() as u64).saturating_sub(AUDIO_MENU_SEEN_MS.load(Ordering::Relaxed));
     age < 15_000
+}
+
+pub fn audio_menu_recent(grace_ms: u64) -> bool {
+    let now = ms() as u64;
+    if AUDIO_MENU_OPEN.load(Ordering::Acquire)
+        && now.saturating_sub(AUDIO_MENU_SEEN_MS.load(Ordering::Relaxed)) < 2500
+    {
+        return true;
+    }
+    let closed = AUDIO_MENU_CLOSED_MS.load(Ordering::Relaxed);
+    closed != 0 && now.saturating_sub(closed) < grace_ms
 }
 
 pub fn request_redraw() {
@@ -401,14 +500,18 @@ pub fn on_controller_refresh(is_object: bool, addr: usize) {
             && read::<u8>(addr.wrapping_sub(4)).is_some_and(|b| b <= 1)
             && read::<u8>(addr.wrapping_sub(3)).is_some_and(|b| b <= 1)
         {
-            AUDIO_MENU_OPEN.store(false, Ordering::Release);
+            if AUDIO_MENU_OPEN.swap(false, Ordering::AcqRel) {
+                AUDIO_MENU_CLOSED_MS.store(ms() as u64, Ordering::Relaxed);
+            }
         }
     }
     if read::<u8>(addr) == Some(1)
         && read::<i32>(addr + 3) == Some(2)
         && read::<u8>(addr.wrapping_sub(1)).is_some_and(|b| b <= 1)
     {
-        AUDIO_MENU_OPEN.store(false, Ordering::Release);
+        if AUDIO_MENU_OPEN.swap(false, Ordering::AcqRel) {
+            AUDIO_MENU_CLOSED_MS.store(ms() as u64, Ordering::Relaxed);
+        }
     }
 }
 
@@ -485,6 +588,7 @@ pub fn on_wheel_refresh(is_object: bool, addr: usize) {
             | R_TIME_REMAINING
             | R_PLAYBACK_NORM
             | R_FOCUSED_TRAY
+            | R_SET_FOCUSED
     ) {
         AUDIO_MENU_OPEN.store(true, Ordering::Release);
         AUDIO_MENU_SEEN_MS.store(ms() as u64, Ordering::Relaxed);
@@ -499,6 +603,9 @@ pub fn on_wheel_refresh(is_object: bool, addr: usize) {
         NEED_REDRAW.store(true, Ordering::Release);
     }
     if off == R_SET_FOCUSED {
+        if let Some(idx) = read::<i32>(addr) {
+            LAST_SET_FOCUSED.store(idx, Ordering::Relaxed);
+        }
         NEED_REDRAW.store(true, Ordering::Release);
     }
 
@@ -589,11 +696,23 @@ fn should_override_wheel() -> bool {
         }
         // In a vehicle, follow the focused tile: browsing the stock stations while ours plays shows theirs.
         // A stale write over a stock tile on a focus change is hidden again by the next redraw (`OVERRIDDEN`).
-        let tray = LAST_TRAY_IDX.load(Ordering::Relaxed);
-        if tray < 0 || stock_n <= 0 {
-            return crate::native_stations::lookup_by_ptr(snap.game_station_ptr).is_some();
+        let ours = crate::native_stations::registered_count() as i32;
+        let focused = if r != 0 { read::<i32>(r + R_SET_FOCUSED) } else { None }.or_else(|| {
+            let v = LAST_SET_FOCUSED.load(Ordering::Relaxed);
+            (v >= 0).then_some(v)
+        });
+        if stock_n > 0
+            && let Some(f) = focused
+            && f >= 0
+            && f < stock_n + ours
+        {
+            return f >= stock_n;
         }
-        return tray >= stock_n;
+        let tray = LAST_TRAY_IDX.load(Ordering::Relaxed);
+        if tray > 0 && stock_n > 0 {
+            return tray >= stock_n;
+        }
+        return crate::native_stations::lookup_by_ptr(snap.game_station_ptr).is_some();
     }
     true
 }
@@ -732,5 +851,18 @@ pub fn redraw_if_needed() {
     IN_OUR_REFRESH.with(|f| f.set(false));
     if !LOGGED_REDRAW.swap(true, Ordering::AcqRel) {
         tracing::info!("custom-radio wheel: pushed full Radio Wheel redraw ({} - {})", np.artist, np.title);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn radio_pool_cap_expands_beyond_30_and_clamps() {
+        assert_eq!(compute_radio_pool_cap(30, 41, 41), 43);
+        assert_eq!(compute_radio_pool_cap(30, 22, 22), 30);
+        assert_eq!(compute_radio_pool_cap(30, 0, 41), 43);
+        assert_eq!(compute_radio_pool_cap(30, 200, 41), 128);
     }
 }

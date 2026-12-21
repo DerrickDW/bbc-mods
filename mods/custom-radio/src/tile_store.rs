@@ -19,6 +19,8 @@
 //!
 //! The records copy the format, page and file of a stock icon tile (the template): the streamer reads a valid
 //! 128x128 tile into our own slot. What the wheel draws for our ids is our Scaleform RawImage (`icons.rs`).
+//! Let the UI own every streaming request. A persistent request can outlive this store during New Game,
+//! even when the request and lock entry bytes match (#85).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -116,7 +118,9 @@ pub fn record_for(ids: &[u64], k: usize, template: usize, portrait: usize) -> us
             }
         }
     }
-    read::<usize>(store).map_or(0, |recs| recs + k * 8)
+    read::<usize>(store)
+        .filter(|&recs| recs > 0x10000 && STORE.load(Ordering::Acquire) == store)
+        .map_or(0, |recs| recs + k * 8)
 }
 
 fn still_registered(base: usize, store: usize) -> bool {
@@ -146,6 +150,11 @@ fn record_and_page(base: usize, template: usize) -> Option<(u64, u32, u64)> {
     let slot = (template - t_recs) / 8;
     let page = read::<u64>(t_pages + (slot / 3) * 8).map_or(0, |w| (w >> ((slot % 3) * 21)) & 0x1F_FFFF);
     Some((t_rec, t_idx, page))
+}
+
+/// Copy the format and flags, but never inherit the template's store index or live texture slot.
+fn unbound_record(template: u64, store_index: u32) -> u64 {
+    (template & 0x0000_FF00_FFFF_FFFF) | (u64::from(store_index) << 32)
 }
 
 unsafe fn register(base: usize, ids: &[u64], template: usize, portrait: usize) -> usize {
@@ -204,13 +213,12 @@ unsafe fn register(base: usize, ids: &[u64], template: usize, portrait: usize) -
         tracing::warn!("custom-radio tile store: title store table full ({count})");
         return 0;
     }
-    // Same record as the template (format descriptor, flags), but in our store and without a texture slot yet.
-    let rec = (t_rec & 0x0000_FF00_FFFF_FFFF) | ((count as u64) << 32);
+    let rec = unbound_record(t_rec, count);
     unsafe {
         for (k, &id) in ids.iter().enumerate() {
             let (r, pg) = match portrait {
                 Some((p_rec, p_page)) if crate::icons::PLAYER_ART_IDS.contains(&id) => {
-                    ((p_rec & 0x0000_FF00_FFFF_FFFF) | ((count as u64) << 32), p_page)
+                    (unbound_record(p_rec, count), p_page)
                 }
                 _ => (rec, page),
             };
@@ -231,12 +239,52 @@ unsafe fn register(base: usize, ids: &[u64], template: usize, portrait: usize) -
         ((base + RVA_STORE_TABLE + count as usize * 8) as *mut usize).write(store);
         std::sync::atomic::fence(Ordering::Release);
         ((base + RVA_STORE_COUNT) as *mut u32).write_volatile(count + 1);
+        // An unload can start as soon as we unlock. The destructor must already recognize our
+        // borrowed file handle, and we must never republish a store it just destroyed.
+        STORE.store(store, Ordering::Release);
         unlock();
     }
-    STORE.store(store, Ordering::Release);
     tracing::info!(
         "custom-radio tile store: registered store #{count} at {store:#x} ({n} records at {recs:#x}, template record \
-         {t_rec:#018x} from store #{t_idx} slot {t_slot}, page {page:#x})"
+         {t_rec:#018x} from store #{t_idx} slot {t_slot}, page {page:#x}, streaming=on-demand)"
     );
     store
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reloaded_icons_start_without_a_texture_slot() {
+        let template = 0xCDEF_AB04_1234_5678;
+        let first = unbound_record(template, 57);
+        assert_eq!(first, 0x0000_AB39_1234_5678);
+        let in_use = first | (0x4321 << 48);
+        assert_eq!(unbound_record(in_use, 58), 0x0000_AB3A_1234_5678);
+    }
+
+    #[test]
+    fn unload_detaches_only_our_borrowed_handle_before_forwarding() {
+        // Simulate the title recording which handle it would close in the first word.
+        unsafe extern "win64" fn destroy(store: usize) {
+            unsafe { (store as *mut u64).write(((store + 8) as *const u64).read()) };
+        }
+        ORIG_DESTROY_STORE.store(destroy as *const () as usize, Ordering::Release);
+        let mut stock = [0_u64, 42];
+        let mut ours = [0_u64, 42];
+        let ptr = ours.as_mut_ptr() as usize;
+        for handle in [42, 43] {
+            // New Game can reuse the same store address with a different template.
+            ours[1] = handle;
+            STORE.store(ptr, Ordering::Release);
+            unsafe { hook_destroy_store(stock.as_mut_ptr() as usize) };
+            assert_eq!(stock, [42, 42]);
+            assert_eq!(STORE.load(Ordering::Acquire), ptr);
+            unsafe { hook_destroy_store(ptr) };
+            assert_eq!(ours[0], u64::MAX);
+            assert_eq!(STORE.load(Ordering::Acquire), 0);
+        }
+        ORIG_DESTROY_STORE.store(0, Ordering::Release);
+    }
 }
