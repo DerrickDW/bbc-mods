@@ -287,6 +287,30 @@ struct AppliedPedState {
     reload_settled_logged: bool,
 }
 
+impl AppliedPedState {
+    /// Track writes to the expression and rig channels independently of face and bone edits.
+    /// Keep a partial write pending until both components are ready or the game restores them.
+    fn sync_shape(
+        &mut self,
+        generation: u64,
+        shape: Option<&BodyPreset>,
+        apply: impl FnOnce(&BodyPreset) -> (bool, bool),
+        restore: impl FnOnce() -> bool,
+    ) {
+        if let Some(preset) = shape {
+            if self.morphed && self.applied_gen == generation {
+                return;
+            }
+            let (expr, rig) = apply(preset);
+            self.morphed |= expr || rig;
+            self.applied_gen = if expr && rig { generation } else { u64::MAX };
+        } else if self.morphed && restore() {
+            self.morphed = false;
+            self.applied_gen = generation;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PedComposerDelta {
     tier_changed: bool,
@@ -619,6 +643,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
         let refit_cfg = state::garment_refit();
         let player = rva::local_player_ped();
         let player_slot = player.and_then(rva::identify_ped);
+        let player_model = player.and_then(rva::ped_model_key64);
         let in_wardrobe = wardrobe_studio::in_wardrobe();
         let on_body_tab = wardrobe_studio::on_body_tab();
         if in_wardrobe {
@@ -760,12 +785,15 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
             live_keys.push(key);
 
             let is_player = player == Some(row.ped);
+            let is_preview = morphs::is_shop_preview(
+                shop_menu_active, player_slot, player_model, row.story_slot, row.model_key,
+            );
             let desired = state::effective_preset_for_ped(
                 row.ped,
                 row.handle,
                 row.model_key,
                 row.is_male,
-                is_player,
+                is_player || is_preview,
                 row.story_slot,
             );
 
@@ -796,10 +824,13 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
             });
             let mut next = prev_st;
 
-            if let Some(preset) = desired {
-                if dirty || prev_st.applied_gen != cur_gen || !prev_st.morphed {
+            // Face, detail and bone-only edits must not zero the game's body shape.
+            next.sync_shape(
+                cur_gen,
+                desired.as_ref().filter(|p| morphs::has_shape_morphs(p, row.is_male)),
+                |preset| {
                     let (e_ok, r_ok) =
-                        morphs::apply_morphs_to_ped_by_gender(row.ped, row.is_male, &preset);
+                        morphs::apply_morphs_to_ped_by_gender(row.ped, row.is_male, preset);
                     if dirty && (row.story_slot.is_some() || ambient_logged < 4) {
                         if row.story_slot.is_none() {
                             ambient_logged += 1;
@@ -811,9 +842,18 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                             preset.name
                         );
                     }
-                    next.applied_gen = cur_gen;
-                    next.morphed = true;
-                }
+                    (e_ok, r_ok)
+                },
+                || {
+                    let restored = morphs::restore_vanilla_bodyshape(row.ped, row.handle);
+                    if restored && row.story_slot.is_some() {
+                        tracing::info!("vi_body [restore]: native body writer called for {:?} ped={:#x}", row.story_slot, row.ped);
+                    }
+                    restored
+                },
+            );
+
+            if let Some(preset) = desired {
                 let need_bones = !preset.bones.is_neutral() || bones::needs_garment_refit(&preset, &refit_cfg);
                 let need_lips = !preset.lips.is_neutral();
                 if need_bones || need_lips {
@@ -826,11 +866,6 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                         }
                     }
                 }
-            } else if prev_st.morphed {
-                // Cleanly restore each ped's exact native vanilla the Xbox title body shape!
-                let _ = morphs::restore_vanilla_bodyshape(row.ped, row.is_male, row.story_slot);
-                next.applied_gen = cur_gen;
-                next.morphed = false;
             }
 
             // Story-slot skin normal tier, GPU skin overlays (Cellulite/Stretchmarks/Tanlines),
@@ -1436,8 +1471,6 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         let root = state::init();
         hair_makeup::init_persistent_body_mods();
         char_mix::init_persistent_char_mix();
-        morphs::update_desired_tiers();
-        body_details::update_desired_details();
         let has_sdk = sdk::init();
 
         sdk::host_log(&format!(
@@ -1459,6 +1492,9 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         accessory_guard::install(base);
         live_preview::install(base);
         mod_settings::register_all();
+        // Registration replays saved switches synchronously, before any ped can spawn.
+        morphs::update_desired_tiers();
+        body_details::update_desired_details();
 
         match unsafe {
             detour::detour_or_chain(
@@ -1509,6 +1545,25 @@ mod tests {
             in_native_shower: false,
             reload_settled_logged: false,
         }
+    }
+
+    #[test]
+    fn stock_skips_untouched_peds_and_retries_restoration_until_ready() {
+        let mut st = fresh_ped_state();
+        let mut preset = BodyPreset::stock("Jason", body_core::BodyGender::Male);
+        preset.set_morph("gcmusclechest", 0.9);
+        let skip = || panic!("unexpected native restore");
+        st.sync_shape(1, None, |_| unreachable!(), skip);
+        st.sync_shape(2, Some(&preset), |_| (true, false), skip);
+        assert!(st.morphed);
+        st.sync_shape(2, Some(&preset), |_| (true, true), skip);
+        assert_eq!(st.applied_gen, 2);
+        st.sync_shape(2, Some(&preset), |_| panic!("duplicate write"), skip);
+        st.sync_shape(3, None, |_| unreachable!(), || false);
+        assert!(st.morphed);
+        st.sync_shape(3, None, |_| unreachable!(), || true);
+        assert!(!st.morphed);
+        st.sync_shape(4, None, |_| unreachable!(), skip);
     }
 
     #[test]

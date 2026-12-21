@@ -76,8 +76,16 @@ extern "C" fn get_enabled() -> bool { state::is_enabled() }
 extern "C" fn set_enabled(v: bool) { state::set_enabled(v); }
 extern "C" fn get_npcs() -> bool { state::apply_to_npcs() }
 extern "C" fn set_npcs(v: bool) { state::set_apply_to_npcs(v); }
-extern "C" fn get_uncapped() -> bool { current_draft_for_sculpt().uncapped }
-extern "C" fn set_uncapped(v: bool) { update_sculpt_draft(|p| p.uncapped = v); }
+extern "C" fn get_jason_body() -> bool { state::jason_body_enabled() }
+extern "C" fn set_jason_body(v: bool) { state::set_jason_body_enabled(v); }
+// This flag belongs to the preset. Registering it as a global switch replays mods.ini
+// at startup and saves a new Custom preset before a character has even spawned.
+extern "C" fn values_uncapped(ctx: *mut c_void, push: CValuesPush) {
+    push_str(ctx, push, "Off");
+    push_str(ctx, push, "On");
+}
+extern "C" fn get_uncapped() -> usize { usize::from(current_draft_for_sculpt().uncapped) }
+extern "C" fn set_uncapped(i: usize) { update_sculpt_draft(|p| p.uncapped = i != 0); }
 
 // --- Per-character Auto-Load preset pickers (strictly gender-isolated) ---
 extern "C" fn values_female_presets(ctx: *mut c_void, push: CValuesPush) {
@@ -614,10 +622,11 @@ pub fn register_all() {
     sdk::register_choice(g1, "vi_body.mandy", "Mandy Auto-Load Preset", "Female body preset automatically loaded onto Mandy.", values_female_presets, get_mandy, set_mandy);
     sdk::register_choice(g1, "vi_body.vicky", "Vicky Auto-Load Preset", "Female body preset automatically loaded onto Vicky.", values_female_presets, get_vicky, set_vicky);
     sdk::register_choice(g1, "vi_body.lucia", "Lucia Auto-Load Preset", "Female body preset automatically loaded onto Lucia.", values_female_presets, get_lucia, set_lucia);
-    sdk::register_choice(g1, "vi_body.jason", "Jason Auto-Load Preset", "Male body preset automatically loaded onto Jason (includes male anatomy).", values_male_presets, get_jason, set_jason);
+    sdk::register_switch(g1, "vi_body.jason_body", "Jason Body Presets", "Turn off to keep Jason's in-game physique and muscle level. His saved preset stays selected and face edits still apply.", get_jason_body, set_jason_body);
+    sdk::register_choice(g1, "vi_body.jason", "Jason Auto-Load Preset", "Applied when Jason Body Presets is on. Vanilla Stock keeps his in-game muscle level.", values_male_presets, get_jason, set_jason);
     sdk::register_choice(g1, "vi_body.target", "Sculpt Target Character", "Which character the Body slider tabs below edit live.", values_sculpt_target, get_sculpt_target, set_sculpt_target);
     sdk::register_choice(g1, "vi_body.normals", "Skin Normal / Abs Tier", "Select Smooth, Athletic, Six-Pack Abs, or Heavy sculpted skin normals.", values_normal_tier, get_normal_tier, set_normal_tier);
-    sdk::register_switch(g1, "vi_body.uncapped", "Uncapped Slider Limits", "Allow extreme slider ranges beyond Rockstar's vanilla clamps.", get_uncapped, set_uncapped);
+    sdk::register_choice(g1, "vi_body.uncapped", "Uncapped Slider Limits", "Allow extreme slider ranges for this preset.", values_uncapped, get_uncapped, set_uncapped);
     sdk::register_choice(g1, "vi_body.save", "Save / Reset Sculpt Draft", "Step Right to save & auto-load your sculpted sliders for the active target character.", values_save_action, get_save_action, set_save_action);
 
     // Tab 2: Chest & Butt

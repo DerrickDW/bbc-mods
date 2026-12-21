@@ -198,11 +198,26 @@ pub fn desired_tier(slot: CharacterSlot) -> u32 {
     DESIRED_TIER[slot_idx(slot)].load(Ordering::Acquire)
 }
 
+/// A face, skin detail or bone-only preset is not a request to overwrite every GC channel.
+pub fn has_shape_morphs(preset: &BodyPreset, is_male: bool) -> bool {
+    preset.morphs.iter().any(|(id, &value)| {
+        value.is_finite() && value != 0.0
+            && body_core::find_morph_channel(id).is_some_and(|ch| if is_male { ch.male } else { ch.female })
+    })
+}
+
+fn preset_tier(preset: &BodyPreset, is_male: bool) -> u32 {
+    if preset.normal_tier == NormalTier::Auto && !has_shape_morphs(preset, is_male) {
+        TIER_PASSTHROUGH
+    } else {
+        tier_to_u32(preset.resolved_normal_tier())
+    }
+}
+
 pub fn update_desired_tiers() {
     for slot in CharacterSlot::ALL {
-        let t = state::effective_preset(slot)
-            .filter(|p| !p.is_vanilla_passthrough())
-            .map(|p| tier_to_u32(p.resolved_normal_tier()))
+        let t = state::render_preset(slot)
+            .map(|p| preset_tier(&p, slot.is_male()))
             .unwrap_or(TIER_PASSTHROUGH);
         DESIRED_TIER[slot_idx(slot)].store(t, Ordering::Release);
     }
@@ -219,6 +234,16 @@ fn lookup_ent_component(ent_tbl: usize, comp_idx_byte: u8) -> Option<usize> {
         }
     }
     None
+}
+
+fn rig_component(ent_tbl: usize) -> Option<usize> {
+    let b = base();
+    let parent_idx = unsafe { rd::<u8>(b + RVA_RIG_PARENT_IDX)? };
+    let rig_idx = unsafe { rd::<u8>(b + RVA_RIG_COMP_IDX)? };
+    let parent = lookup_ent_component(ent_tbl, parent_idx)?;
+    let holder = unsafe { rd::<usize>(parent + 0x18) }.filter(|&p| is_valid_ptr(p))?;
+    let index = unsafe { rd::<u8>(holder + 0xC0 + rig_idx as usize) }.filter(|&i| i != 0xFF)?;
+    unsafe { rd::<usize>(holder + 0x10 + index as usize * 8) }.filter(|&p| is_valid_ptr(p))
 }
 
 /// Applies all 36 native in-game `GC*` body shape expression + rig channels from `preset` onto any
@@ -266,97 +291,78 @@ pub fn apply_morphs_to_ped_by_gender(ped: usize, is_male: bool, preset: &BodyPre
     }
 
     // 2. Female / Male Body_Shapes rig inputs (`0x144F95310(rig_comp, rig_hash, f32)`).
-    if let (Some(p_idx), Some(r_idx)) = (
-        unsafe { rd::<u8>(b + RVA_RIG_PARENT_IDX) },
-        unsafe { rd::<u8>(b + RVA_RIG_COMP_IDX) },
-    ) {
-        if let Some(parent_comp) = lookup_ent_component(ent_tbl, p_idx) {
-            if let Some(rig_holder) =
-                unsafe { rd::<usize>(parent_comp + 0x18) }.filter(|&p| is_valid_ptr(p))
-            {
-                if let Some(u) = unsafe { rd::<u8>(rig_holder + 0xC0 + r_idx as usize) }
-                    .filter(|&u| u != 0xFF)
-                {
-                    if let Some(rig_comp) =
-                        unsafe { rd::<usize>(rig_holder + 0x10 + (u as usize) * 8) }
-                            .filter(|&p| is_valid_ptr(p))
-                    {
-                        let set_rig: unsafe extern "system" fn(usize, u32, f32) =
-                            unsafe { std::mem::transmute(b + RVA_SET_RIG_FLOAT) };
-                        for ch in NATIVE_MORPH_CHANNELS {
-                            if (is_male && !ch.male) || (!is_male && !ch.female) {
-                                continue;
-                            }
-                            let raw = preset.get_morph(ch.id);
-                            let (lo, hi) = if preset.uncapped {
-                                (ch.ext_min, ch.ext_max)
-                            } else {
-                                (ch.std_min, ch.std_max)
-                            };
-                            let val = raw.clamp(lo, hi);
-                            if val >= 0.0 {
-                                unsafe { set_rig(rig_comp, ch.pos_rig_hash, val) };
-                                if let Some(neg) = ch.neg_rig_hash {
-                                    unsafe { set_rig(rig_comp, neg, 0.0) };
-                                }
-                            } else {
-                                unsafe { set_rig(rig_comp, ch.pos_rig_hash, 0.0) };
-                                if let Some(neg) = ch.neg_rig_hash {
-                                    unsafe { set_rig(rig_comp, neg, -val) };
-                                }
-                            }
-                        }
-                        rig_ok = true;
-                    }
+    if let Some(rig_comp) = rig_component(ent_tbl) {
+        let set_rig: unsafe extern "system" fn(usize, u32, f32) =
+            unsafe { std::mem::transmute(b + RVA_SET_RIG_FLOAT) };
+        for ch in NATIVE_MORPH_CHANNELS {
+            if (is_male && !ch.male) || (!is_male && !ch.female) {
+                continue;
+            }
+            let raw = preset.get_morph(ch.id);
+            let (lo, hi) = if preset.uncapped {
+                (ch.ext_min, ch.ext_max)
+            } else {
+                (ch.std_min, ch.std_max)
+            };
+            let val = raw.clamp(lo, hi);
+            if val >= 0.0 {
+                unsafe { set_rig(rig_comp, ch.pos_rig_hash, val) };
+                if let Some(neg) = ch.neg_rig_hash {
+                    unsafe { set_rig(rig_comp, neg, 0.0) };
+                }
+            } else {
+                unsafe { set_rig(rig_comp, ch.pos_rig_hash, 0.0) };
+                if let Some(neg) = ch.neg_rig_hash {
+                    unsafe { set_rig(rig_comp, neg, -val) };
                 }
             }
         }
+        rig_ok = true;
     }
 
     (expr_ok, rig_ok)
 }
 
-/// Convenience wrapper for the 4 protagonist/story slots.
-pub fn apply_morphs_to_ped(ped: usize, slot: CharacterSlot, preset: &BodyPreset) -> (bool, bool) {
-    apply_morphs_to_ped_by_gender(ped, slot.is_male(), preset)
+/// Replay the current outfit's native expression/rig writer, including the saved muscle level.
+/// Look 0 is a reference shape, not the player's current body. Retry while streaming.
+pub fn restore_vanilla_bodyshape(ped: usize, handle: u32) -> bool {
+    let b = base();
+    if b == 0 || !rva::is_ped_handle_live(ped, handle) {
+        return false;
+    }
+    let Some(cloth) = rva::get_ped_cloth_comp(ped) else { return false };
+    if unsafe { rd::<usize>(cloth + 8) }.map(|p| p & !0xF) != Some(ped)
+        || unsafe { rd::<u32>(cloth + 0x160) }.unwrap_or(0) == 0
+    {
+        return false;
+    }
+    // 0x141183650 returns early without an expression component and dereferences
+    // the rig holder via 0x144DB7870. Neither is guaranteed during an outfit swap.
+    let get_table: unsafe extern "system" fn(u32) -> usize =
+        unsafe { std::mem::transmute(b + RVA_GET_ENT_TBL) };
+    let table = unsafe { get_table(handle) };
+    if !is_valid_ptr(table)
+        || unsafe { rd::<u8>(b + RVA_EXPR_COMP_IDX) }
+            .and_then(|idx| lookup_ent_component(table, idx)).is_none()
+        || rig_component(table).is_none()
+    {
+        return false;
+    }
+    let write_stock_floats: unsafe extern "system" fn(usize) =
+        unsafe { std::mem::transmute(b + RVA_APPLY_BODYSHAPE_FLOATS) };
+    unsafe { write_stock_floats(cloth) };
+    true
 }
 
-/// Restores a ped back to its true native in-game vanilla body shape:
-/// - For Lucia / Mandy / Vicky / Jason: applies their verified Look 0 stock shape (`BodyPreset::vanilla_character`).
-/// - For arbitrary world / ambient NPCs: calls the game's stock expression+rig writer `0x141183650(ped_cloth_comp)`
-///   directly (verified pure expression/rig write with zero drawable rebuild or recursion) so the engine
-///   cleanly re-applies that NPC's exact original spawned vanilla shape!
-pub fn restore_vanilla_bodyshape(ped: usize, is_male: bool, story_slot: Option<CharacterSlot>) -> bool {
-    if let Some(slot) = story_slot {
-        let stock = BodyPreset::vanilla_character(slot);
-        let (e_ok, r_ok) = apply_morphs_to_ped(ped, slot, &stock);
-        return e_ok || r_ok;
-    }
-    let b = base();
-    if b != 0 && is_valid_ptr(ped) {
-        if let Some(cloth_comp) = rva::get_ped_cloth_comp(ped) {
-            let owner_ok = unsafe { rd::<u64>(cloth_comp + 8) }
-                .map(|raw| ((raw & !0xF) as usize) == ped)
-                .unwrap_or(false);
-            if owner_ok && unsafe { rd::<u32>(cloth_comp + 0x160) }.unwrap_or(0) != 0 {
-                let write_stock_floats: unsafe extern "system" fn(usize) =
-                    unsafe { std::mem::transmute(b + RVA_APPLY_BODYSHAPE_FLOATS) };
-                unsafe { write_stock_floats(cloth_comp) };
-                return true;
-            }
-        }
-    }
-    // Fallback if `ped_cloth_comp` isn't resident yet: neutralize channels cleanly.
-    let neutral = BodyPreset::stock(
-        "Vanilla Stock",
-        if is_male {
-            body_core::BodyGender::Male
-        } else {
-            body_core::BodyGender::Female
-        },
-    );
-    let (e_ok, r_ok) = apply_morphs_to_ped_by_gender(ped, is_male, &neutral);
-    e_ok || r_ok
+/// Shop clones use their player's story preset even with world NPC overrides disabled.
+pub fn is_shop_preview(
+    shop_active: bool,
+    player_slot: Option<CharacterSlot>,
+    player_model: Option<u64>,
+    slot: Option<CharacterSlot>,
+    model: u64,
+) -> bool {
+    shop_active && slot.is_some() && slot == player_slot && model != 0 && Some(model) == player_model
 }
 
 /// Post-hook on `0x141182D30(ped_cloth_comp, apply_shapes)`: lets the Xbox title apply the character's
@@ -388,15 +394,24 @@ unsafe extern "system" fn hook_apply_bodyshape(ped_cloth_comp: usize, apply_shap
     }
     let handle = unsafe { rd::<u32>(ped + rva::ENT_HANDLE_OFF) }.unwrap_or(0);
     let model_key = rva::ped_model_key64(ped).unwrap_or(0);
-    let is_player = rva::local_player_ped() == Some(ped);
+    let player = rva::local_player_ped();
+    let is_player = player == Some(ped);
     let story_slot = rva::identify_ped(ped);
     let is_male = story_slot.map_or(gender.is_male(), CharacterSlot::is_male);
 
-    let Some(preset) = state::effective_preset_for_ped(ped, handle, model_key, is_male, is_player, story_slot)
-    else {
+    let is_preview = !is_player && story_slot.is_some() && is_shop_preview(
+        rva::is_uiapp_active(rva::SHOP_MENU_APP_HASH),
+        player.and_then(rva::identify_ped),
+        player.and_then(rva::ped_model_key64),
+        story_slot,
+        model_key,
+    );
+    let Some(preset) = state::effective_preset_for_ped(
+        ped, handle, model_key, is_male, is_player || is_preview, story_slot,
+    ) else {
         return;
     };
-    if preset.is_vanilla_passthrough() {
+    if !has_shape_morphs(&preset, is_male) {
         return;
     }
 
@@ -438,6 +453,9 @@ unsafe extern "system" fn hook_lookup_flex31266(
 
     if let Some(slot) = native_slot {
         let tier = DESIRED_TIER[slot_idx(slot)].load(Ordering::Acquire);
+        if tier == TIER_PASSTHROUGH {
+            return unsafe { orig(variant, piece_id, bodytype_tag, store) };
+        }
         // Jason Tier 4 (`Ripped` = `0x6A43EEE0` bulky powerlifter) & Tier 5 (`Bodybuilder` =
         // `0x9FA193C9` vascular male steroid bodybuilder): supply Rockstar's verified `mr1`
         // male `FlexTex31266` directly (identical proven pattern to Mandy/Vicky below) while
@@ -568,5 +586,46 @@ pub fn install(base_addr: usize) {
     } {
         Ok(mode) => tracing::info!("vi_body: LookupFlex31266 normal-map hook placed ({mode})"),
         Err(e) => tracing::warn!("vi_body: LookupFlex31266 hook failed: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use body_core::BodyGender;
+
+    #[test]
+    fn face_or_bone_edits_leave_native_muscle_and_auto_normals_alone() {
+        let mut p = BodyPreset::stock("Vanilla Stock", BodyGender::Male);
+        p.lips.fullness = 0.45;
+        p.bones.calf_bone_scale = 1.1;
+        p.morphs.insert("gcmusclechest".into(), 0.0);
+        p.set_morph("gcbreasts", 0.9);
+        assert!(!p.is_vanilla_passthrough());
+        assert!(!has_shape_morphs(&p, true));
+        assert_eq!(preset_tier(&p, true), TIER_PASSTHROUGH);
+        p.normal_tier = NormalTier::Smooth;
+        assert_eq!(preset_tier(&p, true), TIER_SMOOTH);
+        assert!(!has_shape_morphs(&p, true));
+        p.normal_tier = NormalTier::Auto;
+        p.set_morph("gcmusclechest", 0.9);
+        assert!(has_shape_morphs(&p, true));
+        assert_eq!(preset_tier(&p, true), TIER_MAX_MUSCLE);
+        p.clear_body_to_stock();
+        assert!(!has_shape_morphs(&p, true));
+        assert_eq!(preset_tier(&p, true), TIER_PASSTHROUGH);
+        assert_eq!(p.lips.fullness, 0.45);
+    }
+
+    #[test]
+    fn shop_preview_requires_the_active_character() {
+        let lucia = Some(CharacterSlot::Lucia);
+        let jason = Some(CharacterSlot::Jason);
+        assert!(is_shop_preview(true, lucia, Some(1), lucia, 1));
+        assert!(is_shop_preview(true, jason, Some(2), jason, 2));
+        assert!(!is_shop_preview(false, lucia, Some(1), lucia, 1));
+        assert!(!is_shop_preview(true, lucia, Some(1), jason, 1));
+        assert!(!is_shop_preview(true, lucia, Some(1), lucia, 2));
+        assert!(!is_shop_preview(true, None, None, None, 0));
     }
 }

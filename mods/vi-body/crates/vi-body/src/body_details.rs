@@ -539,7 +539,7 @@ pub fn update_desired_details() {
     let enabled = state::is_enabled();
     for slot in CharacterSlot::ALL {
         let (bits, fp_bits, app_bits) = if enabled {
-            state::effective_preset(slot)
+            state::render_preset(slot)
                 .map(|p| {
                     (
                         p.details.pack_u64(),

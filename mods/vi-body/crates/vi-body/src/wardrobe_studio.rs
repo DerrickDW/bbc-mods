@@ -268,7 +268,7 @@ impl StudioCategory {
 enum BodyShopView {
     None,
     CategoryMenu,
-    SliderRows(Option<StudioCategory>),
+    SliderRows(StudioCategory),
 }
 
 #[repr(C)]
@@ -1873,31 +1873,41 @@ fn collect_script_list_category_mask(list_ptr: usize, depth: u8, budget: &mut us
     mask
 }
 
-/// Infers the active `StudioCategory` from a captured `LIVE_ITEMS` table when `>= 2` rows belong
-/// to the same category.
-fn dominant_category_in_items(slot: CharacterSlot, items: &[LiveShopItem; MAX_ROWS]) -> Option<StudioCategory> {
-    let rows = rows_for_slot(slot);
-    let mut counts = [0usize; NUM_STUDIO_CATEGORIES];
-    for (i, it) in items.iter().enumerate() {
-        if it.addr != 0 {
-            if let Some(&row) = rows.get(i) {
-                counts[row_category(row).index()] += 1;
-            }
+/// Both wardrobe roots expose the current ItemSource wrapper at SHOP_ROOT + 0x110.
+/// A cached list can be reused in place by a store. Only fresh, indexed rows from
+/// the current source can authorize an edit, never cached labels or a focus pointer.
+fn slider_category_at_root(root: usize, catalog: u32, slot: CharacterSlot) -> Option<StudioCategory> {
+    let expected = if slot.is_male() { CAT_WARDROBE_JASON } else { CAT_WARDROBE_LUCIA };
+    if catalog != expected || !is_valid_ptr(root) {
+        return None;
+    }
+    let source = read_safe::<usize>(root + 0x110)?;
+    let mut items = [empty_live_item(); MAX_ROWS];
+    let mut budget = 4096;
+    if collect_script_list_rows(SHOP_ROOT, source, 0, &mut budget, &mut items) < 2 {
+        return None;
+    }
+    let mut first = None;
+    let mut confirmed = None;
+    for (i, item) in items.iter().enumerate() {
+        if item.addr == 0 || item.list_index == u32::MAX {
+            continue;
+        }
+        let cat = row_category(*rows_for_slot(slot).get(i)?);
+        let (first_cat, list, index) = *first.get_or_insert((cat, item.list_obj, item.list_index));
+        if cat != first_cat || list != item.list_obj {
+            return None;
+        }
+        if item.list_index != index {
+            confirmed = Some(cat);
         }
     }
-    let mut best_idx = 0usize;
-    let mut best_cnt = 0usize;
-    for (idx, &cnt) in counts.iter().enumerate() {
-        if cnt > best_cnt {
-            best_cnt = cnt;
-            best_idx = idx;
-        }
-    }
-    if best_cnt >= 2 {
-        StudioCategory::from_index(best_idx)
-    } else {
-        None
-    }
+    confirmed
+}
+
+fn live_slider_category(ctx: usize, slot: CharacterSlot) -> Option<StudioCategory> {
+    let (_, root, _) = resolve_live_shop_root(ctx)?;
+    slider_category_at_root(root, LAST_CATALOG.load(Ordering::Acquire), slot)
 }
 
 /// Captures `SHOP_ROOT` list updates from `0x044D_1230` (op=5), `0x044D_13A0` (op=1), and `0x044D_14C0` (op=2).
@@ -2190,40 +2200,10 @@ fn detect_live_body_shop_view(ctx_hint: usize) -> BodyShopView {
         .try_lock()
         .map(|s| s.active_slot)
         .unwrap_or_else(|_| active_player_slot());
-    if has_valid_live_list_for_ctx(ctx_hint) {
-        if let Ok(items) = LIVE_ITEMS.try_lock() {
-            let mut valid_rows = 0usize;
-            for (i, it) in items.iter().enumerate() {
-                if it.addr != 0
-                    && it.is_object
-                    && is_valid_ptr(it.list_obj)
-                    && it.list_index != u32::MAX
-                    && read_safe::<u64>(it.addr) == Some(it.expected_hdr)
-                {
-                    let mut matched = false;
-                    for wi in 0..64 {
-                        if (it.word_mask & (1u64 << wi)) != 0
-                            && read_safe::<u32>(it.addr + wi * 4).and_then(row_index_for_hash) == Some(i)
-                        {
-                            matched = true;
-                            break;
-                        }
-                    }
-                    if matched {
-                        valid_rows += 1;
-                        if valid_rows >= 2 {
-                            return BodyShopView::SliderRows(dominant_category_in_items(active_slot, &items));
-                        }
-                    }
-                }
-            }
-        }
+    if !is_wardrobe_catalog(LAST_CATALOG.load(Ordering::Acquire)) {
+        return BodyShopView::None;
     }
-    if rescan_shop_root_for_rows(ctx_hint, false) >= 2 {
-        let cat = LIVE_ITEMS
-            .try_lock()
-            .ok()
-            .and_then(|items| dominant_category_in_items(active_slot, &items));
+    if let Some(cat) = live_slider_category(ctx_hint, active_slot) {
         return BodyShopView::SliderRows(cat);
     }
     if live_shop_root_shows_category_menu(ctx_hint) {
@@ -2365,7 +2345,7 @@ extern "C" fn on_ui_event_cb(rdx: usize, r8: usize) {
                     let mut active_in_w = !non_wardrobe_cat && (in_w || session_in_w);
                     // Self-heal if `in_wardrobe` ever drifted false while the live Safehouse
                     // Wardrobe tab bar (literally containing our `TXT_TAB_BODY` tab) is onscreen.
-                    if !active_in_w && vis == 1 && (2..=16).contains(&vis_count) {
+                    if !active_in_w && !non_wardrobe_cat && vis == 1 && (2..=16).contains(&vis_count) {
                         let cur_slot = active_player_slot();
                         let tree_injected = TREE
                             .try_lock()
@@ -3077,7 +3057,9 @@ fn format_row_label(row: WardrobeRowKind, view: &LabelView, draft: &BodyPreset) 
     // Never wrap text in `< ... >`: the game's Scaleform text parser treats `<...>` as HTML/XML tags!
     match row {
         WardrobeRowKind::PresetCycle => {
-            if view.saved_flash && !view.saved_is_face {
+            if slot == CharacterSlot::Jason && !state::jason_body_enabled() {
+                format!("Body Preset: {} [OFF in Mod Settings]", draft.name)
+            } else if view.saved_flash && !view.saved_is_face {
                 format!("Body Preset: {} [SAVED]", draft.name)
             } else if view.modified_sliders {
                 format!("Body Preset: {}* (L/R)", draft.name)
@@ -3990,6 +3972,11 @@ fn tick_naming_mode(now_ms: u64) -> bool {
             flush_live_shop_redraw();
         }
         Action::Confirm(kind, typed) => {
+            let slot = SESSION.lock().ok().map(|s| s.active_slot);
+            if slot.and_then(|s| live_slider_category(current_script_ctx(), s)) != Some(StudioCategory::Presets) {
+                cancel_naming_mode(now_ms);
+                return true;
+            }
             if let Ok(mut s) = SESSION.lock() {
                 s.last_select_ms = now_ms;
             }
@@ -5530,7 +5517,7 @@ pub fn tick(now_ms: u64) {
                     }
                 }
                 enter_body_tab(now_ms);
-                if let BodyShopView::SliderRows(Some(cat)) = view {
+                if let BodyShopView::SliderRows(cat) = view {
                     enter_active_category(cat, now_ms);
                     active_cat = Some(cat);
                 }
@@ -5598,7 +5585,7 @@ pub fn tick(now_ms: u64) {
                     }
                 }
                 enter_body_tab(now_ms);
-                if let BodyShopView::SliderRows(Some(cat)) = view {
+                if let BodyShopView::SliderRows(cat) = view {
                     enter_active_category(cat, now_ms);
                     active_cat = Some(cat);
                 }
@@ -5628,7 +5615,7 @@ pub fn tick(now_ms: u64) {
                     if let Ok(mut s) = SESSION.lock() {
                         s.last_stale_check_ms = now_ms;
                     }
-                    if let BodyShopView::SliderRows(Some(live_cat)) = detect_live_body_shop_view(cur_ctx) {
+                    if let BodyShopView::SliderRows(live_cat) = detect_live_body_shop_view(cur_ctx) {
                         enter_active_category(live_cat, now_ms);
                         active_cat = Some(live_cat);
                     }
@@ -5749,11 +5736,9 @@ pub fn tick(now_ms: u64) {
                     }
                 }
                 BodyShopView::SliderRows(live_cat) => {
-                    if let Some(lc) = live_cat {
-                        if active_cat != Some(lc) {
-                            enter_active_category(lc, now_ms);
-                            active_cat = Some(lc);
-                        }
+                    if active_cat != Some(live_cat) {
+                        enter_active_category(live_cat, now_ms);
+                        active_cat = Some(live_cat);
                     }
                     if let Ok(mut s) = SESSION.lock() {
                         s.non_body_checks = 0;
@@ -5845,6 +5830,17 @@ pub fn tick(now_ms: u64) {
         }
     }
     if edge != 0 || repeat {
+        // Raw keyboard/controller polling bypasses SHOP_MENU. The category and
+        // focus sampled at the start of the tick may already have changed.
+        if !state::is_enabled()
+            || live_slider_category(current_script_ctx(), active_slot) != active_cat
+            || !SESSION.lock().is_ok_and(|s| {
+                s.in_wardrobe && s.on_body_tab && s.active_category == active_cat
+                    && s.active_slot == active_slot && s.focused_idx == focused
+            })
+        {
+            return;
+        }
         let dir = if r { 1.0 } else { -1.0 };
         step_row(global_idx, dir, fine, now_ms);
     }
@@ -7355,7 +7351,9 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
         }
     }
     if channel == CHAN_SHOP_MENU && state::is_enabled() {
-        if NAMING_ACTIVE.load(Ordering::Acquire) {
+        if NAMING_ACTIVE.load(Ordering::Acquire)
+            && is_wardrobe_catalog(LAST_CATALOG.load(Ordering::Acquire))
+        {
             return; // Swallow ALL Wardrobe events while typing a custom preset name!
         }
         if let Some(ev) = unsafe { rd::<[u32; 6]>(ev_ptr as usize) } {
@@ -7466,7 +7464,7 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                             }
                         }
                         enter_body_tab(now);
-                        if let BodyShopView::SliderRows(Some(cat)) = view {
+                        if let BodyShopView::SliderRows(cat) = view {
                             enter_active_category(cat, now);
                         }
                         on_body = true;
@@ -7491,7 +7489,10 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                         let ctx = current_script_ctx();
                         let shop_live = resolve_live_shop_root(ctx)
                             .is_some_and(|(_, r, _)| (0x1_0000_0000..0x7FFF_FFFF_FFFF).contains(&r));
-                        if shop_live {
+                        if !shop_live {
+                            // No live view to confirm this action. Pass it to the game.
+                            on_body = false;
+                        } else {
                             match detect_live_body_shop_view(ctx) {
                                 BodyShopView::None => {
                                     tracing::info!(
@@ -7507,13 +7508,13 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                                         active_cat = None;
                                     }
                                 }
-                                BodyShopView::SliderRows(Some(live_cat)) => {
+                                BodyShopView::SliderRows(live_cat) => {
                                     if active_cat != Some(live_cat) {
                                         enter_active_category(live_cat, now);
-                                        active_cat = Some(live_cat);
+                                        // Do not apply a key from the previous screen to row zero.
+                                        on_body = false;
                                     }
                                 }
-                                BodyShopView::SliderRows(None) => {}
                             }
                         }
                     }
@@ -8065,6 +8066,41 @@ mod tests {
         assert_eq!(compute_visible_body_tab_idx(7, 0), 6);
         // Lucia if One Pieces hidden + Mandy & Vicki visible (7 visible tabs, 1 trailing): index 5
         assert_eq!(compute_visible_body_tab_idx(7, 1), 5);
+    }
+
+    #[test]
+    fn store_reusing_the_wardrobe_list_cannot_authorize_preset_input() {
+        // Exercise the real read-only list walk with bank A and bank B hashes.
+        let mut rows = Box::new([[0u32; 64]; 2]);
+        rows[0][10] = TXT_ROW_BASE_A;
+        rows[1][10] = TXT_ROW_BASE_B + 1;
+        let mut list = Box::new([0usize; 8]);
+        list[1] = 2 | (2usize << 32);
+        list[5] = rows[0].as_ptr() as usize;
+        list[6] = rows[1].as_ptr() as usize;
+        let mut root = Box::new([0usize; 0x120 / 8]);
+        root[0x110 / 8] = list.as_ptr() as usize;
+        let ptr = root.as_ptr() as usize;
+        assert_eq!(slider_category_at_root(ptr, CAT_WARDROBE_LUCIA, CharacterSlot::Jason), None);
+        for (catalog, slot) in [
+            (CAT_WARDROBE_JASON, CharacterSlot::Jason),
+            (CAT_WARDROBE_LUCIA, CharacterSlot::Lucia),
+        ] {
+            assert_eq!(slider_category_at_root(ptr, catalog, slot), Some(StudioCategory::Presets));
+            assert_eq!(slider_category_at_root(0, catalog, slot), None);
+            for shop in [0, 0x39C5_D33F, 0x9D28_EA9C, 0x817A_7937, 0x3A7D_C748, 0x78A1_6518] {
+                assert_eq!(slider_category_at_root(ptr, shop, slot), None);
+            }
+        }
+        // Same list address, stale catalog, new contents. One remaining row is insufficient.
+        rows[1][10] = 0;
+        assert_eq!(slider_category_at_root(ptr, CAT_WARDROBE_JASON, CharacterSlot::Jason), None);
+        rows[1][10] = TXT_ROW_BASE_A + 10; // Character Swap, not Presets
+        assert_eq!(slider_category_at_root(ptr, CAT_WARDROBE_JASON, CharacterSlot::Jason), None);
+        rows[1][10] = TXT_ROW_BASE_A + 1;
+        root[0x108 / 8] = list.as_ptr() as usize;
+        root[0x110 / 8] = 0;
+        assert_eq!(slider_category_at_root(ptr, CAT_WARDROBE_JASON, CharacterSlot::Jason), None);
     }
 
     #[test]

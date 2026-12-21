@@ -1,8 +1,5 @@
-//! Native engine guard preventing vanilla GTA 6's automatic safehouse / interior / animation /
-//! post-reload accessory stripping from removing the player's equipped accessories (Earbuds,
-//! Headphones, Shades/Glasses, Hats, Masks, Necklaces, Watches, etc.) while keeping **manual**
-//! unequipping in Wardrobe, Clothing Shops, Weapon/Items Wheel, `OUTFITS -> Naked`, and BBC
-//! Undress working 100% natively.
+//! Preserve player accessories on save reload and guard direct automatic take-offs.
+//! The game's outfit requests must still run, including during mission streaming.
 //!
 //! Verified 1.0.2.1 `game_scarlett_master.exe` hooks (all caught live or disassembled):
 //! - `0x01AD_8E10` (`REQ_ATTACH`): read-only tracking of which request IDs belong to `player_ped`.
@@ -13,18 +10,18 @@
 //!   accessory removal from `player_ped` + `CInventory` outside Wardrobe/Shop/Wheel.
 //! - `0x02F7_BDC0` (`TakeOffSlotSafe`): blocks automatic slot take-off on `player_ped`.
 //! - `0x01CF_4740` (`RemoveHeadphones`): blocks automatic headphone/earbud stripping on `player_ped`.
-//! - `0x0277_7040` (`REQ_REMOVE`): blocks vanilla `.text` script callers (`0x3e8f0db`, etc.)
-//!   from removing player accessory items outside Wardrobe/Shop/Wheel (mod callers always pass).
-//! - `0x027A_4A80` (`REQ_REMOVE_BY_TAG`): blocks vanilla `.text` script callers from removing
-//!   player accessory slots by tag/slot outside Wardrobe/Shop/Wheel.
-//! - `0x01AD_8AB0` (`REQ_REMOVE_SLOT`): blocks vanilla `.text` callers from stripping player
-//!   accessory slots outside Wardrobe/Shop/Wheel.
+//! - `0x0277_7040` (`REQ_REMOVE`): observe successful mod removals for save restoration.
+//!
+//! Leave REQ_REMOVE_SLOT and REQ_REMOVE_BY_TAG unhooked (#79). The outfit builder at
+//! title+0x1AD862A passes an output vector in R8 and folds AL into its commit decision.
+//! A veto skips both the removal record and the request mutation. The script adapters
+//! at +0x3E8F0DB and +0x3E8F19B also forward the native result to the script VM.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::detour;
-use crate::rva;
+use crate::{rva, state};
 use crate::wardrobe_naked::{self, Step, WornPiece};
 use crate::wardrobe_studio;
 
@@ -57,12 +54,6 @@ const ENTRY_RM_HEADPHONES: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56];
 const RVA_REQ_REMOVE: usize = 0x0277_7040;
 const ENTRY_REQ_REMOVE: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
 
-const RVA_REQ_REMOVE_BY_TAG: usize = 0x027A_4A80;
-const ENTRY_REQ_REMOVE_BY_TAG: &[u8] = &[0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55];
-
-const RVA_REQ_REMOVE_SLOT: usize = 0x01AD_8AB0;
-const ENTRY_REQ_REMOVE_SLOT: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55];
-
 const RVA_ITEM_DEF: usize = 0x0006_5FB0;
 
 /// Grace window (ms) after Wardrobe/Shop UI activity so final commit-on-exit removals always pass.
@@ -86,8 +77,6 @@ static ORIG_REMOVE_ITEM_PED_INV: AtomicUsize = AtomicUsize::new(0);
 static ORIG_TAKE_OFF_SLOT_SAFE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_RM_HEADPHONES: AtomicUsize = AtomicUsize::new(0);
 static ORIG_REQ_REMOVE: AtomicUsize = AtomicUsize::new(0);
-static ORIG_REQ_REMOVE_BY_TAG: AtomicUsize = AtomicUsize::new(0);
-static ORIG_REQ_REMOVE_SLOT: AtomicUsize = AtomicUsize::new(0);
 
 /// Lock-free ring of recent `req_id`s attached to `player_ped` (stored as `req_id + 1`).
 static PLAYER_REQS: [AtomicU32; 32] = [const { AtomicU32::new(0) }; 32];
@@ -123,8 +112,6 @@ unsafe extern "C" {
     fn vi_acc_guard_req_attach_stub();
     fn vi_acc_guard_req_apply_stub();
     fn vi_acc_guard_req_remove_shim();
-    fn vi_acc_guard_req_remove_by_tag_shim();
-    fn vi_acc_guard_req_remove_slot_shim();
 }
 
 std::arch::global_asm!(
@@ -196,32 +183,16 @@ std::arch::global_asm!(
     "pop rcx",
     "jmp qword ptr [rip + VI_ACC_GUARD_ORIG_REQ_APPLY]",
 
-    // 2-instruction Win64 ABI shims forwarding caller return address `[rsp]` in unused arg reg.
-    // Verified: REQ_REMOVE(ecx, edx) never reads r8; REQ_REMOVE_BY_TAG(ecx, edx, r8d) and
-    // REQ_REMOVE_SLOT(ecx, edx, r8) never read r9. Stack alignment (`rsp % 16 == 8`) preserved.
+    // REQ_REMOVE(ecx, edx) does not read r8. Pass the caller's return address there.
     ".p2align 4",
     ".globl vi_acc_guard_req_remove_shim",
     "vi_acc_guard_req_remove_shim:",
     "mov r8, [rsp]",
     "jmp {hook_req_remove}",
 
-    ".p2align 4",
-    ".globl vi_acc_guard_req_remove_by_tag_shim",
-    "vi_acc_guard_req_remove_by_tag_shim:",
-    "mov r9, [rsp]",
-    "jmp {hook_req_remove_by_tag}",
-
-    ".p2align 4",
-    ".globl vi_acc_guard_req_remove_slot_shim",
-    "vi_acc_guard_req_remove_slot_shim:",
-    "mov r9, [rsp]",
-    "jmp {hook_req_remove_slot}",
-
     on_req_attach = sym on_req_attach_cb,
     on_req_apply = sym on_req_apply_cb,
     hook_req_remove = sym hook_req_remove,
-    hook_req_remove_by_tag = sym hook_req_remove_by_tag,
-    hook_req_remove_slot = sym hook_req_remove_slot,
 );
 
 /// Verified wearable accessory / headwear / eyewear / jewelry slots that vanilla GTA 6 strips
@@ -408,14 +379,14 @@ fn capture_save_loaded_accessories(ped: usize, now_ms: u64, trigger: &str) {
 
 extern "win64" fn on_req_attach_cb(ped: usize, req_id: u32) {
     crate::live_preview::attached(ped, req_id);
-    if ped != 0 && rva::local_player_ped() == Some(ped) {
+    if state::is_enabled() && ped != 0 && rva::local_player_ped() == Some(ped) {
         record_player_req(req_id);
     }
 }
 
 extern "win64" fn on_req_apply_cb(ped: usize, req_id: u32, ret_addr: usize) {
     crate::live_preview::trace_apply(ped, req_id, ret_addr);
-    if ped == 0 || rva::local_player_ped() != Some(ped) {
+    if !state::is_enabled() || ped == 0 || rva::local_player_ped() != Some(ped) {
         return;
     }
     let b = rva::base();
@@ -445,12 +416,15 @@ extern "win64" fn on_req_apply_cb(ped: usize, req_id: u32, ret_addr: usize) {
     }
 }
 
-extern "win64" fn hook_remove_item_ped_inv(ped: usize, item_hash: u32, extra: usize) {
-    let now = crate::now_ms();
-    if ped != 0
+fn guard_direct_takeoff(ped: usize) -> bool {
+    state::is_enabled()
+        && ped != 0
         && rva::local_player_ped() == Some(ped)
-        && !is_player_menu_editing(now)
-    {
+        && !is_player_menu_editing(crate::now_ms())
+}
+
+extern "win64" fn hook_remove_item_ped_inv(ped: usize, item_hash: u32, extra: usize) {
+    if guard_direct_takeoff(ped) {
         if let Some(slot) = resolve_item_slot(item_hash, ped) {
             if is_protected_accessory_slot(slot) {
                 tracing::info!(
@@ -468,12 +442,7 @@ extern "win64" fn hook_remove_item_ped_inv(ped: usize, item_hash: u32, extra: us
 }
 
 extern "win64" fn hook_take_off_slot_safe(ped: usize, slot_hash: u32) {
-    let now = crate::now_ms();
-    if ped != 0
-        && rva::local_player_ped() == Some(ped)
-        && !is_player_menu_editing(now)
-        && is_protected_accessory_slot(slot_hash)
-    {
+    if is_protected_accessory_slot(slot_hash) && guard_direct_takeoff(ped) {
         tracing::info!(
             "vi_body [acc_guard]: blocked auto-remove TakeOffSlotSafe ped={ped:#x} slot={slot_hash:#010x}"
         );
@@ -487,11 +456,7 @@ extern "win64" fn hook_take_off_slot_safe(ped: usize, slot_hash: u32) {
 }
 
 extern "win64" fn hook_rm_headphones(ped: usize, arg2: usize) {
-    let now = crate::now_ms();
-    if ped != 0
-        && rva::local_player_ped() == Some(ped)
-        && !is_player_menu_editing(now)
-    {
+    if guard_direct_takeoff(ped) {
         tracing::info!(
             "vi_body [acc_guard]: blocked auto-remove RemoveHeadphones ped={ped:#x}"
         );
@@ -504,94 +469,46 @@ extern "win64" fn hook_rm_headphones(ped: usize, arg2: usize) {
     }
 }
 
+fn observe_removal(
+    result: u8,
+    ret_addr: usize,
+    base: usize,
+    player_request: impl FnOnce() -> bool,
+    prune: impl FnOnce(),
+) -> u8 {
+    // Only a successful strip by another mod cancels the pending save restoration.
+    // Keep game scripts out of the player request lookup and the restore lock.
+    if result != 0 && !is_game_text_caller(ret_addr, base) && player_request() {
+        prune();
+    }
+    result
+}
+
 extern "win64" fn hook_req_remove(item_hash: u32, req_id: u32, ret_addr: usize) -> u8 {
-    let b = rva::base();
-    if is_player_req(req_id) {
-        if !is_game_text_caller(ret_addr, b) {
-            // Mod-initiated strip (`OUTFITS -> Naked`, BBC Undress Wheel, Intimacy, etc.):
-            // always allow and prune from any pending post-reload restore.
-            prune_save_load_item(item_hash);
-        } else {
-            let now = crate::now_ms();
-            if !is_player_menu_editing(now) {
-                let pp = rva::local_player_ped().unwrap_or(0);
-                if let Some(slot) = resolve_item_slot(item_hash, pp) {
-                    if is_protected_accessory_slot(slot) {
-                        tracing::info!(
-                            "vi_body [acc_guard]: blocked auto-remove REQ_REMOVE from=title+{:#x} req={req_id:#x} item={item_hash:#010x} slot={slot:#010x}",
-                            ret_addr.saturating_sub(b),
-                        );
-                        return 0;
-                    }
-                }
-            }
-        }
-    }
     let orig = ORIG_REQ_REMOVE.load(Ordering::Acquire);
-    if orig != 0 {
-        let f: extern "win64" fn(u32, u32) -> u8 = unsafe { std::mem::transmute(orig) };
-        f(item_hash, req_id)
-    } else {
-        0
+    if orig == 0 {
+        return 0;
     }
-}
-
-extern "win64" fn hook_req_remove_by_tag(
-    req_id: u32,
-    tag_hash: u32,
-    subtag_hash: u32,
-    ret_addr: usize,
-) -> u8 {
-    let b = rva::base();
-    if is_game_text_caller(ret_addr, b) && is_player_req(req_id) {
-        let now = crate::now_ms();
-        if !is_player_menu_editing(now) && is_protected_accessory_slot(tag_hash) {
-            tracing::info!(
-                "vi_body [acc_guard]: blocked auto-remove REQ_REMOVE_BY_TAG from=title+{:#x} req={req_id:#x} tag={tag_hash:#010x} sub={subtag_hash:#010x}",
-                ret_addr.saturating_sub(b),
-            );
-            return 0;
-        }
-    }
-    let orig = ORIG_REQ_REMOVE_BY_TAG.load(Ordering::Acquire);
-    if orig != 0 {
-        let f: extern "win64" fn(u32, u32, u32) -> u8 = unsafe { std::mem::transmute(orig) };
-        f(req_id, tag_hash, subtag_hash)
-    } else {
-        0
-    }
-}
-
-extern "win64" fn hook_req_remove_slot(
-    req_id: u32,
-    slot_hash: u32,
-    out_vec: usize,
-    ret_addr: usize,
-) -> u8 {
-    let b = rva::base();
-    if is_game_text_caller(ret_addr, b) && is_player_req(req_id) {
-        let now = crate::now_ms();
-        if !is_player_menu_editing(now) && is_protected_accessory_slot(slot_hash) {
-            tracing::info!(
-                "vi_body [acc_guard]: blocked auto-remove REQ_REMOVE_SLOT from=title+{:#x} req={req_id:#x} slot={slot_hash:#010x}",
-                ret_addr.saturating_sub(b),
-            );
-            return 0;
-        }
-    }
-    let orig = ORIG_REQ_REMOVE_SLOT.load(Ordering::Acquire);
-    if orig != 0 {
-        let f: extern "win64" fn(u32, u32, usize) -> u8 = unsafe { std::mem::transmute(orig) };
-        f(req_id, slot_hash, out_vec)
-    } else {
-        0
-    }
+    let remove: extern "win64" fn(u32, u32) -> u8 = unsafe { std::mem::transmute(orig) };
+    observe_removal(
+        remove(item_hash, req_id),
+        ret_addr,
+        rva::base(),
+        || state::is_enabled() && is_player_req(req_id),
+        || prune_save_load_item(item_hash),
+    )
 }
 
 /// Runs at 60 Hz on the script thread (`hook_scr_update_all`).
 /// Finishes capturing save-loaded accessories ~100ms after `title+0x2772214` (if not already
 /// captured by a faster post-load script) and expires stale restore windows.
 pub(crate) fn tick(now_ms: u64) {
+    if !state::is_enabled() {
+        PENDING_SAVE_PED.store(0, Ordering::Release);
+        PENDING_SAVE_AT_MS.store(0, Ordering::Release);
+        clear_save_load_restore("disabled");
+        return;
+    }
     if is_player_menu_editing(now_ms) {
         clear_save_load_restore("menu_editing");
         return;
@@ -619,7 +536,7 @@ pub(crate) fn tick(now_ms: u64) {
 }
 
 pub(crate) fn has_pending_post_reload_restore(ped: usize, now_ms: u64) -> bool {
-    if ped == 0 || is_player_menu_editing(now_ms) {
+    if !state::is_enabled() || ped == 0 || is_player_menu_editing(now_ms) {
         return false;
     }
     let Ok(st) = SAVE_LOAD_STATE.try_lock() else {
@@ -696,8 +613,10 @@ pub(crate) fn mark_post_reload_restore_attempted(now_ms: u64) {
     }
 }
 
-pub fn install(base: usize) {
-    let hooks: &[(&str, usize, &[u8], usize, &AtomicUsize)] = &[
+type Hook = (&'static str, usize, &'static [u8], usize, &'static AtomicUsize);
+
+fn accessory_hooks() -> [Hook; 6] {
+    [
         (
             "REQ_ATTACH",
             RVA_REQ_ATTACH,
@@ -740,24 +659,13 @@ pub fn install(base: usize) {
             vi_acc_guard_req_remove_shim as *const () as usize,
             &ORIG_REQ_REMOVE,
         ),
-        (
-            "REQ_REMOVE_BY_TAG",
-            RVA_REQ_REMOVE_BY_TAG,
-            ENTRY_REQ_REMOVE_BY_TAG,
-            vi_acc_guard_req_remove_by_tag_shim as *const () as usize,
-            &ORIG_REQ_REMOVE_BY_TAG,
-        ),
-        (
-            "REQ_REMOVE_SLOT",
-            RVA_REQ_REMOVE_SLOT,
-            ENTRY_REQ_REMOVE_SLOT,
-            vi_acc_guard_req_remove_slot_shim as *const () as usize,
-            &ORIG_REQ_REMOVE_SLOT,
-        ),
-    ];
+    ]
+}
 
+pub fn install(base: usize) {
+    let hooks = accessory_hooks();
     let mut placed = 0usize;
-    for &(name, rva_off, entry, target, orig) in hooks {
+    for &(name, rva_off, entry, target, orig) in &hooks {
         match unsafe { detour::detour_or_chain(base + rva_off, entry, &[], target, orig) } {
             Ok(mode) => {
                 placed += 1;
@@ -769,7 +677,7 @@ pub fn install(base: usize) {
         }
     }
     tracing::info!(
-        "vi_body [acc_guard]: {placed}/{} native accessory-preservation hooks active",
+        "vi_body [acc_guard]: {placed}/{} hooks active, native outfit slot/tag removals untouched",
         hooks.len()
     );
 }
@@ -777,6 +685,50 @@ pub fn install(base: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_owns_slot_and_tag_removals() {
+        let hooks = accessory_hooks();
+        for native in [0x01AD_8AB0, 0x027A_4A80] {
+            assert!(!hooks.iter().any(|h| h.1 == native));
+        }
+        // Preserve the hooks used by live previews and save reloads.
+        for required in [RVA_REQ_ATTACH, RVA_REQ_APPLY, RVA_REQ_REMOVE] {
+            assert_eq!(hooks.iter().filter(|h| h.1 == required).count(), 1);
+        }
+    }
+
+    #[test]
+    fn script_removals_return_the_native_result_without_consulting_the_guard() {
+        let base = 0x1_4000_0000;
+        for result in [0, 1, 0xff] {
+            let observed = observe_removal(
+                result,
+                base + 0x03E8_F0DB,
+                base,
+                || panic!("script entered accessory lookup"),
+                || panic!("script altered pending restoration"),
+            );
+            assert_eq!(observed, result);
+        }
+    }
+
+    #[test]
+    fn only_successful_manual_player_removals_cancel_restore() {
+        let base = 0x1_4000_0000;
+        for (result, player, expected) in [(0, true, false), (1, false, false), (1, true, true)] {
+            let mut pruned = false;
+            let observed = observe_removal(
+                result,
+                base + 0x0B1A_2974,
+                base,
+                || player,
+                || pruned = true,
+            );
+            assert_eq!(observed, result);
+            assert_eq!(pruned, expected);
+        }
+    }
 
     #[test]
     fn protected_accessory_slots_include_earbuds_and_glasses_only() {

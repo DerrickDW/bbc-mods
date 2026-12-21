@@ -1458,8 +1458,8 @@ fn commit_target_preset(target: &TargetedPed, chosen: Option<String>) -> Result<
     } else {
         state::set_npc_instance_override(key, chosen.clone());
     }
-    if chosen.is_none() && rva::is_ped_handle_live(target.ped, target.handle) {
-        morphs::restore_vanilla_bodyshape(target.ped, target.is_male, target.story_slot);
+    if chosen.is_none() {
+        morphs::restore_vanilla_bodyshape(target.ped, target.handle);
     }
     Ok(())
 }

@@ -1,5 +1,5 @@
 {
-  "version": "0.7.62",
+  "version": "0.7.63",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -243,16 +243,23 @@
     {
       "id": "vi-body",
       "name": "VI CBBE — Body Studio, OBody NPC Switcher & Naked Wardrobe",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "tag": "BODY",
       "always_on": false,
-      "description": "Body Studio now groups the controls into nine categories, including Character Swap. Mix compatible faces, hair, and body options with live previews. Includes separate face and body presets, makeup, piercings and grills, tattoos, body details, VI OBody, grooming and accessory persistence, starter presets, and VI-Body-Preset-Installer.exe. Use the Mandy Areola Patch below for the matching Mandy textures. Standalone project at github.com/fxceless/VICBBE.",
+      "description": "Turn off Jason Body Presets to keep his in-game muscle level while Lucia uses a custom preset. Body Studio groups the controls into nine categories, including Character Swap. Mix compatible faces, hair, and body options with live previews. Includes separate face and body presets, makeup, piercings and grills, tattoos, body details, VI OBody, grooming and accessory persistence, starter presets, and VI-Body-Preset-Installer.exe. Use the Mandy Areola Patch below for the matching Mandy textures. Standalone project at github.com/fxceless/VICBBE.",
       "switches": [
         {
           "key": "vi_body.enabled",
           "label": "VI CBBE Body Studio & Naked Wardrobe",
           "help": "Enables the native Wardrobe BODY STUDIO tab, OUTFITS -> Naked option, VI OBody NPC switcher, and per-character auto-load body presets.",
           "needs": null,
+          "default_on": true
+        },
+        {
+          "key": "vi_body.jason_body",
+          "label": "Jason Body Presets",
+          "help": "Turn off to keep Jason's in-game physique and muscle level. His saved preset stays selected and face edits still apply.",
+          "needs": "vi_body.enabled",
           "default_on": true
         },
         {
