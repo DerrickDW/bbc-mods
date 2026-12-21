@@ -1,3 +1,14 @@
+## BBC Mods v0.7.66 + BBC Mod Manager v0.3.66
+
+Close the game and open BBC Mod Manager. If auto-update is off, select **Update Mods**. Check that mod support shows **v0.7.66**.
+
+### Tempesta front trunk crash
+
+- Fixed a crash that could occur when closing the Tempesta’s front trunk with a partner nearby. Thanks to [MrManinBlack1337](https://github.com/fxceless/bbc-mods/issues/81) for the report and logs.
+- If a low or moving hood or trunk lid leaves too little room for a vehicle prompt, VISF skips that check. The prompt can return as soon as the panel is in a usable position. You can leave **Jason & Lucia Prompts** on.
+
+---
+
 ## BBC Mods v0.7.65 + BBC Mod Manager v0.3.65
 
 Close the game and open BBC Mod Manager. If auto-update is off, select **Update Mods**. Check that mod support shows **v0.7.65**.

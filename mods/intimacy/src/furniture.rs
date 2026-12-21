@@ -1250,6 +1250,19 @@ fn probe_car_surface_contact(edge_xy: Vec3, outward: Vec3, probe_z: f32) -> Vec3
     }
 }
 
+// A downward ray can hit a low or closing panel just 45 cm above the floor.
+// The horizontal probe needs 3 cm of clearance below that hit. Reject the
+// candidate for this scan when no such interval exists. Never clamp with
+// reversed bounds on a native game callback.
+fn panel_probe_height(floor: f32, top: f32, minimum: f32) -> Option<f32> {
+    let bottom = floor + minimum;
+    let ceiling = top - 0.03;
+    if !bottom.is_finite() || !ceiling.is_finite() || bottom > ceiling {
+        return None;
+    }
+    Some((top - 0.08).clamp(bottom, ceiling))
+}
+
 /// Phase 3B: On foot right next to a parked car (Hood, Trunk, Truck Bed, or Side Door) anywhere in Leonida.
 fn scan_nearby_parked_car(
     player_pos: Vec3,
@@ -1368,7 +1381,7 @@ fn scan_nearby_parked_car(
                 hit.world_max_z + 0.45,
                 floor_z + 0.45,
             )?;
-            let lip_probe_z = (top_z0 - 0.08).clamp(floor_z + 0.55, top_z0 - 0.03);
+            let lip_probe_z = panel_probe_height(floor_z, top_z0, 0.55)?;
             let contact_xy = probe_car_surface_contact(trunk_edge_xy, outward, lip_probe_z);
             let top_near_xy = contact_xy.sub(outward.scale(0.28));
             let top_far_xy = contact_xy.sub(outward.scale(0.55));
@@ -1440,7 +1453,7 @@ fn scan_nearby_parked_car(
                 hit.world_max_z + 0.45,
                 floor_z + 0.45,
             )?;
-            let lip_probe_z = (top_z0 - 0.08).clamp(floor_z + 0.52, top_z0 - 0.03);
+            let lip_probe_z = panel_probe_height(floor_z, top_z0, 0.52)?;
             let contact_xy = probe_car_surface_contact(hood_edge_xy, outward, lip_probe_z);
             let top_near_xy = contact_xy.sub(outward.scale(0.32));
             let top_far_xy = contact_xy.sub(outward.scale(0.62));
@@ -2160,6 +2173,38 @@ mod tests {
             compute_obb_hit(r, f, Vec3::new(0.0, 0.98, 0.2), pos, bb_min, bb_max, Vec3::new(10.0, 20.9, 5.96))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn tempesta_front_trunk_skips_the_reported_inverted_range() {
+        // Reconstruct the two probe heights from the reported clamp bounds.
+        // The game's last successful CarHood scan had a floor at 1.84 m.
+        let floor = 2.360_937_f32 - 0.52;
+        let closing = 2.350_851_f32 + 0.03;
+        assert_eq!(floor + 0.52, 2.360_937);
+        assert_eq!(closing - 0.03, 2.350_851);
+        assert!(closing > floor + 0.45);
+        assert_eq!(panel_probe_height(floor, closing, 0.52), None);
+        // A subsequent valid scan must work without reloading the vehicle.
+        let raised = floor + 0.90;
+        assert_eq!(panel_probe_height(floor, raised, 0.52), Some(raised - 0.08));
+    }
+
+    #[test]
+    fn closing_low_panels_skip_unsafe_heights_and_recover() {
+        for min in [0.52_f32, 0.55] {
+            assert_eq!(panel_probe_height(2.0, 2.51, min), None);
+            assert_eq!(panel_probe_height(f32::NAN, 2.0, min), None);
+            assert_eq!(panel_probe_height(0.0, f32::INFINITY, min), None);
+            for floor in [-12.5_f32, 0.0, 2.0, 75.0] {
+                for mm in (400..=1450).rev().chain(400..=1450) {
+                    let top = floor + mm as f32 / 1000.0;
+                    let expected = (floor + min <= top - 0.03)
+                        .then(|| (top - 0.08).clamp(floor + min, top - 0.03));
+                    assert_eq!(panel_probe_height(floor, top, min), expected);
+                }
+            }
+        }
     }
 
     #[test]

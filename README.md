@@ -4,14 +4,18 @@ In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, 
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.65**. Updating the manager app itself is a separate step.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.66**. Updating the manager app itself is a separate step.
 
 > [!IMPORTANT]
 > **No Support for Third-Party Mods or Other Frameworks:** We do **not** provide support or compatibility for other mods or other people's frameworks/loaders. Do **not** ask or open issues requesting support for external mods or frameworks — it will not happen.
 
-## What's new in v0.7.65
+## What's new in v0.7.66
 
-Turn off **Jason & Lucia Prompts** in **Pause → Mod Settings → Intimacy** to hide **Spend Time** and partner prompts at furniture, by walls, and inside or near parked cars. The switch defaults to on. You can still send an invited partner home, use manual shortcuts and interact with other contacts. [Release notes](PATCH-NOTES.md)
+Fixed a crash when closing the Tempesta’s front trunk with a partner nearby. VISF now skips vehicle prompts when a low or moving panel leaves too little clearance. You can leave **Jason & Lucia Prompts** on. [Release notes](PATCH-NOTES.md)
+
+## Partner prompts
+
+Turn off **Jason & Lucia Prompts** in **Pause → Mod Settings → Intimacy** to hide **Spend Time** and partner prompts at furniture, by walls, and inside or near parked cars. The switch defaults to on. You can still send an invited partner home, use manual shortcuts and interact with other contacts.
 
 ## Included Mods
 
