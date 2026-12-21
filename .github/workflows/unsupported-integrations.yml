@@ -1,0 +1,95 @@
+name: Moderate unsupported integration requests
+
+'on':
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: unsupported-integrations-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  moderate:
+    if: github.repository == 'fxceless/bbc-mods'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Reply, close as not planned, and lock matching issues
+        shell: python3 -I {0}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          import http.client
+          import itertools
+          import json
+          import os
+          import re
+
+          # Read untrusted text only as JSON data. Never interpolate it into the script.
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
+              event = json.load(stream)
+          repo = "fxceless/bbc-mods"
+          issue = event.get("issue") or {}
+          if (event["action"] != "opened" or event["repository"]["full_name"] != repo
+                  or "pull_request" in issue or "pull_request" in event):
+              raise SystemExit(0)
+
+          tools = re.compile(r"\b(?:VISE|V-I-S-E|Kerosene)\b", re.IGNORECASE)
+          if not any(tools.search(issue.get(field) or "") for field in ("title", "body")):
+              raise SystemExit(0)
+
+          number = issue["number"]
+          if type(number) is not int or number < 1:
+              raise ValueError("Invalid issue number")
+          path = f"/repos/{repo}/issues/{number}"
+          headers = {
+              "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
+              "Accept": "application/vnd.github+json",
+              "Content-Type": "application/json",
+              "User-Agent": "bbc-mods-issue-moderation",
+          }
+
+          def request(method, suffix="", payload=None):
+              connection = http.client.HTTPSConnection("api.github.com", timeout=20)
+              try:
+                  data = json.dumps(payload) if payload is not None else None
+                  connection.request(method, path + suffix, body=data, headers=headers)
+                  response = connection.getresponse()
+                  if not 200 <= response.status < 300:
+                      raise RuntimeError(f"GitHub {method} {suffix} failed (HTTP {response.status})")
+                  body = response.read()
+                  return json.loads(body) if body else None
+              finally:
+                  connection.close()
+
+          current = request("GET")
+          if "pull_request" in current:
+              raise SystemExit(0)
+
+          # On reruns, only trust the marker in a comment from GitHub Actions.
+          marker = "<!-- bbc-mods:unsupported-integrations -->"
+          policy = (
+              "https://github.com/fxceless/bbc-mods/blob/main/README.md"
+              "#we-do-not-support-the-vise-framework-or-the-kerosene-mod-menu"
+          )
+          for page in itertools.count(1):
+              comments = request("GET", f"/comments?per_page=100&page={page}")
+              if any((comment.get("user") or {}).get("login") == "github-actions[bot]"
+                     and marker in (comment.get("body") or "") for comment in comments):
+                  break
+              if len(comments) < 100:
+                  reply = (
+                      "Thanks for reaching out. BBC Mods doesn’t support the VISE framework "
+                      "or the Kerosene mod menu. Please see our "
+                      f"[README support policy]({policy}). We’re closing this issue as not planned.\n\n{marker}"
+                  )
+                  request("POST", "/comments", {"body": reply})
+                  break
+
+          if current["state"] == "open":
+              request("PATCH", payload={"state": "closed", "state_reason": "not_planned"})
+          if not current["locked"]:
+              request("PUT", "/lock", {})
