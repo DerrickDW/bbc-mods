@@ -1264,14 +1264,8 @@ fn sync_rows_to_datamodel(sess: &mut ObodySession, notify_existing: bool) {
                 } else {
                     "Make NPC Naked".to_owned()
                 };
-                let tag = if let Some(label) = crate::obody_naked::restore_label(sess.target.ped, sess.target.handle) {
-                    label.to_owned()
-                } else if crate::obody_naked::is_ped_naked(sess.target.ped, sess.target.handle) {
-                    "ON".to_owned()
-                } else {
-                    "OFF".to_owned()
-                };
-                (lbl, tag, true, true, true)
+                let tag = crate::obody_naked::toggle_label(sess.target.ped, sess.target.handle);
+                (lbl, tag.to_owned(), true, true, true)
             }
             RowKind::SaveAsNewPreset => {
                 if let Some((ref row_lbl, ref row_val, _, _)) = naming_ui {
@@ -1599,15 +1593,10 @@ fn handle_gdl_action(action: GdlAction, now_ms: u64) {
                                             format!("Stripped {}.", sess.target.display_name),
                                         ));
                                     }
-                                    Ok(crate::obody_naked::ToggleResult::Restoring) => {
+                                    Ok(crate::obody_naked::ToggleResult::Restoring
+                                        | crate::obody_naked::ToggleResult::Preparing
+                                        | crate::obody_naked::ToggleResult::Cancelled) => {
                                         sync_rows_to_datamodel(sess, true);
-                                    }
-                                    Ok(crate::obody_naked::ToggleResult::Restored) => {
-                                        sync_rows_to_datamodel(sess, true);
-                                        toast = Some((
-                                            "VI OBody",
-                                            format!("Restored clothes on {}.", sess.target.display_name),
-                                        ));
                                     }
                                     Err(e) => {
                                         toast = Some(("VI OBody", format!("Naked toggle failed: {e}")));

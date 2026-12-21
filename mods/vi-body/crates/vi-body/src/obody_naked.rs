@@ -1,6 +1,6 @@
 //! Native VI OBody `Make NPC Naked` toggle (`vi_body.dll`).
 //!
-//! Uses the exact verified 1.0.2.1 atomic clothing composer (`wardrobe_naked::apply_pieces_locked`),
+//! Uses the 1.0.2.1 atomic clothing composer (`wardrobe_naked::apply_obody_locked`),
 //! main-thread nude pack preloading (`EveryFrameStream` `0x140C4CE10`), 613-entry female head
 //! skin-tone table (`female_skin_table.rs`), and per-ped `APPLY_OUTFIT` (`0x142778520`) re-dress
 //! guard so Lucia, Mandy, Vicki, strippers, Pester dates, and ambient female NPCs strip cleanly
@@ -18,7 +18,11 @@ use crate::female_skin_table;
 use crate::rva::{
     self, ENTRY_APPLY_OUTFIT, ENTRY_REQ_APPLY, RVA_APPLY_OUTFIT, RVA_REQ_APPLY, is_valid_ptr,
 };
-use crate::wardrobe_naked::{self, BASE_VARIANT, FULL_NAKED_STRIP, Step, WornPiece};
+use crate::wardrobe_naked::{self, BASE_VARIANT, FULL_NAKED_STRIP, Step, WornPiece, swatch};
+
+const POLL_MS: u64 = 250;
+const POLLS: u8 = 20;
+const STREAM_POLLS: u8 = 6; // Match the 1.5 s character pack streaming cooldown.
 
 const GENITAL_VARIANT_V2: u32 = 0x9D90_363B;
 const GENITAL_VARIANT_V4: u32 = 0xC152_FDC0;
@@ -151,10 +155,12 @@ pub fn resolve_female_nude_profile(
     FemaleNudeProfile::lucia()
 }
 
+#[derive(Clone)]
 struct NakedNpcEntry {
     ped: usize,
     story_slot: Option<CharacterSlot>,
     profile: FemaleNudeProfile,
+    request: Option<u32>,
     pre_strip_worn: Vec<WornPiece>,
     added_nude_items: Vec<u32>,
     retries_left: u8,
@@ -164,6 +170,8 @@ struct NakedNpcEntry {
 struct PendingRestore {
     ped: usize,
     handle: u32,
+    request: Option<u32>,
+    matched_once: bool,
     pre_strip_worn: Vec<WornPiece>,
     added_nude_items: Vec<u32>,
     retries_left: u8,
@@ -174,7 +182,7 @@ static ORIG_REQ_APPLY: AtomicUsize = AtomicUsize::new(0);
 static ORIG_APPLY_OUTFIT: AtomicUsize = AtomicUsize::new(0);
 static HAS_LOCKED_PEDS: AtomicBool = AtomicBool::new(false);
 static PRELOAD_PENDING: AtomicBool = AtomicBool::new(false);
-static PRELOAD_JOB: Mutex<Option<(usize, Option<CharacterSlot>)>> = Mutex::new(None);
+static PRELOAD_JOB: Mutex<Option<(usize, u32, Option<CharacterSlot>)>> = Mutex::new(None);
 static LAST_PRELOAD_KEY: AtomicU64 = AtomicU64::new(u64::MAX);
 static LAST_PRELOAD_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_NATIVE_REQ_APPLY_MS: AtomicU64 = AtomicU64::new(0);
@@ -216,7 +224,7 @@ fn is_naked_ped_ptr(ped: usize) -> bool {
     let Ok(m) = naked_map().try_lock() else {
         return false;
     };
-    m.values().any(|e| e.ped == ped)
+    m.values().any(|e| e.ped == ped && e.request.is_some())
 }
 
 pub(crate) fn register_our_cloth_req(ped: usize, req_id: u32, now_ms: u64) {
@@ -231,7 +239,7 @@ pub(crate) fn register_our_cloth_req(ped: usize, req_id: u32, now_ms: u64) {
     }
 }
 
-fn take_our_cloth_req(ped: usize, req_id: u32) -> bool {
+pub(crate) fn take_our_cloth_req(ped: usize, req_id: u32) -> bool {
     let Ok(mut list) = OUR_CLOTH_REQS.lock() else {
         return false;
     };
@@ -241,6 +249,15 @@ fn take_our_cloth_req(ped: usize, req_id: u32) -> bool {
     } else {
         false
     }
+}
+
+fn awaiting_apply(ped: usize, id: u32) -> bool {
+    // REQ_APPLY consumes our registration, even when the engine keeps the
+    // resulting look allocated. Failed requests may instead just be released.
+    let registered = OUR_CLOTH_REQS.lock().is_ok_and(|requests| {
+        requests.iter().any(|&(p, r, _)| p == ped && r == id)
+    });
+    registered && crate::live_preview::request_in_flight(id)
 }
 
 fn with_allowed_outfit_apply<R>(f: impl FnOnce() -> R) -> R {
@@ -328,12 +345,12 @@ pub fn install(base_addr: usize) {
     }
 }
 
-fn schedule_preload(ped: usize, story_slot: Option<CharacterSlot>) {
+fn schedule_preload(ped: usize, handle: u32, story_slot: Option<CharacterSlot>) {
     if !is_valid_ptr(ped) || matches!(story_slot, Some(CharacterSlot::Jason)) {
         return;
     }
     if let Ok(mut g) = PRELOAD_JOB.lock() {
-        *g = Some((ped, story_slot));
+        *g = Some((ped, handle, story_slot));
         PRELOAD_PENDING.store(true, Ordering::Release);
     }
 }
@@ -356,8 +373,11 @@ pub(crate) fn on_every_frame_stream() {
     }
     if PRELOAD_PENDING.swap(false, Ordering::AcqRel) {
         let job = PRELOAD_JOB.lock().ok().and_then(|mut g| g.take());
-        if let Some((ped, story_slot)) = job {
-            if is_valid_ptr(ped) {
+        if let Some((ped, handle, story_slot)) = job {
+            let preparing = naked_map().lock().is_ok_and(|m| {
+                m.get(&(ped, handle)).is_some_and(|e| e.request.is_none())
+            });
+            if preparing && rva::is_ped_handle_live(ped, handle) {
                 let model_num = rva::ped_model_number(ped).unwrap_or(u32::MAX);
                 let slot_id: u64 = match story_slot {
                     Some(CharacterSlot::Lucia) => 1,
@@ -386,11 +406,16 @@ pub(crate) fn on_every_frame_stream() {
     IN_STREAM_PRELOAD.with(|f| f.set(false));
 }
 
-pub fn is_ped_naked(ped: usize, handle: u32) -> bool {
-    naked_map()
-        .lock()
-        .map(|m| m.contains_key(&(ped, handle)))
-        .unwrap_or(false)
+pub fn toggle_label(ped: usize, handle: u32) -> &'static str {
+    if let Some(label) = restore_label(ped, handle) {
+        return label;
+    }
+    let m = naked_map().lock().unwrap_or_else(|e| e.into_inner());
+    match m.get(&(ped, handle)) {
+        Some(e) if e.request.is_none() => "Preparing...",
+        Some(_) => "ON",
+        None => "OFF",
+    }
 }
 
 /// Builds the atomic strip + skin-tone-matched nude anatomy steps for a live female ped.
@@ -524,15 +549,11 @@ pub(crate) fn build_restore_steps(
         }
     }
     for orig in pre_strip_worn {
-        if !cur.iter().any(|c| c.item == orig.item
-            && (orig.variant == 0 || c.variant == 0 || c.variant == orig.variant)) {
+        if !cur.iter().any(|c| c.item == orig.item && c.slot == orig.slot
+            && swatch(c.variant) == swatch(orig.variant)) {
             steps.push(Step {
                 item: orig.item,
-                variant: if orig.variant != 0 {
-                    orig.variant
-                } else {
-                    BASE_VARIANT
-                },
+                variant: swatch(orig.variant),
                 add: true,
             });
         }
@@ -543,8 +564,9 @@ pub(crate) fn build_restore_steps(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToggleResult {
     Applied,
+    Preparing,
     Restoring,
-    Restored,
+    Cancelled,
 }
 
 pub fn restore_label(ped: usize, handle: u32) -> Option<&'static str> {
@@ -554,24 +576,126 @@ pub fn restore_label(ped: usize, handle: u32) -> Option<&'static str> {
     })
 }
 
+// An actor's original wardrobe may no longer be resident even though the
+// rendered pieces are still readable. Never strip a look we cannot put back.
+fn can_snapshot(worn: &[WornPiece]) -> bool {
+    worn.iter().any(|p| p.slot == crate::body_details::SLOT_HEADS && p.item != 0)
+        && worn.iter().any(|p| FULL_NAKED_STRIP.contains(&p.slot) && p.item != 0)
+}
+
+fn identity_intact(original: &[WornPiece], current: &[WornPiece]) -> bool {
+    use crate::body_details::{SLOT_BODYLOWERS, SLOT_BODYUPPERS, SLOT_EYES, SLOT_HEADS};
+    const SLOT_HAIR: u32 = 0x864B_03AE;
+    original.iter().filter(|p| {
+        matches!(p.slot, SLOT_HEADS | SLOT_EYES | SLOT_HAIR | SLOT_BODYUPPERS | SLOT_BODYLOWERS)
+    }).all(|p| current.iter().any(|c| c.slot == p.slot && c.item == p.item))
+}
+
+// Keep the same total retry budget when waiting on an unavailable pack.
+// The normal reschedule consumes one poll, so charge only the extra time here.
+fn wait_for_stream(now_ms: u64, polls: &mut u8, next: &mut u64) {
+    let delay = STREAM_POLLS.min(*polls);
+    *polls -= delay.saturating_sub(1);
+    *next = now_ms.saturating_add(u64::from(delay) * POLL_MS);
+}
+
+impl NakedNpcEntry {
+    // Wait for streaming before the first edit. A separate fallback request
+    // can still be applying when an upgrade or a quick OFF arrives.
+    fn prepare(&mut self, handle: u32, now_ms: u64) {
+        let original = &self.pre_strip_worn;
+        let (steps, added, waiting) =
+            build_strip_steps_for_profile(original, self.story_slot, self.profile, original);
+        if waiting {
+            schedule_preload(self.ped, handle, self.story_slot);
+            if self.retries_left == POLLS {
+                crate::char_mix::queue_own_wardrobe(self.ped, now_ms);
+            }
+        }
+        if original.iter().any(|w| !wardrobe_naked::item_def_exists(w.item)) {
+            crate::char_mix::queue_own_wardrobe(self.ped, now_ms);
+            return;
+        }
+        // Only use the existing fallback if the primary pack timed out.
+        if waiting && self.retries_left > 1 {
+            return;
+        }
+        match wardrobe_naked::apply_obody_locked(self.ped, original, &steps) {
+            Ok(id) => {
+                self.added_nude_items = added;
+                self.request = Some(id);
+                self.retries_left = POLLS;
+                tracing::info!("vi_body [obody]: submitted strip ped={:#x} request={id:#x} steps={}", self.ped, steps.len());
+            }
+            Err(wardrobe_naked::INCOMPLETE_OUTFIT) => {
+                tracing::warn!("vi_body [obody]: incomplete strip request on ped={:#x}, waiting for wardrobe assets", self.ped);
+                crate::char_mix::queue_own_wardrobe(self.ped, now_ms);
+                wait_for_stream(now_ms, &mut self.retries_left, &mut self.next_retry_ms);
+            }
+            Err(_) => {}
+        }
+    }
+
+    fn into_restore(self, handle: u32, now_ms: u64) -> PendingRestore {
+        PendingRestore {
+            ped: self.ped,
+            handle,
+            request: self.request,
+            matched_once: false,
+            pre_strip_worn: self.pre_strip_worn,
+            added_nude_items: self.added_nude_items,
+            retries_left: POLLS,
+            next_retry_ms: now_ms.saturating_add(POLL_MS),
+        }
+    }
+}
+
 impl PendingRestore {
     fn reschedule(&mut self, now_ms: u64) {
         self.retries_left = self.retries_left.saturating_sub(1);
-        self.next_retry_ms = now_ms.saturating_add(250);
+        self.next_retry_ms = self.next_retry_ms.max(now_ms.saturating_add(POLL_MS));
     }
 
-    // The composer accepts work asynchronously. Only a later snapshot
-    // showing all pieces in place confirms that the outfit was restored.
-    fn try_restore(&self) -> bool {
-        let cur = wardrobe_naked::worn_pieces(self.ped);
-        if cur.is_empty() { return false; }
-        let steps = build_restore_steps(&cur, &self.pre_strip_worn, &self.added_nude_items);
-        if steps.is_empty() { return true; }
-        // Reserve the final poll for verification of the last submission.
-        if self.retries_left > 1 {
-            let _ = wardrobe_naked::apply_pieces_locked(self.ped, &steps);
+    // Never confirm against the pre-apply snapshot. Even after the request
+    // retires, require two separate matching polls before dropping our backup.
+    fn poll(&mut self, in_flight: bool, cur: &[WornPiece], submit: impl FnOnce(&[Step]) -> Option<u32>) -> bool {
+        if in_flight || cur.is_empty() {
+            self.matched_once = false;
+            return false;
+        }
+        self.request = None;
+        let steps = build_restore_steps(cur, &self.pre_strip_worn, &self.added_nude_items);
+        if steps.is_empty() {
+            return std::mem::replace(&mut self.matched_once, true);
+        }
+        self.matched_once = false;
+        if self.retries_left > 2 {
+            self.request = submit(&steps);
         }
         false
+    }
+
+    fn try_restore(&mut self, now_ms: u64) -> bool {
+        let ped = self.ped;
+        let in_flight = self.request.is_some_and(|id| awaiting_apply(ped, id));
+        let cur = if in_flight { Vec::new() } else { wardrobe_naked::complete_worn_pieces(ped) };
+        let mut incomplete = false;
+        let done = self.poll(in_flight, &cur, |steps| {
+            match wardrobe_naked::apply_obody_locked(ped, &cur, steps) {
+                Ok(id) => Some(id),
+                Err(wardrobe_naked::INCOMPLETE_OUTFIT) => {
+                    incomplete = true;
+                    None
+                }
+                Err(_) => None,
+            }
+        });
+        if incomplete {
+            tracing::warn!("vi_body [obody]: incomplete restore request on ped={ped:#x}, waiting for wardrobe assets");
+            crate::char_mix::queue_own_wardrobe(ped, now_ms);
+            wait_for_stream(now_ms, &mut self.retries_left, &mut self.next_retry_ms);
+        }
+        done
     }
 }
 
@@ -589,7 +713,8 @@ pub fn toggle_naked_for_ped(
         let mut q = pending_restores().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(r) = q.iter_mut().find(|r| (r.ped, r.handle) == key) {
             if r.retries_left == 0 {
-                r.retries_left = 8;
+                r.retries_left = POLLS;
+                r.matched_once = false;
                 r.next_retry_ms = now_ms;
             }
             return Ok(ToggleResult::Restoring);
@@ -598,116 +723,94 @@ pub fn toggle_naked_for_ped(
     let existing = naked_map().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
     if let Some(entry) = existing {
         sync_has_locked_flag();
-        let r = PendingRestore {
-            ped, handle, pre_strip_worn: entry.pre_strip_worn, added_nude_items: entry.added_nude_items,
-            retries_left: 8, next_retry_ms: now_ms.saturating_add(250),
-        };
-        if r.try_restore() {
-            return Ok(ToggleResult::Restored);
+        if entry.request.is_none() {
+            // Cancel an unsubmitted strip without touching the actor.
+            return Ok(ToggleResult::Cancelled);
         }
-        pending_restores().lock().unwrap_or_else(|e| e.into_inner()).push(r);
+        pending_restores().lock().unwrap_or_else(|e| e.into_inner())
+            .push(entry.into_restore(handle, now_ms));
         return Ok(ToggleResult::Restoring);
     }
 
-    // 2. Toggle ON -> snapshot worn clothes, detect skin-tone profile, preload if needed, strip!
-    let pre_strip_worn = wardrobe_naked::worn_pieces(ped);
-    if pre_strip_worn.is_empty() { return Err("outfit not available yet"); }
+    let pre_strip_worn = wardrobe_naked::complete_worn_pieces(ped);
+    if !can_snapshot(&pre_strip_worn) {
+        return Err("no complete outfit available to restore");
+    }
     let profile = resolve_female_nude_profile(story_slot, &pre_strip_worn);
-    let (steps, added_nude_items, waiting_for_stream) =
-        build_strip_steps_for_profile(&pre_strip_worn, story_slot, profile, &pre_strip_worn);
-
-    if waiting_for_stream {
-        schedule_preload(ped, story_slot);
-    }
-
-    let apply_res = wardrobe_naked::apply_pieces_locked(ped, &steps);
-    let need_retry = waiting_for_stream || apply_res.is_err();
-    let retries_left = if need_retry { 12 } else { 0 };
-
-    if let Ok(mut m) = naked_map().lock() {
-        m.insert(
-            key,
-            NakedNpcEntry {
-                ped,
-                story_slot,
-                profile,
-                pre_strip_worn,
-                added_nude_items,
-                retries_left,
-                next_retry_ms: now_ms.saturating_add(250),
-            },
-        );
-    }
+    let mut entry = NakedNpcEntry {
+        ped, story_slot, profile, pre_strip_worn, added_nude_items: Vec::new(),
+        request: None, retries_left: POLLS, next_retry_ms: now_ms.saturating_add(POLL_MS),
+    };
+    entry.prepare(handle, now_ms);
+    let status = if entry.request.is_some() { ToggleResult::Applied } else { ToggleResult::Preparing };
+    naked_map().lock().unwrap_or_else(|e| e.into_inner()).insert(key, entry);
     sync_has_locked_flag();
-
-    tracing::info!(
-        "vi_body [obody/naked]: stripped ped={ped:#x} slot={story_slot:?} genitals={:#x}/{:#x} steps={} waiting_stream={} res={apply_res:?}",
-        profile.genitals,
-        profile.genitals_variant,
-        steps.len(),
-        waiting_for_stream
-    );
-    Ok(ToggleResult::Applied)
+    Ok(status)
 }
 
-/// Called every script-thread tick from `obody_ui::tick`:
-/// - Cleans up despawned peds so no stale `APPLY_OUTFIT` guard ever lingers.
-/// - Retries deferred nude-pack anatomy upgrades once streamed in (`item_def_exists`).
-/// - Retries deferred outfit restores if the composer was temporarily busy.
+/// Poll only on the script thread. Never keep the map locked across a native
+/// request because the outfit guard may run synchronously inside the call.
 pub fn tick(now_ms: u64) -> bool {
-    // 1. Prune despawned peds and collect due strip/stream-upgrade retries.
-    let mut strip_work: Vec<(usize, u32)> = Vec::new();
-    let mut pruned = false;
-    if let Ok(mut m) = naked_map().lock() {
+    let mut changed = false;
+    let mut strip_work = Vec::new();
+    {
+        let mut m = naked_map().lock().unwrap_or_else(|e| e.into_inner());
         let before = m.len();
         m.retain(|&(ped, handle), _| rva::is_ped_handle_live(ped, handle));
-        pruned = m.len() != before;
+        changed |= m.len() != before;
         for (&key, entry) in m.iter() {
             if entry.retries_left > 0 && now_ms >= entry.next_retry_ms {
-                strip_work.push(key);
+                strip_work.push((key, entry.clone()));
             }
         }
-    }
-    if pruned {
-        sync_has_locked_flag();
     }
 
-    for key in strip_work {
-        let snap = naked_map().lock().ok().and_then(|m| {
-            m.get(&key).map(|e| (e.ped, e.story_slot, e.profile, e.pre_strip_worn.clone()))
-        });
-        let Some((ped, story_slot, profile, pre_strip_worn)) = snap else {
-            continue;
-        };
-        let cur = wardrobe_naked::worn_pieces(ped);
-        let (steps, newly_added, waiting_for_stream) =
-            build_strip_steps_for_profile(&cur, story_slot, profile, &pre_strip_worn);
-        if waiting_for_stream {
-            schedule_preload(ped, story_slot);
-        }
-        let apply_res = if steps.is_empty() {
-            Ok(())
-        } else {
-            wardrobe_naked::apply_pieces_locked(ped, &steps)
-        };
-        if let Ok(mut m) = naked_map().lock() {
-            if let Some(entry) = m.get_mut(&key) {
-                for id in newly_added {
-                    if !entry.added_nude_items.contains(&id) {
-                        entry.added_nude_items.push(id);
-                    }
-                }
-                if !waiting_for_stream && apply_res.is_ok() {
+    for (key @ (ped, handle), mut entry) in strip_work {
+        let mut cancel = false;
+        let mut restore = false;
+        if let Some(id) = entry.request {
+            if !awaiting_apply(ped, id) {
+                let cur = wardrobe_naked::complete_worn_pieces(ped);
+                if !cur.is_empty() {
+                    // Even a complete request can lose streamed pieces on apply.
+                    restore = !identity_intact(&entry.pre_strip_worn, &cur)
+                        || cur.iter().any(|w| FULL_NAKED_STRIP.contains(&w.slot));
                     entry.retries_left = 0;
-                    tracing::info!(
-                        "vi_body [obody/naked]: finished streaming nude upgrade on ped={ped:#x}"
-                    );
-                } else {
-                    entry.retries_left = entry.retries_left.saturating_sub(1);
-                    entry.next_retry_ms = now_ms.saturating_add(250);
                 }
             }
+            if entry.retries_left > 0 {
+                entry.retries_left -= 1;
+                restore = entry.retries_left == 0;
+            }
+        } else if wardrobe_naked::complete_worn_pieces(ped) != entry.pre_strip_worn {
+            // An unrelated outfit change won while streaming. Never overwrite it.
+            cancel = true;
+        } else {
+            entry.prepare(handle, now_ms);
+            if entry.request.is_none() {
+                entry.retries_left -= 1;
+                cancel = entry.retries_left == 0;
+            } else {
+                changed = true;
+            }
         }
+        if cancel || restore {
+            naked_map().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+            changed = true;
+            if restore {
+                tracing::warn!("vi_body [obody]: incomplete strip on ped={ped:#x}, restoring original outfit");
+                pending_restores().lock().unwrap_or_else(|e| e.into_inner())
+                    .push(entry.into_restore(handle, now_ms));
+            } else {
+                tracing::warn!("vi_body [obody]: outfit changed or unavailable, cancelled strip on ped={ped:#x}");
+            }
+        } else {
+            entry.next_retry_ms = entry.next_retry_ms.max(now_ms.saturating_add(POLL_MS));
+            naked_map().lock().unwrap_or_else(|e| e.into_inner()).insert(key, entry);
+        }
+    }
+    if changed {
+        sync_has_locked_flag();
     }
 
     // 2. Process any deferred outfit restore retries.
@@ -726,9 +829,9 @@ pub fn tick(now_ms: u64) -> bool {
         ready
     };
 
-    let mut changed = false;
     for mut r in due_restores {
-        if r.try_restore() {
+        if r.try_restore(now_ms) {
+            tracing::info!("vi_body [obody]: original outfit confirmed on ped={:#x}", r.ped);
             changed = true;
             continue;
         }
@@ -746,10 +849,98 @@ pub fn tick(now_ms: u64) -> bool {
 mod tests {
     use super::*;
 
+    const HEAD: WornPiece = WornPiece {
+        item: 0xDA41_B1AE, variant: BASE_VARIANT, slot: crate::body_details::SLOT_HEADS,
+    };
+    const TOP: WornPiece = WornPiece {
+        item: 0x1111, variant: 0x0CA9_532A, slot: 0xB717_4333,
+    };
+
+    fn restoring() -> PendingRestore {
+        NakedNpcEntry {
+            ped: 1, story_slot: None, profile: FemaleNudeProfile::ambient_tier(0),
+            request: Some(0x10042), pre_strip_worn: vec![HEAD, TOP],
+            added_nude_items: vec![], retries_left: 0, next_retry_ms: 0,
+        }.into_restore(12, 100)
+    }
+
+    #[test]
+    fn rejected_pack_backs_off_without_extending_the_retry_window() {
+        let mut r = restoring();
+        let start = r.next_retry_ms;
+        let mut attempts = 0;
+        while r.retries_left > 0 {
+            let now = r.next_retry_ms;
+            if r.retries_left > 2 {
+                wait_for_stream(now, &mut r.retries_left, &mut r.next_retry_ms);
+                attempts += 1;
+            }
+            r.reschedule(now);
+        }
+        assert_eq!(attempts, 3);
+        assert_eq!(r.next_retry_ms - start, u64::from(POLLS) * POLL_MS);
+        assert_eq!(r.pre_strip_worn, [HEAD, TOP]);
+    }
+
+    #[test]
+    fn quick_off_keeps_backup_across_late_apply_and_repeated_cycles() {
+        for _ in 0..6 {
+            let mut r = restoring();
+            assert_eq!(r.next_retry_ms, 100 + POLL_MS);
+            let dressed = [HEAD, TOP];
+            assert!(!r.poll(true, &dressed, |_| panic!("strip still in flight")));
+            assert_eq!(r.request, Some(0x10042));
+            assert!(!r.poll(false, &dressed, |_| panic!("first stale match")));
+            assert!(!r.poll(false, &[HEAD], |steps| {
+                assert_eq!(steps.len(), 1);
+                assert!(steps[0].add);
+                assert_eq!((steps[0].item, steps[0].variant), (TOP.item, TOP.variant));
+                Some(0x20042)
+            }));
+            assert!(!r.poll(true, &[HEAD], |_| panic!("duplicate restore")));
+            assert_eq!(r.request, Some(0x20042));
+            assert!(!r.poll(false, &dressed, |_| panic!()));
+            assert!(r.poll(false, &dressed, |_| panic!()));
+        }
+    }
+
+    #[test]
+    fn missing_head_and_zero_step_looks_cannot_replace_the_backup() {
+        assert!(can_snapshot(&[HEAD, TOP]));
+        assert!(!can_snapshot(&[TOP]));
+        assert!(!can_snapshot(&[HEAD]));
+        let eyes = WornPiece { item: 3, slot: crate::body_details::SLOT_EYES, ..HEAD };
+        assert!(!identity_intact(&[HEAD, eyes, TOP], &[eyes]));
+        assert!(identity_intact(&[HEAD, eyes, TOP], &[HEAD, eyes]));
+        let mut r = restoring();
+        assert!(!r.poll(false, &[eyes], |steps| {
+            assert_eq!(steps.len(), 2);
+            assert_eq!(steps[0].item, HEAD.item);
+            None // Native add rejected.
+        }));
+        assert_eq!(r.pre_strip_worn, [HEAD, TOP]);
+        assert!(!r.poll(false, &[HEAD, TOP], |_| panic!()));
+        assert!(!r.poll(false, &[], |_| panic!()));
+        assert!(!r.poll(false, &[HEAD, TOP], |_| panic!()));
+        assert!(r.poll(false, &[HEAD, TOP], |_| panic!()));
+    }
+
+    #[test]
+    fn zero_is_base_only_and_the_slot_must_match() {
+        let zero = WornPiece { variant: 0, ..TOP };
+        let base = WornPiece { variant: BASE_VARIANT, ..TOP };
+        let wrong_slot = WornPiece { slot: HEAD.slot, ..TOP };
+        assert!(build_restore_steps(&[zero], &[base], &[]).is_empty());
+        assert_eq!(build_restore_steps(&[zero], &[TOP], &[])[0].variant, TOP.variant);
+        assert_eq!(build_restore_steps(&[TOP], &[zero], &[])[0].variant, BASE_VARIANT);
+        assert_eq!(build_restore_steps(&[wrong_slot], &[TOP], &[]).len(), 1);
+    }
+
     #[test]
     fn exhausted_restore_stays_recoverable() {
         let mut r = PendingRestore {
             ped: 1, handle: 12, pre_strip_worn: vec![WornPiece { item: 42, slot: 5, variant: 9 }],
+            request: None, matched_once: false,
             added_nude_items: vec![3], retries_left: 1, next_retry_ms: 0,
         };
         r.reschedule(50);

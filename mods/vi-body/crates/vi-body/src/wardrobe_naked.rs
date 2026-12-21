@@ -470,8 +470,29 @@ pub(crate) fn worn_pieces(ped: usize) -> Vec<WornPiece> {
 }
 
 pub(crate) fn apply_pieces_locked(ped: usize, steps: &[Step]) -> Result<(), u8> {
+    apply_locked(ped, steps, RequestSource::Edit).map(|_| ())
+}
+
+enum RequestSource<'a> {
+    Edit,
+    Background(Option<CharacterSlot>),
+    OBody(&'a [WornPiece]),
+}
+
+pub(crate) const INCOMPLETE_OUTFIT: u8 = 8;
+
+/// Return the full generation-tagged request ID so OBody can wait for the
+/// asynchronous apply before trusting another worn snapshot.
+pub(crate) fn apply_obody_locked(ped: usize, before: &[WornPiece], steps: &[Step]) -> Result<u32, u8> {
+    if before.is_empty() || steps.is_empty() {
+        return Err(INCOMPLETE_OUTFIT);
+    }
+    apply_locked(ped, steps, RequestSource::OBody(before))
+}
+
+fn apply_locked(ped: usize, steps: &[Step], source: RequestSource<'_>) -> Result<u32, u8> {
     if steps.is_empty() {
-        return Ok(());
+        return Ok(u32::MAX);
     }
     let b = base();
     if b == 0 || !is_valid_ptr(ped) {
@@ -484,14 +505,23 @@ pub(crate) fn apply_pieces_locked(ped: usize, steps: &[Step]) -> Result<(), u8> 
         let lock: extern "win64" fn(usize) = std::mem::transmute(b + rva::RVA_LOCK);
         let unlock: extern "win64" fn(usize) = std::mem::transmute(b + rva::RVA_UNLOCK);
         lock(b + rva::RVA_NATIVES_LOCK);
-        let r = put_pieces_atomic(ped, steps);
+        let r = submit_pieces(ped, steps, source);
         unlock(b + rva::RVA_NATIVES_LOCK);
         r
     }
 }
 
-/// Reads every currently worn piece from a ped's `CPedVariation` component (`+0x160` count, `+0x168` pages).
 fn worn(ped: usize) -> Vec<WornPiece> {
+    read_worn(ped, false)
+}
+
+/// An incomplete read cannot serve as a backup or confirm an asynchronous edit.
+pub(crate) fn complete_worn_pieces(ped: usize) -> Vec<WornPiece> {
+    read_worn(ped, true)
+}
+
+/// Reads every currently worn piece from a ped's `CPedVariation` component (`+0x160` count, `+0x168` pages).
+fn read_worn(ped: usize, require_complete: bool) -> Vec<WornPiece> {
     let b = base();
     let mut out = Vec::new();
     if b == 0 || !is_valid_ptr(ped) {
@@ -524,8 +554,8 @@ fn worn(ped: usize) -> Vec<WornPiece> {
     if !is_valid_ptr(v) {
         return out;
     }
-    let count = unsafe { rd::<u32>(v + 0x160) }.unwrap_or(0).min(400) as usize;
-    for i in 0..count {
+    let count = unsafe { rd::<u32>(v + 0x160) }.unwrap_or(0) as usize;
+    for i in 0..count.min(400) {
         let Some(page) = (unsafe { rd::<usize>(v + 0x168 + (i / 3) * 8) }) else {
             break;
         };
@@ -539,6 +569,9 @@ fn worn(ped: usize) -> Vec<WornPiece> {
                 slot: w[3],
             });
         }
+    }
+    if require_complete && (out.len() != count || out.iter().any(|w| w.item == 0)) {
+        out.clear();
     }
     out
 }
@@ -558,12 +591,34 @@ pub(crate) fn is_body_slot(slot: u32) -> bool {
 /// Applies removals and additions in ONE atomic game clothing request (verified 1.0.2.1 sequence).
 /// Must be called on a script thread while holding `RVA_NATIVES_LOCK`.
 fn put_pieces_atomic(ped: usize, steps: &[Step]) -> Result<(), u8> {
-    submit_pieces(ped, steps, false, None)
+    submit_pieces(ped, steps, RequestSource::Edit).map(|_| ())
 }
 
-fn submit_pieces(ped: usize, steps: &[Step], background: bool, restore_face: Option<CharacterSlot>) -> Result<(), u8> {
+pub(crate) fn swatch(variant: u32) -> u32 {
+    if variant == 0 { BASE_VARIANT } else { variant }
+}
+
+// A preset NPC is converted to a composed look. Even if every requested
+// change succeeded, attachment can have omitted the head or other pieces.
+fn obody_request_complete(before: &[WornPiece], steps: &[Step], pairs: &[[u32; 2]]) -> bool {
+    let contains = |item, variant| pairs.iter().any(|&[i, v]| {
+        i == item && swatch(v) == swatch(variant)
+    });
+    before.iter().all(|w| {
+        steps.iter().any(|s| s.item == w.item) || contains(w.item, w.variant)
+    }) && steps.iter().all(|s| {
+        if s.add {
+            contains(s.item, s.variant)
+        } else {
+            steps.iter().any(|a| a.add && a.item == s.item)
+                || !pairs.iter().any(|p| p[0] == s.item)
+        }
+    })
+}
+
+fn submit_pieces(ped: usize, steps: &[Step], source: RequestSource<'_>) -> Result<u32, u8> {
     if steps.is_empty() {
-        return Ok(());
+        return Ok(u32::MAX);
     }
     let b = base();
     if b == 0 || !is_valid_ptr(ped) {
@@ -621,9 +676,15 @@ fn submit_pieces(ped: usize, steps: &[Step], background: bool, restore_face: Opt
         let req_remove: extern "win64" fn(u32, u32) = std::mem::transmute(b + RVA_REQ_REMOVE);
         let req_add: extern "win64" fn(*const [u32; 2], u32, u32, u32) -> u8 =
             std::mem::transmute(b + RVA_REQ_ADD);
-        let req_submit: extern "win64" fn(u32, u8, *const [usize; 4], *const [usize; 4]) =
+        let req_submit: extern "win64" fn(u32, u8, *const [usize; 4], *const [usize; 4]) -> u32 =
             std::mem::transmute(b + RVA_REQ_SUBMIT);
 
+        let pre_worn = read_worn(ped, matches!(source, RequestSource::OBody(_)));
+        if let RequestSource::OBody(expected) = source {
+            if pre_worn != expected || steps.iter().any(|s| s.add && !item_def_exists(s.item)) {
+                return Err(INCOMPLETE_OUTFIT);
+            }
+        }
         let mut req_id = 0xFFFF_FFFFu32;
         let mut tmp = [0u8; 24];
         req_alloc(&mut req_id, &mut tmp, req_flags);
@@ -633,7 +694,6 @@ fn submit_pieces(ped: usize, steps: &[Step], background: bool, restore_face: Opt
         req_init(req_id);
         req_attach(ped, req_id);
         let removed_in_batch: Vec<u32> = steps.iter().filter(|s| !s.add).map(|s| s.item).collect();
-        let pre_worn = worn(ped);
         for s in steps.iter().filter(|s| !s.add) {
             req_remove(s.item, req_id);
         }
@@ -655,6 +715,15 @@ fn submit_pieces(ped: usize, steps: &[Step], background: bool, restore_face: Opt
                     whitelist_nude_token_locked(b, s.item, s.variant);
                     ok = req_add(&pair, req_id, 0, 0);
                     if ok == 0 {
+                        if matches!(source, RequestSource::OBody(_)) {
+                            // Stop at the first rejected item. The
+                            // final native list below is authoritative.
+                            tracing::warn!(
+                                "vi_body [obody]: rejected item={:#010x} variant={:#010x} ped={ped:#x}",
+                                s.item, s.variant
+                            );
+                            break;
+                        }
                         tracing::warn!(
                             "vi_body [composer]: req_add rejected item={:#010x} var={:#010x}",
                             s.item,
@@ -665,6 +734,13 @@ fn submit_pieces(ped: usize, steps: &[Step], background: bool, restore_face: Opt
             }
         }
 
+        if let RequestSource::OBody(before) = source {
+            if !crate::live_preview::validate_or_discard(req_id, |pairs| {
+                obody_request_complete(before, steps, pairs)
+            }) {
+                return Err(INCOMPLETE_OUTFIT);
+            }
+        }
         let ctx1: [u32; 2] = [guid, req_id];
         let ctx2: u32 = req_id;
         let cb1: [usize; 4] = [
@@ -680,12 +756,16 @@ fn submit_pieces(ped: usize, steps: &[Step], background: bool, restore_face: Opt
             b + RVA_CB_NOOP,
         ];
         crate::obody_naked::register_our_cloth_req(ped, req_id, crate::now_ms());
-        crate::live_preview::own_request(req_id, background);
-        if let Some(slot) = restore_face {
+        crate::live_preview::own_request(req_id, matches!(source, RequestSource::Background(_)));
+        if let RequestSource::Background(Some(slot)) = source {
             crate::live_preview::restore_player_face(ped, ped_handle, slot, req_id);
         }
-        req_submit(req_id, 1, &cb1, &cb2);
-        Ok(())
+        let accepted = req_submit(req_id, 1, &cb1, &cb2) as u8 != 0;
+        if !accepted && matches!(source, RequestSource::OBody(_)) {
+            crate::obody_naked::take_our_cloth_req(ped, req_id);
+            return Err(INCOMPLETE_OUTFIT);
+        }
+        Ok(req_id)
     }
 }
 
@@ -1235,7 +1315,7 @@ pub fn sync_body_details_on_ped(
         let lock: extern "win64" fn(usize) = std::mem::transmute(b + rva::RVA_LOCK);
         let unlock: extern "win64" fn(usize) = std::mem::transmute(b + rva::RVA_UNLOCK);
         lock(b + rva::RVA_NATIVES_LOCK);
-        let r = submit_pieces(ped, &steps, true, restore_player_face.then_some(slot));
+        let r = submit_pieces(ped, &steps, RequestSource::Background(restore_player_face.then_some(slot))).map(|_| ());
         unlock(b + rva::RVA_NATIVES_LOCK);
         r
     };
@@ -2240,6 +2320,25 @@ fn correction_action(last: Option<u64>, now: u64) -> Correction {
         Some(450..=2000) => Correction::Yield,
         _ => Correction::Apply,
     }
+}
+
+#[test]
+fn obody_rejects_a_partial_native_look_before_submission() {
+    let head = WornPiece { item: 0xDA41_B1AE, variant: BASE_VARIANT, slot: crate::body_details::SLOT_HEADS };
+    let top = WornPiece { item: 2, variant: 3, slot: 0xB717_4333 };
+    let remove = Step { item: top.item, variant: top.variant, add: false };
+    let add = Step { item: 4, variant: BASE_VARIANT, add: true };
+    let before = [head, top];
+    let steps = [remove, add];
+    let kept = [head.item, 0];
+    let added = [add.item, add.variant];
+    assert!(obody_request_complete(&before, &steps, &[kept, added]));
+    assert!(!obody_request_complete(&before, &steps, &[added]));
+    assert!(!obody_request_complete(&before, &steps, &[kept]));
+    assert!(!obody_request_complete(&before, &steps, &[kept, added, [2, 3]]));
+    let restore = [Step { add: true, ..remove }];
+    assert!(!obody_request_complete(&[head], &restore, &[kept, [2, 0]]));
+    assert!(obody_request_complete(&[head], &restore, &[kept, [2, 3]]));
 }
 
 #[test]

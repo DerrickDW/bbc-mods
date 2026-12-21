@@ -124,10 +124,38 @@ fn valid_destination(req: usize, destination: Option<usize>, flags: [u8; 3]) -> 
     }
 }
 
-fn snapshot(base: usize, id: u32, destination: Option<usize>) -> Option<Vec<Pair>> {
+fn lookup_request(base: usize, id: u32) -> usize {
     let lookup: extern "win64" fn(u32) -> usize =
-        unsafe { std::mem::transmute(base + 0x0277_2490) };
-    let req = lookup(id);
+        unsafe { std::mem::transmute(base + char_mix::RVA_REQ_GET) };
+    lookup(id)
+}
+
+pub(crate) fn request_in_flight(id: u32) -> bool {
+    let b = rva::base();
+    b != 0 && locked(b, || rva::is_valid_ptr(lookup_request(b, id)))
+}
+
+/// Only for a newly allocated, attached request owned by the caller, before
+/// submission. A failed edit must not replace a live ped's entire appearance.
+pub(crate) fn validate_or_discard(id: u32, valid: impl FnOnce(&[Pair]) -> bool) -> bool {
+    let b = rva::base();
+    locked(b, || {
+        if snapshot(b, id, None).is_some_and(|pairs| valid(&pairs)) {
+            return true;
+        }
+        // Same temporary request lifetime as char_mix::read_look_pieces.
+        if rva::is_valid_ptr(lookup_request(b, id)) {
+            let clear: extern "win64" fn(u32) = unsafe { std::mem::transmute(b + char_mix::RVA_REQ_CLEAR) };
+            let release: extern "win64" fn(u32) = unsafe { std::mem::transmute(b + char_mix::RVA_REQ_RELEASE) };
+            clear(id);
+            release(id);
+        }
+        false
+    })
+}
+
+fn snapshot(base: usize, id: u32, destination: Option<usize>) -> Option<Vec<Pair>> {
+    let req = lookup_request(base, id);
     if !rva::is_valid_ptr(req)
         || !valid_destination(req, destination, unsafe { rva::rd(req + 0x7a)? })
     {

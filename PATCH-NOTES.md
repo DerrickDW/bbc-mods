@@ -1,3 +1,17 @@
+## BBC Mods v0.7.73 + BBC Mod Manager v0.3.73
+
+### Body Studio v1.5.3 — OBody restoration candidate fix
+
+This update addresses [VICBBE #8](https://github.com/fxceless/VICBBE/issues/8), where Mandy could lose her face and outfit and ambient NPCs could stop redressing after repeated toggles. Both cases still need in-game confirmation.
+
+OBody waits for assets, cancels incomplete outfit requests and keeps the original pieces and colors until the game confirms the restore twice. Pressing the toggle during **Preparing...** cancels the pending change. If **Retry restore** appears, keep the NPC nearby and select it again.
+
+The pack also includes the [Flirt prompt update for Jason](https://github.com/fxceless/bbc-mods/pull/96). It checks the focused NPC again before starting an interaction.
+
+Close the game and open BBC Mod Manager. Choose **Update Mods** if automatic updates are off. Verify mod support shows **v0.7.73**. Keep your presets and settings. Test with an intact outfit in a fresh session.
+
+---
+
 ## BBC Mods v0.7.72 + BBC Mod Manager v0.3.72
 
 ### VISF v0.1.32
