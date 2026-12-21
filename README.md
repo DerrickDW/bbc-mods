@@ -21,11 +21,28 @@ I’ve experienced harassment and racist abuse from some members of the GTA 6 mo
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.69**. Updating the manager app itself is a separate step.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.71**. Updating the manager app itself is a separate step.
 
-## What's new in v0.7.69
+## What's new in v0.7.71
+
+- VISF v0.1.31 addresses a crash when pressing **C** or **LB + right-stick click** in a scene ([#95](https://github.com/fxceless/bbc-mods/issues/95)). If VISF cannot verify that it can safely draw the effect, the scene continues without the overlay.
+
+## In-scene controls
+
+- Press **C** or hold **LB** and click the **right stick** during a scene. Both characters play a short reaction and return to the current stage. Pressing again during playback won’t restart the clip.
+- Added matching animations for 126 stages, including the seven POV positions. Vehicle scenes keep the effect only.
+- The effect follows the body mesh as the character moves. When a surface is unavailable, the mark is skipped to avoid floating in midair.
+- Adjust effects, intensity and automatic timing in the in-game VISF settings.
+
+The update includes the animations, textures and both DLLs. Animation sources include Billyy’s OStim clips. Effect resources are adapted from OCum Ascended.
+
+## Body Studio
 
 **Body Studio v1.5.2** reduces wardrobe memory use to address a crash reported after restarting with saved appearance changes. Keep your existing presets and grooming files.
+
+## Vocal intensity
+
+**Vocal Intensity** is available under **Pause → Mod Settings → Intimacy**. Choose **Soft** to keep the original voices, **Normal** for occasional extra reactions, or **Wild** to hear them earlier and more often. Normal is the default.
 
 ## Camera and movement controls
 

@@ -527,6 +527,69 @@ fn eval_mood_pose(
     }
 }
 
+/// Blends C1-continuous climax peak & afterglow expressions onto `base` while preserving
+/// exact oral mouth/jaw seal when the actor is actively giving oral.
+fn apply_climax_overlay(
+    mut pose: FacePose,
+    actor_idx: usize,
+    preserve_oral_mouth: bool,
+    peak: f32,
+    glow: f32,
+) -> FacePose {
+    let is_female = actor_idx == 1;
+    if peak > 0.001 {
+        let mut peak_pose = pose;
+        peak_pose.eye_lid = -0.96;
+        peak_pose.eye_squint = 0.52;
+        peak_pose.brow_inner = if is_female { 0.52 } else { -0.30 };
+        peak_pose.brow_furrow = 0.56;
+        peak_pose.cheek_lift = 0.42;
+        peak_pose.nose_tension = 0.34;
+        if !preserve_oral_mouth {
+            peak_pose.jaw_y = if is_female { -0.44 } else { -0.32 };
+            peak_pose.lip_funnel = 0.24;
+            peak_pose.lip_push = 0.0;
+            peak_pose.lip_pucker = 0.05;
+            peak_pose.lip_smile = 0.0;
+            peak_pose.mouth_stretch_l = 0.32;
+            peak_pose.mouth_stretch_r = 0.32;
+            peak_pose.upper_lip_part = 0.40;
+            peak_pose.lower_lip_part = 0.35;
+            peak_pose.mouth_shape_a = 0.22;
+            peak_pose.mouth_shape_b = 0.20;
+            peak_pose.lip_bite = 0.0;
+            peak_pose.lip_seal = 0.0;
+        }
+        pose = FacePose::lerp(pose, peak_pose, peak);
+    }
+    if glow > 0.001 {
+        let mut glow_pose = pose;
+        glow_pose.eye_lid = -0.72;
+        glow_pose.eye_squint = 0.16;
+        glow_pose.brow_inner = if is_female { 0.18 } else { 0.04 };
+        glow_pose.brow_furrow = 0.08;
+        glow_pose.cheek_lift = 0.24;
+        glow_pose.nose_tension = 0.03;
+        if !preserve_oral_mouth {
+            glow_pose.jaw_y = -0.14;
+            glow_pose.lip_funnel = 0.08;
+            glow_pose.lip_push = 0.0;
+            glow_pose.lip_pucker = 0.04;
+            glow_pose.lip_smile = if is_female { 0.28 } else { 0.16 };
+            glow_pose.mouth_stretch_l = 0.16;
+            glow_pose.mouth_stretch_r = 0.16;
+            glow_pose.upper_lip_part = 0.16;
+            glow_pose.lower_lip_part = 0.14;
+            glow_pose.mouth_shape_a = 0.08;
+            glow_pose.mouth_shape_b = 0.08;
+            glow_pose.lip_bite = 0.0;
+            glow_pose.lip_seal = 0.0;
+        }
+        pose = FacePose::lerp(pose, glow_pose, glow);
+    }
+    pose
+}
+
 /// Evaluates the current cross-faded `FacePose` for `actor_idx` (`0` = Jason, `1` = Mandy).
 fn evaluate_actor_pose(actor_idx: usize, now_ms: u64) -> FacePose {
     let cur_m = CUR_MOOD.load(Ordering::Relaxed);
@@ -541,16 +604,28 @@ fn evaluate_actor_pose(actor_idx: usize, now_ms: u64) -> FacePose {
     let (vocal_env, vocal_ctx) = crate::audio::vocal_pulse(actor_idx, now_ms);
 
     let target = eval_mood_pose(actor_idx, cur_m, cur_o, cur_r, anim_t, speed, vocal_env, vocal_ctx);
-    if prev_m == cur_m && prev_r == cur_r && (prev_o - cur_o).abs() < 0.005 {
-        return target;
+    let base_pose = if prev_m == cur_m && prev_r == cur_r && (prev_o - cur_o).abs() < 0.005 {
+        target
+    } else {
+        let elapsed_ms = now_ms.saturating_sub(t_enter) as f32;
+        if elapsed_ms >= STAGE_BLEND_MS {
+            target
+        } else {
+            let alpha = smoothstep01(elapsed_ms / STAGE_BLEND_MS);
+            let prev = eval_mood_pose(actor_idx, prev_m, prev_o, prev_r, anim_t, speed, vocal_env, vocal_ctx);
+            FacePose::lerp(prev, target, alpha)
+        }
+    };
+
+    let (climax_peak, climax_glow) = crate::climax::face_climax_state();
+    if climax_peak <= 0.001 && climax_glow <= 0.001 {
+        return base_pose;
     }
-    let elapsed_ms = now_ms.saturating_sub(t_enter) as f32;
-    if elapsed_ms >= STAGE_BLEND_MS {
-        return target;
-    }
-    let alpha = smoothstep01(elapsed_ms / STAGE_BLEND_MS);
-    let prev = eval_mood_pose(actor_idx, prev_m, prev_o, prev_r, anim_t, speed, vocal_env, vocal_ctx);
-    FacePose::lerp(prev, target, alpha)
+    let is_female = actor_idx == 1;
+    let preserve_oral_mouth = cur_m == MOOD_ORAL
+        && cur_o > 0.005
+        && ((is_female && cur_r.female_gives_oral()) || (!is_female && cur_r.male_gives_oral()));
+    apply_climax_overlay(base_pose, actor_idx, preserve_oral_mouth, climax_peak, climax_glow)
 }
 
 /// Binary search matching `crFrame::FindDof` (`0x1401CFE60`), sorted by `(track_type, id_hash)`.
@@ -733,6 +808,28 @@ mod tests {
         let ctrl = find_crframe_dof(&table, TRACK_GENERIC_CONTROL, 0xFA01_9324).expect("ctrl");
         assert_eq!(ctrl.dword_offset, 1);
         assert!(find_crframe_dof(&table, TRACK_FACIAL_TRANSLATION, 0x1234_5678).is_none());
+    }
+
+    #[test]
+    fn climax_overlay_preserves_oral_mouth_and_clamps_all_dofs() {
+        let oral = eval_mood_pose(1, MOOD_ORAL, 1.0, OralRole::FemaleToMale, 0.5, 1.0, 0.0, 0);
+        let oral_peak = apply_climax_overlay(oral, 1, true, 1.0, 0.0);
+        assert!((oral_peak.jaw_y - oral.jaw_y).abs() < 1e-5, "oral jaw seal must stay untouched");
+        assert!((oral_peak.lip_funnel - oral.lip_funnel).abs() < 1e-5, "oral lip funnel must stay untouched");
+        assert!(oral_peak.eye_lid <= -0.94, "eyes should squeeze shut at climax peak");
+
+        let sex = eval_mood_pose(1, MOOD_FAST, 0.0, OralRole::None, 0.5, 1.0, 0.0, 0);
+        let sex_peak = apply_climax_overlay(sex, 1, false, 1.0, 0.0);
+        assert!(sex_peak.jaw_y < -0.40, "non-oral climax peak should open mouth");
+        for &(_, v) in sex_peak.to_scalars().iter().chain(sex_peak.to_extra_scalars().iter()) {
+            assert!(v.is_finite() && (-1.0..=1.0).contains(&v));
+        }
+
+        let glow = apply_climax_overlay(sex, 1, false, 0.0, 1.0);
+        assert!(glow.lip_smile > 0.20, "afterglow should relax into soft smile");
+        for &(_, v) in glow.to_scalars().iter().chain(glow.to_extra_scalars().iter()) {
+            assert!(v.is_finite() && (-1.0..=1.0).contains(&v));
+        }
     }
 
     #[test]

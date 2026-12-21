@@ -1,0 +1,3172 @@
+{
+  "id": "_visf_climax_library",
+  "name": "VISF Climax Animations",
+  "version": 1,
+  "anchor_type": "climax",
+  "stages": [
+    {
+      "id": "bed_missionary_climax",
+      "label": "Missionary Climax",
+      "file": "bed_missionary_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0913
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0404,
+        -0.0487
+      ],
+      "penis_bend_deg": -18.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "vaginal"
+    },
+    {
+      "id": "bed_boobjob_climax",
+      "label": "Lying Boobjob Climax",
+      "file": "bed_boobjob_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0538
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0538
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "foreplay"
+    },
+    {
+      "id": "bed_stand_boobjob_climax",
+      "label": "Kneeling Boobjob Climax",
+      "file": "bed_stand_boobjob_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.066
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.066
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "foreplay"
+    },
+    {
+      "id": "bed_blowjob_climax",
+      "label": "Blowjob Climax",
+      "file": "bed_blowjob_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1288
+      ],
+      "actor1_offset": [
+        -0.006,
+        -0.0796,
+        0.1132
+      ],
+      "penis_bend_deg": -14.0,
+      "oral_mouth_open": 1.0,
+      "oral_role": "female_to_male",
+      "contact_mode": "oral"
+    },
+    {
+      "id": "bed_facefuck_climax",
+      "label": "Deepthroat Climax",
+      "file": "bed_facefuck_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1323
+      ],
+      "actor1_offset": [
+        -0.0045,
+        0.1161,
+        0.0962
+      ],
+      "penis_bend_deg": -14.0,
+      "oral_mouth_open": 1.0,
+      "oral_role": "female_to_male",
+      "contact_mode": "oral"
+    },
+    {
+      "id": "bed_doggy_climax",
+      "label": "Doggystyle Climax",
+      "file": "bed_doggy_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0658
+      ],
+      "actor1_offset": [
+        0.0063,
+        0.1726,
+        0.0741
+      ],
+      "penis_bend_deg": -10.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "vaginal"
+    },
+    {
+      "id": "bed_behind_climax",
+      "label": "Standing Rear Climax",
+      "file": "bed_behind_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1244
+      ],
+      "actor1_offset": [
+        0.0,
+        0.1215,
+        0.1591
+      ],
+      "penis_bend_deg": 14.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "vaginal"
+    },
+    {
+      "id": "bed_anal_climax",
+      "label": "Anal Climax",
+      "file": "bed_anal_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1257
+      ],
+      "actor1_offset": [
+        0.0,
+        0.1533,
+        0.2031
+      ],
+      "penis_bend_deg": 14.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "anal"
+    },
+    {
+      "id": "chair_blowjob_climax",
+      "label": "Chair Blowjob Climax",
+      "file": "chair_blowjob_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0978
+      ],
+      "actor1_offset": [
+        -0.0099,
+        0.1788,
+        0.0867
+      ],
+      "penis_bend_deg": -14.0,
+      "oral_mouth_open": 1.0,
+      "oral_role": "female_to_male",
+      "contact_mode": "oral"
+    },
+    {
+      "id": "chair_facefuck_climax",
+      "label": "Chair Deepthroat Climax",
+      "file": "chair_facefuck_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1674
+      ],
+      "actor1_offset": [
+        -0.0022,
+        0.0054,
+        0.1074
+      ],
+      "penis_bend_deg": -2.0,
+      "oral_mouth_open": 1.0,
+      "oral_role": "female_to_male",
+      "contact_mode": "oral"
+    },
+    {
+      "id": "chair_missionary_climax",
+      "label": "Chair Missionary Climax",
+      "file": "chair_missionary_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0571
+      ],
+      "actor1_offset": [
+        0.0,
+        0.1737,
+        -0.0533
+      ],
+      "penis_bend_deg": -18.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "vaginal"
+    },
+    {
+      "id": "chair_cowgirl_climax",
+      "label": "Chair Cowgirl Climax",
+      "file": "chair_cowgirl_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1073
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.1896,
+        0.1427
+      ],
+      "penis_bend_deg": -14.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "vaginal"
+    },
+    {
+      "id": "chair_doggy_climax",
+      "label": "Chair Bent-Over Climax",
+      "file": "chair_doggy_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1266
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.2,
+        0.0667
+      ],
+      "penis_bend_deg": -18.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "vaginal"
+    },
+    {
+      "id": "chair_anal_climax",
+      "label": "Chair Anal Climax",
+      "file": "chair_anal_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1278
+      ],
+      "actor1_offset": [
+        -0.0007,
+        0.0688,
+        0.1709
+      ],
+      "penis_bend_deg": 14.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "anal"
+    },
+    {
+      "id": "table_blowjob_climax",
+      "label": "Table Blowjob Climax",
+      "file": "table_blowjob_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1344
+      ],
+      "actor1_offset": [
+        -0.003,
+        -0.0189,
+        0.0952
+      ],
+      "penis_bend_deg": -2.0,
+      "oral_mouth_open": 1.0,
+      "oral_role": "female_to_male",
+      "contact_mode": "oral"
+    },
+    {
+      "id": "table_facefuck_climax",
+      "label": "Table Deepthroat Climax",
+      "file": "table_facefuck_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1287
+      ],
+      "actor1_offset": [
+        -0.0007,
+        0.0521,
+        0.0687
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_mouth_open": 1.0,
+      "oral_role": "female_to_male",
+      "contact_mode": "oral"
+    },
+    {
+      "id": "table_missionary_climax",
+      "label": "Table Missionary Climax",
+      "file": "table_missionary_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0993
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.1002,
+        -0.0255
+      ],
+      "penis_bend_deg": -14.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "vaginal"
+    },
+    {
+      "id": "table_behind_climax",
+      "label": "Table From Behind Climax",
+      "file": "table_behind_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1257
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0698,
+        0.1282
+      ],
+      "penis_bend_deg": 14.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "vaginal"
+    },
+    {
+      "id": "table_legup_climax",
+      "label": "Table Leg-Up Climax",
+      "file": "table_legup_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1076
+      ],
+      "actor1_offset": [
+        -0.0025,
+        -0.118,
+        0.0769
+      ],
+      "penis_bend_deg": 14.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "vaginal"
+    },
+    {
+      "id": "table_anal_climax",
+      "label": "Table Anal Climax",
+      "file": "table_anal_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0891
+      ],
+      "actor1_offset": [
+        -0.1409,
+        -0.0792,
+        0.0466
+      ],
+      "penis_bend_deg": 14.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "anal"
+    },
+    {
+      "id": "wall_blowjob_climax",
+      "label": "Wall Blowjob Climax",
+      "file": "wall_blowjob_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.1295,
+        0.1288
+      ],
+      "actor1_offset": [
+        -0.006,
+        -0.2091,
+        0.1132
+      ],
+      "penis_bend_deg": -14.0,
+      "oral_mouth_open": 1.0,
+      "oral_role": "female_to_male",
+      "contact_mode": "oral"
+    },
+    {
+      "id": "wall_facefuck_climax",
+      "label": "Wall Deepthroat Climax",
+      "file": "wall_facefuck_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.1752,
+        0.1323
+      ],
+      "actor1_offset": [
+        -0.0045,
+        -0.0591,
+        0.0962
+      ],
+      "penis_bend_deg": -14.0,
+      "oral_mouth_open": 1.0,
+      "oral_role": "female_to_male",
+      "contact_mode": "oral"
+    },
+    {
+      "id": "wall_behind_climax",
+      "label": "Wall From Behind Climax",
+      "file": "wall_behind_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.2506,
+        0.1244
+      ],
+      "actor1_offset": [
+        0.0,
+        -0.1291,
+        0.1591
+      ],
+      "penis_bend_deg": 14.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "vaginal"
+    },
+    {
+      "id": "wall_kneeling_climax",
+      "label": "Wall Kneeling Climax",
+      "file": "wall_kneeling_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.1831,
+        0.0658
+      ],
+      "actor1_offset": [
+        0.0063,
+        -0.0105,
+        0.0741
+      ],
+      "penis_bend_deg": -10.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "vaginal"
+    },
+    {
+      "id": "wall_legup_climax",
+      "label": "Wall Leg-Up Climax",
+      "file": "wall_legup_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.29,
+        0.1147
+      ],
+      "actor1_offset": [
+        0.0264,
+        -0.1164,
+        0.1167
+      ],
+      "penis_bend_deg": 10.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "vaginal"
+    },
+    {
+      "id": "wall_anal_climax",
+      "label": "Wall Anal Climax",
+      "file": "wall_anal_climax.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.2254,
+        0.1257
+      ],
+      "actor1_offset": [
+        0.0,
+        -0.0721,
+        0.2031
+      ],
+      "penis_bend_deg": 14.0,
+      "oral_mouth_open": 0.0,
+      "oral_role": "none",
+      "contact_mode": "anal"
+    },
+    {
+      "id": "billyy_extended__01_lotus_sitting",
+      "label": "Lotus (Sitting)",
+      "file": "billyy_extended__01_lotus_sitting.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        -0.0011
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.1553,
+        0.0986
+      ],
+      "penis_bend_deg": -8.0,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "billyy_extended__02_side_by_side",
+      "label": "Side-by-Side",
+      "file": "billyy_extended__02_side_by_side.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0155,
+        0.0273,
+        0.052
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        -0.0125
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "billyy_extended__03_prone",
+      "label": "Prone",
+      "file": "billyy_extended__03_prone.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0511,
+        0.0293
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        -0.0132
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "bed_doggy_climax"
+    },
+    {
+      "id": "billyy_extended__04_standing_rear",
+      "label": "Standing From Behind",
+      "file": "billyy_extended__04_standing_rear.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1497
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0558,
+        0.0977
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "bed_doggy_climax"
+    },
+    {
+      "id": "billyy_extended__05_sixty_nine",
+      "label": "69",
+      "file": "billyy_extended__05_sixty_nine.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        -0.0069
+      ],
+      "actor1_offset": [
+        0.0024,
+        -0.0895,
+        -0.0047
+      ],
+      "penis_bend_deg": 12.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "billyy_extended__06_laying_oral",
+      "label": "Laying Oral",
+      "file": "billyy_extended__06_laying_oral.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        -0.0298
+      ],
+      "actor1_offset": [
+        -0.0817,
+        -0.1849,
+        -0.0097
+      ],
+      "penis_bend_deg": 12.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "billyy_extended__07_cunnilingus",
+      "label": "Laying Cunnilingus",
+      "file": "billyy_extended__07_cunnilingus.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0014,
+        -0.045,
+        0.0363
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0026
+      ],
+      "penis_bend_deg": 0.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "billyy_extended__08_amazon",
+      "label": "Amazon",
+      "file": "billyy_extended__08_amazon.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        -0.0505
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0001,
+        0.0895
+      ],
+      "penis_bend_deg": -18.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "crib_bed_extra__01_bed_edge_foreplay",
+      "label": "Bed Edge Foreplay",
+      "file": "crib_bed_extra__01_bed_edge_foreplay.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.5439
+      ],
+      "actor1_offset": [
+        0.0653,
+        -0.0179,
+        0.5925
+      ],
+      "penis_bend_deg": 0.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "crib_bed_extra__02_bed_edge_oral",
+      "label": "Bed Edge Oral",
+      "file": "crib_bed_extra__02_bed_edge_oral.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.5619
+      ],
+      "actor1_offset": [
+        -0.0686,
+        -0.0794,
+        0.6081
+      ],
+      "penis_bend_deg": -8.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "crib_bed_extra__03_bed_edge_sex",
+      "label": "Bed Edge Penetration",
+      "file": "crib_bed_extra__03_bed_edge_sex.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0032,
+        0.0636,
+        0.4559
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.5959
+      ],
+      "penis_bend_deg": -12.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "crib_bed_extra__04_bed_cunnilingus",
+      "label": "Bed Cunnilingus",
+      "file": "crib_bed_extra__04_bed_cunnilingus.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.1449,
+        0.0026,
+        0.6546
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.5746
+      ],
+      "penis_bend_deg": 0.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "crib_bed_extra__05_bed_69",
+      "label": "Bed 69",
+      "file": "crib_bed_extra__05_bed_69.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.5551
+      ],
+      "actor1_offset": [
+        -0.0824,
+        0.0083,
+        0.62
+      ],
+      "penis_bend_deg": 8.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "crib_bed_extra__06_bed_boobjob",
+      "label": "Bed Titjob",
+      "file": "crib_bed_extra__06_bed_boobjob.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.6472
+      ],
+      "actor1_offset": [
+        -0.0382,
+        0.0045,
+        0.5872
+      ],
+      "penis_bend_deg": -14.0,
+      "source_clip": "bed_boobjob_climax"
+    },
+    {
+      "id": "crib_bed_extra__07_bed_missionary",
+      "label": "Bed Missionary",
+      "file": "crib_bed_extra__07_bed_missionary.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.6156
+      ],
+      "actor1_offset": [
+        -0.0616,
+        -0.002,
+        0.7059
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "crib_bed_extra__08_bed_deep_miss",
+      "label": "Bed Deep Missionary",
+      "file": "crib_bed_extra__08_bed_deep_miss.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.6831
+      ],
+      "actor1_offset": [
+        0.0817,
+        -0.0508,
+        0.615
+      ],
+      "penis_bend_deg": 0.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "crib_bed_extra__09_bedtime_slow",
+      "label": "Bedtime Mating (Slow)",
+      "file": "crib_bed_extra__09_bedtime_slow.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.6217
+      ],
+      "actor1_offset": [
+        -0.0584,
+        0.0004,
+        0.6367
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "crib_bed_extra__10_bedtime_fast",
+      "label": "Bedtime Mating (Fast)",
+      "file": "crib_bed_extra__10_bedtime_fast.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0167
+      ],
+      "actor1_offset": [
+        -0.0112,
+        -0.0452,
+        0.0028
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "crib_chair__01_chair_oral_sit",
+      "label": "Chair Seated Oral",
+      "file": "crib_chair__01_chair_oral_sit.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1475
+      ],
+      "actor1_offset": [
+        -0.0007,
+        0.002,
+        0.0875
+      ],
+      "penis_bend_deg": 6.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "crib_chair__02_chair_deepthroat",
+      "label": "Chair Deepthroat",
+      "file": "crib_chair__02_chair_deepthroat.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1452
+      ],
+      "actor1_offset": [
+        -0.0192,
+        0.0223,
+        0.0858
+      ],
+      "penis_bend_deg": 4.0,
+      "source_clip": "chair_facefuck_climax"
+    },
+    {
+      "id": "crib_chair__03_chair_oare_oral",
+      "label": "Chair Kneeling Blowjob",
+      "file": "crib_chair__03_chair_oare_oral.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.119
+      ],
+      "actor1_offset": [
+        -0.0003,
+        -0.0117,
+        0.059
+      ],
+      "penis_bend_deg": 0.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "crib_chair__04_chair_cowgirl",
+      "label": "Chair Cowgirl",
+      "file": "crib_chair__04_chair_cowgirl.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1162
+      ],
+      "actor1_offset": [
+        0.0001,
+        -0.0963,
+        0.0928
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "crib_chair__05_chair_cg_lean_back",
+      "label": "Chair Cowgirl Lean Back",
+      "file": "crib_chair__05_chair_cg_lean_back.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1051
+      ],
+      "actor1_offset": [
+        -0.0001,
+        -0.1589,
+        0.0888
+      ],
+      "penis_bend_deg": -4.0,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "crib_chair__06_chair_squat_ride",
+      "label": "Chair Squatting Ride",
+      "file": "crib_chair__06_chair_squat_ride.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1116
+      ],
+      "actor1_offset": [
+        -0.0008,
+        -0.1207,
+        0.1087
+      ],
+      "penis_bend_deg": 10.0,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "crib_chair__07_chair_reverse_cg",
+      "label": "Chair Reverse Cowgirl",
+      "file": "crib_chair__07_chair_reverse_cg.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0902
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0004,
+        0.0977
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "crib_chair__08_chair_bent_over",
+      "label": "Chair Bent Over",
+      "file": "crib_chair__08_chair_bent_over.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1344
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.1865,
+        0.1045
+      ],
+      "penis_bend_deg": -18.0,
+      "source_clip": "chair_doggy_climax"
+    },
+    {
+      "id": "crib_chair__09_chair_missionary",
+      "label": "Chair Missionary",
+      "file": "crib_chair__09_chair_missionary.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0451
+      ],
+      "actor1_offset": [
+        0.0,
+        0.1367,
+        -0.0644
+      ],
+      "penis_bend_deg": -18.0,
+      "source_clip": "chair_missionary_climax"
+    },
+    {
+      "id": "crib_chair__10_chair_anub_cg",
+      "label": "Chair Lap Cowgirl",
+      "file": "crib_chair__10_chair_anub_cg.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0914
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0741,
+        0.1368
+      ],
+      "penis_bend_deg": 12.0,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "crib_couch__01_sofa_oral",
+      "label": "Sofa Oral",
+      "file": "crib_couch__01_sofa_oral.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1303
+      ],
+      "actor1_offset": [
+        -0.1398,
+        -0.0497,
+        0.1984
+      ],
+      "penis_bend_deg": -4.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "crib_couch__02_sofa_cowgirl_slow",
+      "label": "Sofa Cowgirl (Slow)",
+      "file": "crib_couch__02_sofa_cowgirl_slow.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.12
+      ],
+      "actor1_offset": [
+        -0.0108,
+        -0.097,
+        0.1427
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "crib_couch__03_sofa_cowgirl_fast",
+      "label": "Sofa Cowgirl (Fast)",
+      "file": "crib_couch__03_sofa_cowgirl_fast.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1122
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0867,
+        0.1399
+      ],
+      "penis_bend_deg": 0.0,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "crib_couch__04_sofa_reverse_cg",
+      "label": "Sofa Reverse Cowgirl",
+      "file": "crib_couch__04_sofa_reverse_cg.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1345
+      ],
+      "actor1_offset": [
+        0.0002,
+        0.0514,
+        0.1219
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "crib_couch__05_sofa_leg_up",
+      "label": "Sofa Leg-Up Ride",
+      "file": "crib_couch__05_sofa_leg_up.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1575
+      ],
+      "actor1_offset": [
+        -0.0,
+        0.0232,
+        0.0175
+      ],
+      "penis_bend_deg": -18.0,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "crib_couch__06_couch_behind",
+      "label": "Couch From Behind",
+      "file": "crib_couch__06_couch_behind.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0915,
+        0.0024,
+        -0.0289
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0422
+      ],
+      "penis_bend_deg": -18.0,
+      "source_clip": "chair_doggy_climax"
+    },
+    {
+      "id": "crib_couch__07_couch_sitting_slow",
+      "label": "Couch Sitting (Slow)",
+      "file": "crib_couch__07_couch_sitting_slow.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0933
+      ],
+      "actor1_offset": [
+        0.1337,
+        0.0058,
+        0.1511
+      ],
+      "penis_bend_deg": -12.0,
+      "source_clip": "chair_missionary_climax"
+    },
+    {
+      "id": "crib_couch__08_couch_sitting_fast",
+      "label": "Couch Sitting (Fast)",
+      "file": "crib_couch__08_couch_sitting_fast.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1374
+      ],
+      "actor1_offset": [
+        0.0012,
+        0.0572,
+        0.143
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "chair_missionary_climax"
+    },
+    {
+      "id": "crib_couch__09_couch_sideways",
+      "label": "Couch Sideways",
+      "file": "crib_couch__09_couch_sideways.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1264
+      ],
+      "actor1_offset": [
+        -0.0,
+        0.1066,
+        0.0383
+      ],
+      "penis_bend_deg": -18.0,
+      "source_clip": "chair_missionary_climax"
+    },
+    {
+      "id": "crib_couch__10_couch_lap_ride",
+      "label": "Couch Lap Ride",
+      "file": "crib_couch__10_couch_lap_ride.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0858
+      ],
+      "actor1_offset": [
+        0.0003,
+        -0.0901,
+        0.1235
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "crib_table__01_table_oral",
+      "label": "Table Edge Oral",
+      "file": "crib_table__01_table_oral.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1537
+      ],
+      "actor1_offset": [
+        -0.0006,
+        -0.0343,
+        0.1385
+      ],
+      "penis_bend_deg": -6.0,
+      "source_clip": "table_blowjob_climax"
+    },
+    {
+      "id": "crib_table__02_table_facefuck",
+      "label": "Table Deepthroat",
+      "file": "crib_table__02_table_facefuck.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1169
+      ],
+      "actor1_offset": [
+        -0.0043,
+        0.06,
+        0.0569
+      ],
+      "penis_bend_deg": -2.0,
+      "source_clip": "table_facefuck_climax"
+    },
+    {
+      "id": "crib_table__03_table_bent_over",
+      "label": "Table Bent Over",
+      "file": "crib_table__03_table_bent_over.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1275
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0666,
+        0.1033
+      ],
+      "penis_bend_deg": 12.0,
+      "source_clip": "table_behind_climax"
+    },
+    {
+      "id": "crib_table__04_table_behind",
+      "label": "Table From Behind",
+      "file": "crib_table__04_table_behind.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1311
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0349,
+        0.1387
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "table_behind_climax"
+    },
+    {
+      "id": "crib_table__05_table_behind_hips",
+      "label": "Table From Behind (Fast)",
+      "file": "crib_table__05_table_behind_hips.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1307
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0501,
+        0.1073
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "table_behind_climax"
+    },
+    {
+      "id": "crib_table__06_table_missionary",
+      "label": "Table Missionary",
+      "file": "crib_table__06_table_missionary.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.112
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0993,
+        -0.0045
+      ],
+      "penis_bend_deg": -12.0,
+      "source_clip": "table_missionary_climax"
+    },
+    {
+      "id": "crib_table__07_table_leg_up",
+      "label": "Table Leg Up",
+      "file": "crib_table__07_table_leg_up.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1304
+      ],
+      "actor1_offset": [
+        -0.0042,
+        -0.0407,
+        0.0918
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "table_legup_climax"
+    },
+    {
+      "id": "crib_table__08_table_leaning",
+      "label": "Table Leaning Back",
+      "file": "crib_table__08_table_leaning.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1273
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0367,
+        0.1199
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "table_missionary_climax"
+    },
+    {
+      "id": "crib_table__09_table_wheelbarrow",
+      "label": "Table Wheelbarrow",
+      "file": "crib_table__09_table_wheelbarrow.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1159
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0673,
+        0.1017
+      ],
+      "penis_bend_deg": 12.0,
+      "source_clip": "table_behind_climax"
+    },
+    {
+      "id": "crib_table__10_counter_sex_slow",
+      "label": "Counter Sex (Slow)",
+      "file": "crib_table__10_counter_sex_slow.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.2626
+      ],
+      "actor1_offset": [
+        -0.003,
+        -0.0894,
+        0.2831
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "table_missionary_climax"
+    },
+    {
+      "id": "crib_table__11_counter_leg_up",
+      "label": "Counter Leg Up",
+      "file": "crib_table__11_counter_leg_up.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.2585
+      ],
+      "actor1_offset": [
+        0.0653,
+        -0.1424,
+        0.2199
+      ],
+      "penis_bend_deg": 0.0,
+      "source_clip": "table_legup_climax"
+    },
+    {
+      "id": "crib_table__12_tabletop_miss",
+      "label": "Tabletop Missionary",
+      "file": "crib_table__12_tabletop_miss.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1273
+      ],
+      "actor1_offset": [
+        -0.0027,
+        0.1226,
+        0.0356
+      ],
+      "penis_bend_deg": -18.0,
+      "source_clip": "table_missionary_climax"
+    },
+    {
+      "id": "lucia_femdom_riding__01_femdom_facesit_control",
+      "label": "Facesitting Head Control",
+      "file": "lucia_femdom_riding__01_femdom_facesit_control.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0056,
+        -0.0621,
+        0.0735
+      ],
+      "actor1_offset": [
+        0.0043,
+        -0.0435,
+        0.0452
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "lucia_femdom_riding__02_femdom_facesit_ride",
+      "label": "Dominant Facesitting",
+      "file": "lucia_femdom_riding__02_femdom_facesit_ride.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.004,
+        -0.1393,
+        -0.0224
+      ],
+      "actor1_offset": [
+        -0.0048,
+        -0.2162,
+        0.0568
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "lucia_femdom_riding__03_femdom_facesit_hair",
+      "label": "Facesitting Hair Pull",
+      "file": "lucia_femdom_riding__03_femdom_facesit_hair.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0043,
+        -0.154,
+        -0.0144
+      ],
+      "actor1_offset": [
+        -0.0023,
+        -0.3159,
+        0.0645
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "lucia_femdom_riding__04_femdom_facesit_worship",
+      "label": "Facesitting Worship",
+      "file": "lucia_femdom_riding__04_femdom_facesit_worship.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0001,
+        -0.5357,
+        0.0076
+      ],
+      "actor1_offset": [
+        -0.0001,
+        -0.6575,
+        0.1038
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "lucia_femdom_riding__05_femdom_69",
+      "label": "Dominant 69",
+      "file": "lucia_femdom_riding__05_femdom_69.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0029,
+        0.001,
+        -0.0131
+      ],
+      "actor1_offset": [
+        0.0089,
+        -0.0403,
+        0.1097
+      ],
+      "penis_bend_deg": -14.0,
+      "oral_role": "mutual_69",
+      "oral_mouth_open": 1.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "lucia_femdom_riding__06_femdom_cowgirl_slow",
+      "label": "Femdom Cowgirl (Slow)",
+      "file": "lucia_femdom_riding__06_femdom_cowgirl_slow.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0003,
+        0.08,
+        -0.0365
+      ],
+      "actor1_offset": [
+        0.0004,
+        0.0019,
+        0.0357
+      ],
+      "penis_bend_deg": 14.0,
+      "oral_role": "none",
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "lucia_femdom_riding__07_femdom_cowgirl_fast",
+      "label": "Femdom Cowgirl (Fast)",
+      "file": "lucia_femdom_riding__07_femdom_cowgirl_fast.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0002,
+        0.0717,
+        -0.0141
+      ],
+      "actor1_offset": [
+        -0.0001,
+        0.0407,
+        0.0957
+      ],
+      "penis_bend_deg": 14.0,
+      "oral_role": "none",
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "lucia_femdom_riding__08_femdom_cowgirl_kiss",
+      "label": "Femdom Cowgirl Kiss",
+      "file": "lucia_femdom_riding__08_femdom_cowgirl_kiss.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.057,
+        -0.0396
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0447,
+        0.1348
+      ],
+      "penis_bend_deg": 10.0,
+      "oral_role": "none",
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "lucia_femdom_riding__09_femdom_dom_riding",
+      "label": "Dominant Riding",
+      "file": "lucia_femdom_riding__09_femdom_dom_riding.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.0674,
+        0.002
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.1096,
+        0.1565
+      ],
+      "penis_bend_deg": -8.0,
+      "oral_role": "none",
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "lucia_femdom_riding__10_amazon_press_slow",
+      "label": "Amazon Position (Slow)",
+      "file": "lucia_femdom_riding__10_amazon_press_slow.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0066,
+        0.0813,
+        -0.0332
+      ],
+      "actor1_offset": [
+        -0.0191,
+        0.0946,
+        0.0681
+      ],
+      "penis_bend_deg": -6.0,
+      "oral_role": "none",
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "lucia_femdom_riding__11_amazon_press_fast",
+      "label": "Amazon Position (Fast)",
+      "file": "lucia_femdom_riding__11_amazon_press_fast.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0003,
+        0.0262,
+        -0.0768
+      ],
+      "actor1_offset": [
+        0.0004,
+        0.0767,
+        0.1094
+      ],
+      "penis_bend_deg": -18.0,
+      "oral_role": "none",
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "lucia_femdom_riding__12_femdom_amazon_deep",
+      "label": "Femdom Amazon Deep",
+      "file": "lucia_femdom_riding__12_femdom_amazon_deep.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0035,
+        -0.1964,
+        -0.0827
+      ],
+      "actor1_offset": [
+        0.0002,
+        -0.1158,
+        0.0838
+      ],
+      "penis_bend_deg": -18.0,
+      "oral_role": "none",
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "lucia_furniture_pleasure__01_couch_cunnilingus",
+      "label": "Couch Seated Cunnilingus",
+      "file": "lucia_furniture_pleasure__01_couch_cunnilingus.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0138,
+        0.2197,
+        0.2056
+      ],
+      "actor1_offset": [
+        0.0001,
+        0.2131,
+        0.1871
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "lucia_furniture_pleasure__02_couch_romantic_kiss",
+      "label": "Couch Lap Kiss & Embrace",
+      "file": "lucia_furniture_pleasure__02_couch_romantic_kiss.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "top",
+      "actor0_offset": [
+        0.0,
+        0.01,
+        0.1406
+      ],
+      "actor1_offset": [
+        0.0276,
+        -0.0293,
+        0.1574
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "none",
+      "source_clip": "chair_missionary_climax"
+    },
+    {
+      "id": "lucia_furniture_pleasure__03_couch_femdom_ride_slow",
+      "label": "Couch Dominant Ride (Slow)",
+      "file": "lucia_furniture_pleasure__03_couch_femdom_ride_slow.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0004,
+        -0.4819,
+        0.0522
+      ],
+      "actor1_offset": [
+        0.0,
+        -0.4097,
+        0.2011
+      ],
+      "penis_bend_deg": -16.0,
+      "oral_role": "none",
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "lucia_furniture_pleasure__04_couch_femdom_ride_fast",
+      "label": "Couch Dominant Ride (Fast)",
+      "file": "lucia_furniture_pleasure__04_couch_femdom_ride_fast.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0004,
+        -0.4769,
+        0.065
+      ],
+      "actor1_offset": [
+        0.0012,
+        -0.3958,
+        0.1798
+      ],
+      "penis_bend_deg": -12.0,
+      "oral_role": "none",
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "lucia_furniture_pleasure__05_couch_romantic_cg",
+      "label": "Couch Romantic Cowgirl",
+      "file": "lucia_furniture_pleasure__05_couch_romantic_cg.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.1288,
+        0.0904
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0547,
+        0.1358
+      ],
+      "penis_bend_deg": 12.0,
+      "oral_role": "none",
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "lucia_furniture_pleasure__06_couch_reverse_cg",
+      "label": "Couch Reverse Cowgirl",
+      "file": "lucia_furniture_pleasure__06_couch_reverse_cg.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0,
+        -0.5268,
+        0.1631
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.5574,
+        0.0148
+      ],
+      "penis_bend_deg": -18.0,
+      "oral_role": "none",
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "lucia_furniture_pleasure__07_couch_clit_reverse_cg",
+      "label": "Couch Reverse CG & Clit",
+      "file": "lucia_furniture_pleasure__07_couch_clit_reverse_cg.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.1116,
+        0.0873
+      ],
+      "actor1_offset": [
+        -0.0054,
+        0.1039,
+        0.1807
+      ],
+      "penis_bend_deg": 14.0,
+      "oral_role": "none",
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "lucia_furniture_pleasure__08_couch_sofa_romantic",
+      "label": "Sofa Romantic Ride",
+      "file": "lucia_furniture_pleasure__08_couch_sofa_romantic.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.1341,
+        0.1199
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0422,
+        0.1754
+      ],
+      "penis_bend_deg": 14.0,
+      "oral_role": "none",
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__01_standing_kiss_breasts",
+      "label": "Romantic Kiss & Breast Caress",
+      "file": "lucia_pleasure_bed__01_standing_kiss_breasts.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "top",
+      "actor0_offset": [
+        0.0024,
+        -0.3136,
+        0.102
+      ],
+      "actor1_offset": [
+        0.0095,
+        -0.2898,
+        0.1032
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "none",
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__02_foreplay_clit_caress",
+      "label": "Clit & Breast Foreplay",
+      "file": "lucia_pleasure_bed__02_foreplay_clit_caress.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0634,
+        0.1052
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0634,
+        0.1052
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "none",
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__03_nipple_licking",
+      "label": "Nipple Licking & Breast Play",
+      "file": "lucia_pleasure_bed__03_nipple_licking.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0,
+        0.2507,
+        0.0329
+      ],
+      "actor1_offset": [
+        -0.0,
+        0.2507,
+        0.0329
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "none",
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__04_romantic_fingering",
+      "label": "Romantic Kiss & Fingering",
+      "file": "lucia_pleasure_bed__04_romantic_fingering.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.2843,
+        -0.0142,
+        0.6512
+      ],
+      "actor1_offset": [
+        0.2843,
+        -0.0142,
+        0.6512
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "none",
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__05_deep_fingering",
+      "label": "Deep Vaginal Fingering",
+      "file": "lucia_pleasure_bed__05_deep_fingering.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.2637,
+        -0.0869,
+        0.0899
+      ],
+      "actor1_offset": [
+        -0.2637,
+        -0.0869,
+        0.0899
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "none",
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__06_cunnilingus_foreplay",
+      "label": "Cunnilingus & Fingering",
+      "file": "lucia_pleasure_bed__06_cunnilingus_foreplay.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.3573,
+        -0.1118,
+        0.0943
+      ],
+      "actor1_offset": [
+        -0.2859,
+        -0.0004,
+        0.087
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__07_cunnilingus_clit",
+      "label": "Cunnilingus & Clit Tease",
+      "file": "lucia_pleasure_bed__07_cunnilingus_clit.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0007,
+        0.044,
+        0.0872
+      ],
+      "actor1_offset": [
+        0.0007,
+        0.0806,
+        -0.0782
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__08_kneel_cunnilingus_slow",
+      "label": "Kneeling Cunnilingus (Slow)",
+      "file": "lucia_pleasure_bed__08_kneel_cunnilingus_slow.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.1789,
+        0.0712
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0978,
+        0.0421
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__09_kneel_cunnilingus_deep",
+      "label": "Kneeling Cunnilingus (Deep)",
+      "file": "lucia_pleasure_bed__09_kneel_cunnilingus_deep.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0001,
+        0.1431,
+        0.0451
+      ],
+      "actor1_offset": [
+        0.0001,
+        0.0923,
+        0.0429
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__10_facesitting_pleasure",
+      "label": "Facesitting Pleasure",
+      "file": "lucia_pleasure_bed__10_facesitting_pleasure.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0001,
+        -0.6217,
+        -0.058
+      ],
+      "actor1_offset": [
+        -0.0001,
+        -0.6397,
+        0.0496
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__11_romantic_cowgirl",
+      "label": "Romantic Cowgirl",
+      "file": "lucia_pleasure_bed__11_romantic_cowgirl.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0,
+        0.1539,
+        -0.0357
+      ],
+      "actor1_offset": [
+        0.0009,
+        0.11,
+        0.1046
+      ],
+      "penis_bend_deg": 10.0,
+      "oral_role": "none",
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__12_passionate_missionary",
+      "label": "Passionate Missionary",
+      "file": "lucia_pleasure_bed__12_passionate_missionary.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0001,
+        -0.2633,
+        0.122
+      ],
+      "actor1_offset": [
+        -0.0001,
+        -0.257,
+        -0.0608
+      ],
+      "penis_bend_deg": -8.0,
+      "oral_role": "none",
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__13_spooning_clit_rub",
+      "label": "Spooning & Clit Rub",
+      "file": "lucia_pleasure_bed__13_spooning_clit_rub.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.1565,
+        -0.0684,
+        0.0476
+      ],
+      "actor1_offset": [
+        0.156,
+        -0.028,
+        0.0307
+      ],
+      "penis_bend_deg": 14.0,
+      "oral_role": "none",
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "lucia_pleasure_bed__14_romantic_carry",
+      "label": "Romantic Carry Embrace",
+      "file": "lucia_pleasure_bed__14_romantic_carry.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0003,
+        0.5215,
+        0.1034
+      ],
+      "actor1_offset": [
+        0.0002,
+        0.3227,
+        0.0831
+      ],
+      "penis_bend_deg": -16.0,
+      "oral_role": "none",
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "lucia_table_pleasure__01_table_romantic_kiss",
+      "label": "Counter Romantic Kiss",
+      "file": "lucia_table_pleasure__01_table_romantic_kiss.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "top",
+      "actor0_offset": [
+        -0.1152,
+        0.0,
+        -0.016
+      ],
+      "actor1_offset": [
+        -0.1239,
+        -0.0032,
+        -0.0017
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "none",
+      "source_clip": "table_missionary_climax"
+    },
+    {
+      "id": "lucia_table_pleasure__02_table_fingering",
+      "label": "Counter Fingering",
+      "file": "lucia_table_pleasure__02_table_fingering.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0017,
+        0.0,
+        0.2939
+      ],
+      "actor1_offset": [
+        -0.0017,
+        0.0,
+        0.2939
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "none",
+      "source_clip": "table_missionary_climax"
+    },
+    {
+      "id": "lucia_table_pleasure__03_table_cunnilingus",
+      "label": "Counter Cunnilingus",
+      "file": "lucia_table_pleasure__03_table_cunnilingus.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0095,
+        0.1073,
+        0.3538
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.2463
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "table_blowjob_climax"
+    },
+    {
+      "id": "lucia_table_pleasure__04_table_cunnilingus_fng",
+      "label": "Table Cunnilingus & Fingering",
+      "file": "lucia_table_pleasure__04_table_cunnilingus_fng.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0042,
+        0.1236,
+        0.2039
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.1325
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "table_blowjob_climax"
+    },
+    {
+      "id": "lucia_table_pleasure__05_table_edge_cunnilingus",
+      "label": "Table Edge Cunnilingus",
+      "file": "lucia_table_pleasure__05_table_edge_cunnilingus.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0903,
+        0.0416,
+        -0.0161
+      ],
+      "actor1_offset": [
+        0.0523,
+        0.0,
+        -0.0389
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "table_blowjob_climax"
+    },
+    {
+      "id": "lucia_table_pleasure__06_table_romantic_miss",
+      "label": "Table Romantic Missionary",
+      "file": "lucia_table_pleasure__06_table_romantic_miss.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0023,
+        0.0,
+        0.1375
+      ],
+      "actor1_offset": [
+        -0.0073,
+        -0.1093,
+        -0.0012
+      ],
+      "penis_bend_deg": -2.0,
+      "oral_role": "none",
+      "source_clip": "table_missionary_climax"
+    },
+    {
+      "id": "lucia_wall_pleasure__01_wall_kiss_breasts",
+      "label": "Wall Kiss & Breast Play",
+      "file": "lucia_wall_pleasure__01_wall_kiss_breasts.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "top",
+      "actor0_offset": [
+        0.028,
+        -0.1621,
+        0.1212
+      ],
+      "actor1_offset": [
+        -0.0003,
+        -0.1445,
+        0.1252
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "none",
+      "source_clip": "wall_behind_climax"
+    },
+    {
+      "id": "lucia_wall_pleasure__02_wall_clit_tease",
+      "label": "Wall Clit Stimulation",
+      "file": "lucia_wall_pleasure__02_wall_clit_tease.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.1066,
+        -0.077,
+        0.1135
+      ],
+      "actor1_offset": [
+        0.1066,
+        -0.077,
+        0.1135
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "none",
+      "source_clip": "wall_behind_climax"
+    },
+    {
+      "id": "lucia_wall_pleasure__03_wall_fingering",
+      "label": "Wall Standing Fingering",
+      "file": "lucia_wall_pleasure__03_wall_fingering.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.1251,
+        0.1444
+      ],
+      "actor1_offset": [
+        0.0,
+        -0.1251,
+        0.1444
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "none",
+      "source_clip": "wall_behind_climax"
+    },
+    {
+      "id": "lucia_wall_pleasure__04_wall_cunnilingus",
+      "label": "Wall Standing Cunnilingus",
+      "file": "lucia_wall_pleasure__04_wall_cunnilingus.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0377,
+        -0.1004,
+        0.0842
+      ],
+      "actor1_offset": [
+        -0.0648,
+        -0.1471,
+        0.1143
+      ],
+      "penis_bend_deg": 0.0,
+      "oral_role": "male_to_female",
+      "oral_mouth_open": 1.0,
+      "source_clip": "wall_blowjob_climax"
+    },
+    {
+      "id": "lucia_wall_pleasure__05_wall_carry_romantic",
+      "label": "Wall Romantic Carry",
+      "file": "lucia_wall_pleasure__05_wall_carry_romantic.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0054,
+        -0.1996,
+        0.1119
+      ],
+      "actor1_offset": [
+        -0.0001,
+        -0.0577,
+        0.0505
+      ],
+      "penis_bend_deg": 8.0,
+      "oral_role": "none",
+      "source_clip": "wall_legup_climax"
+    },
+    {
+      "id": "lucia_wall_pleasure__06_wall_seduction_kiss",
+      "label": "Wall Passionate Kiss & Ride",
+      "file": "lucia_wall_pleasure__06_wall_seduction_kiss.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0019,
+        0.0089,
+        0.1292
+      ],
+      "actor1_offset": [
+        -0.0025,
+        -0.0909,
+        0.06
+      ],
+      "penis_bend_deg": 12.0,
+      "oral_role": "none",
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "mandy_bedroom_core__01_kiss_foreplay",
+      "label": "Standing Kiss & Foreplay",
+      "file": "mandy_bedroom_core__01_kiss_foreplay.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1287
+      ],
+      "actor1_offset": [
+        -0.0322,
+        0.055,
+        0.0878
+      ],
+      "penis_bend_deg": 0.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "mandy_bedroom_core__02_kneel_oral",
+      "label": "Kneeling Oral",
+      "file": "mandy_bedroom_core__02_kneel_oral.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1
+      ],
+      "actor1_offset": [
+        0.0004,
+        -0.028,
+        0.058
+      ],
+      "penis_bend_deg": -20.0,
+      "oral_mouth_open": 1.0,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "mandy_bedroom_core__03_missionary_slow",
+      "label": "Missionary (Slow)",
+      "file": "mandy_bedroom_core__03_missionary_slow.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.025,
+        0.1013
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        -0.0387
+      ],
+      "penis_bend_deg": -6.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "mandy_bedroom_core__04_missionary_fast",
+      "label": "Missionary (Fast)",
+      "file": "mandy_bedroom_core__04_missionary_fast.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.055,
+        0.0973
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        -0.0427
+      ],
+      "penis_bend_deg": -6.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "mandy_bedroom_core__05_mating_press",
+      "label": "Mating Press",
+      "file": "mandy_bedroom_core__05_mating_press.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.0118,
+        0.1109
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0109
+      ],
+      "penis_bend_deg": 2.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "mandy_bedroom_core__06_cowgirl",
+      "label": "Cowgirl",
+      "file": "mandy_bedroom_core__06_cowgirl.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        -0.0711
+      ],
+      "actor1_offset": [
+        0.0041,
+        -0.042,
+        0.044
+      ],
+      "penis_bend_deg": 4.0,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "mandy_bedroom_core__07_reverse_cowgirl",
+      "label": "Reverse Cowgirl",
+      "file": "mandy_bedroom_core__07_reverse_cowgirl.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        -0.051
+      ],
+      "actor1_offset": [
+        0.0,
+        -0.028,
+        0.026
+      ],
+      "penis_bend_deg": 4.0,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "mandy_bedroom_core__08_doggystyle_slow",
+      "label": "Doggystyle (Slow)",
+      "file": "mandy_bedroom_core__08_doggystyle_slow.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0613
+      ],
+      "actor1_offset": [
+        -0.0022,
+        -0.115,
+        0.005
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "bed_doggy_climax"
+    },
+    {
+      "id": "mandy_bedroom_core__09_doggystyle_fast",
+      "label": "Doggystyle (Fast)",
+      "file": "mandy_bedroom_core__09_doggystyle_fast.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1011
+      ],
+      "actor1_offset": [
+        0.0003,
+        -0.075,
+        0.013
+      ],
+      "penis_bend_deg": 12.0,
+      "source_clip": "bed_doggy_climax"
+    },
+    {
+      "id": "mandy_bedroom_core__10_spooning",
+      "label": "Spooning Embrace",
+      "file": "mandy_bedroom_core__10_spooning.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        -0.0986,
+        0.0177,
+        0.055
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0476
+      ],
+      "penis_bend_deg": 30.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "mandy_bedroom_core__11_standing_face",
+      "label": "Standing Face-to-Face",
+      "file": "mandy_bedroom_core__11_standing_face.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1268
+      ],
+      "actor1_offset": [
+        -0.0119,
+        -0.0789,
+        0.1058
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "public_wall__01_wall_oral",
+      "label": "Wall Kneeling Oral",
+      "file": "public_wall__01_wall_oral.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.1597,
+        0.1412
+      ],
+      "actor1_offset": [
+        -0.0011,
+        -0.1736,
+        0.1259
+      ],
+      "penis_bend_deg": -2.0,
+      "source_clip": "wall_blowjob_climax"
+    },
+    {
+      "id": "public_wall__02_wall_deepthroat",
+      "label": "Wall Deepthroat",
+      "file": "public_wall__02_wall_deepthroat.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.1657,
+        0.1243
+      ],
+      "actor1_offset": [
+        0.0007,
+        -0.1388,
+        0.1085
+      ],
+      "penis_bend_deg": -14.0,
+      "source_clip": "wall_facefuck_climax"
+    },
+    {
+      "id": "public_wall__03_wall_behind",
+      "label": "Wall From Behind",
+      "file": "public_wall__03_wall_behind.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.1724,
+        0.1197
+      ],
+      "actor1_offset": [
+        0.0,
+        -0.1151,
+        0.1275
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "wall_behind_climax"
+    },
+    {
+      "id": "public_wall__04_wall_bent_over",
+      "label": "Wall Bent Over",
+      "file": "public_wall__04_wall_bent_over.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.1053,
+        0.1347
+      ],
+      "actor1_offset": [
+        0.0,
+        -0.0507,
+        0.1395
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "wall_behind_climax"
+    },
+    {
+      "id": "public_wall__05_wall_pinned",
+      "label": "Wall Pinned & Lifted",
+      "file": "public_wall__05_wall_pinned.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.1836,
+        0.1332
+      ],
+      "actor1_offset": [
+        0.0,
+        -0.1036,
+        0.0267
+      ],
+      "penis_bend_deg": 6.0,
+      "source_clip": "wall_behind_climax"
+    },
+    {
+      "id": "public_wall__06_wall_carry_leg_up",
+      "label": "Wall Carrying Leg Up",
+      "file": "public_wall__06_wall_carry_leg_up.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.1863,
+        0.1466
+      ],
+      "actor1_offset": [
+        0.0,
+        -0.1091,
+        0.1143
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "wall_legup_climax"
+    },
+    {
+      "id": "public_wall__07_wall_leg_up",
+      "label": "Wall Standing Leg Up",
+      "file": "public_wall__07_wall_leg_up.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.1123,
+        0.1222
+      ],
+      "actor1_offset": [
+        0.0327,
+        -0.044,
+        0.1108
+      ],
+      "penis_bend_deg": 12.0,
+      "source_clip": "wall_legup_climax"
+    },
+    {
+      "id": "public_wall__08_wall_kneeling",
+      "label": "Wall Kneeling Behind",
+      "file": "public_wall__08_wall_kneeling.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.117,
+        0.0882
+      ],
+      "actor1_offset": [
+        0.0,
+        -0.12,
+        0.0738
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "wall_behind_climax"
+    },
+    {
+      "id": "public_wall__09_wall_face_slow",
+      "label": "Wall Face-to-Face (Slow)",
+      "file": "public_wall__09_wall_face_slow.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.2594,
+        0.1151
+      ],
+      "actor1_offset": [
+        0.0072,
+        -0.1167,
+        -0.0153
+      ],
+      "penis_bend_deg": -6.0,
+      "source_clip": "wall_behind_climax"
+    },
+    {
+      "id": "public_wall__10_wall_face_fast",
+      "label": "Wall Face-to-Face (Fast)",
+      "file": "public_wall__10_wall_face_fast.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.0783,
+        0.1048
+      ],
+      "actor1_offset": [
+        0.0086,
+        0.0717,
+        0.0826
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "wall_behind_climax"
+    },
+    {
+      "id": "public_wall__11_wall_pressed_behind",
+      "label": "Wall Pressed From Behind",
+      "file": "public_wall__11_wall_pressed_behind.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.0161,
+        0.125
+      ],
+      "actor1_offset": [
+        -0.0011,
+        0.0244,
+        0.045
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "wall_behind_climax"
+    },
+    {
+      "id": "public_wall__12_wall_seduction",
+      "label": "Wall Seduction",
+      "file": "public_wall__12_wall_seduction.panim",
+      "loop": false,
+      "default_speed": 1.0,
+      "strip": "full",
+      "actor0_offset": [
+        0.0,
+        -0.0963,
+        0.1398
+      ],
+      "actor1_offset": [
+        -0.0033,
+        -0.1403,
+        0.1197
+      ],
+      "penis_bend_deg": 14.0,
+      "source_clip": "wall_behind_climax"
+    },
+    {
+      "id": "sfm_pov_pack__01_sfm_doggy_pov",
+      "label": "SFM Doggy POV (Z1G3D 1:1)",
+      "file": "sfm_pov_pack__01_sfm_doggy_pov.panim",
+      "default_speed": 1.22,
+      "default_cam": "pov",
+      "strip": "full",
+      "contact_mode": "vaginal",
+      "penis_bend_deg": -5.0,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "loop": false,
+      "source_clip": "bed_doggy_climax"
+    },
+    {
+      "id": "sfm_pov_pack__02_sfm_blowjob_pov",
+      "label": "SFM Kneeling Blowjob POV",
+      "file": "sfm_pov_pack__02_sfm_blowjob_pov.panim",
+      "default_speed": 1.15,
+      "strip": "full",
+      "contact_mode": "oral",
+      "oral_role": "female_to_male",
+      "oral_mouth_open": 1.0,
+      "penis_bend_deg": -20.0,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1
+      ],
+      "actor1_offset": [
+        0.0004,
+        -0.028,
+        0.033
+      ],
+      "loop": false,
+      "source_clip": "chair_blowjob_climax"
+    },
+    {
+      "id": "sfm_pov_pack__03_sfm_missionary_pov",
+      "label": "SFM Mating Press POV",
+      "file": "sfm_pov_pack__03_sfm_missionary_pov.panim",
+      "default_speed": 1.16,
+      "strip": "full",
+      "contact_mode": "vaginal",
+      "penis_bend_deg": 2.0,
+      "actor0_offset": [
+        0.0,
+        -0.0118,
+        0.1109
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        0.0109
+      ],
+      "loop": false,
+      "source_clip": "bed_missionary_climax"
+    },
+    {
+      "id": "sfm_pov_pack__04_sfm_cowgirl_pov",
+      "label": "SFM Cowgirl Ride POV",
+      "file": "sfm_pov_pack__04_sfm_cowgirl_pov.panim",
+      "default_speed": 1.15,
+      "strip": "full",
+      "contact_mode": "vaginal",
+      "penis_bend_deg": -18.0,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        -0.0159
+      ],
+      "actor1_offset": [
+        0.0002,
+        0.1516,
+        0.139
+      ],
+      "loop": false,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "sfm_pov_pack__05_sfm_reverse_cowgirl_pov",
+      "label": "SFM Reverse Cowgirl POV",
+      "file": "sfm_pov_pack__05_sfm_reverse_cowgirl_pov.panim",
+      "default_speed": 1.18,
+      "strip": "full",
+      "contact_mode": "vaginal",
+      "penis_bend_deg": 4.0,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        -0.051
+      ],
+      "actor1_offset": [
+        0.0,
+        -0.028,
+        0.026
+      ],
+      "loop": false,
+      "source_clip": "chair_cowgirl_climax"
+    },
+    {
+      "id": "sfm_pov_pack__06_sfm_prone_bone_pov",
+      "label": "SFM Prone Bone POV",
+      "file": "sfm_pov_pack__06_sfm_prone_bone_pov.panim",
+      "default_speed": 1.18,
+      "strip": "full",
+      "contact_mode": "vaginal",
+      "penis_bend_deg": 14.0,
+      "actor0_offset": [
+        0.0,
+        0.0511,
+        0.0293
+      ],
+      "actor1_offset": [
+        0.0,
+        0.0,
+        -0.0132
+      ],
+      "loop": false,
+      "source_clip": "bed_doggy_climax"
+    },
+    {
+      "id": "sfm_pov_pack__07_sfm_standing_rear_pov",
+      "label": "SFM Standing Rear POV",
+      "file": "sfm_pov_pack__07_sfm_standing_rear_pov.panim",
+      "default_speed": 1.18,
+      "strip": "full",
+      "contact_mode": "vaginal",
+      "penis_bend_deg": 14.0,
+      "actor0_offset": [
+        0.0,
+        0.0,
+        0.1497
+      ],
+      "actor1_offset": [
+        -0.0,
+        -0.0558,
+        0.0977
+      ],
+      "loop": false,
+      "source_clip": "bed_doggy_climax"
+    }
+  ]
+}

@@ -954,6 +954,29 @@ pub const ENTRY_USE_PTFX_ASSET: &[u8] =
 pub const RVA_START_PTFX_NL_COORD: usize = 0x03C2_22E0;
 pub const ENTRY_START_PTFX_NL_COORD: &[u8] =
     &[0x56, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00, 0xC4, 0xC1, 0x78, 0x28];
+/// Native non-looped PTFX colour tint & alpha overrides (`0x03C2_3480` -> `0x0298_4F80`,
+/// `0x03C2_3490` -> `0x0298_4FA0`, consumed & reset by `ptfxScript::ApplyNonLoopedOverrides` `0x142984DD0`).
+pub const RVA_SET_PTFX_NL_COLOUR: usize = 0x03C2_3480;
+pub const ENTRY_SET_PTFX_NL_COLOUR: &[u8] = &[0xE9, 0xFB, 0x1A, 0xD6, 0xFE];
+pub const RVA_SET_PTFX_NL_ALPHA: usize = 0x03C2_3490;
+pub const ENTRY_SET_PTFX_NL_ALPHA: &[u8] = &[0xE9, 0x0B, 0x1B, 0xD6, 0xFE];
+/// Native looped PTFX coordinate playback, tint/alpha/offset updates & clean script-resource stop
+/// (1.0.2.1 disassembly verified: `0x03C2_30B0` -> `0x03C2_2EE0` returns `i32` handle `> 0`;
+/// `0x03C2_2590` clears force flag via `0x142985450` and removes the script resource cleanly).
+pub const RVA_START_PTFX_LOOPED_COORD: usize = 0x03C2_30B0;
+pub const ENTRY_START_PTFX_LOOPED_COORD: &[u8] =
+    &[0x56, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00, 0xC4, 0xC1, 0x78, 0x28];
+pub const RVA_SET_PTFX_LOOPED_COLOUR: usize = 0x03C2_1A40;
+pub const ENTRY_SET_PTFX_LOOPED_COLOUR: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x38, 0xC4, 0xE3, 0x71, 0x21, 0xC2, 0x10];
+pub const RVA_SET_PTFX_LOOPED_ALPHA: usize = 0x03C2_1A70;
+pub const ENTRY_SET_PTFX_LOOPED_ALPHA: &[u8] = &[0xE9, 0x6B, 0x3B, 0xD6, 0xFE];
+pub const RVA_SET_PTFX_LOOPED_OFFSETS: usize = 0x03C2_19A0;
+pub const ENTRY_SET_PTFX_LOOPED_OFFSETS: &[u8] =
+    &[0x48, 0x83, 0xEC, 0x48, 0xC4, 0xC1, 0x78, 0x28, 0x00, 0x4C];
+pub const RVA_STOP_PTFX_LOOPED: usize = 0x03C2_2590;
+pub const ENTRY_STOP_PTFX_LOOPED: &[u8] =
+    &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x85, 0xC9, 0x7E, 0x28, 0x31];
 
 /// Verified native jump/climb stage-blocking detours & club shift staff/trespass RVAs (1.0.2.1).
 /// - `RVA_IS_JUMP_OR_CLIMB_BLOCKED` (`0x009F_5140`, 7-byte RIP-free prologue): checks the 96-bit
@@ -1553,6 +1576,13 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("HasNamedPtfx", RVA_HAS_NAMED_PTFX, ENTRY_HAS_NAMED_PTFX),
         ("UsePtfxAsset", RVA_USE_PTFX_ASSET, ENTRY_USE_PTFX_ASSET),
         ("StartPtfxNonLoopedCoord", RVA_START_PTFX_NL_COORD, ENTRY_START_PTFX_NL_COORD),
+        ("SetPtfxNonLoopedColour", RVA_SET_PTFX_NL_COLOUR, ENTRY_SET_PTFX_NL_COLOUR),
+        ("SetPtfxNonLoopedAlpha", RVA_SET_PTFX_NL_ALPHA, ENTRY_SET_PTFX_NL_ALPHA),
+        ("StartPtfxLoopedCoord", RVA_START_PTFX_LOOPED_COORD, ENTRY_START_PTFX_LOOPED_COORD),
+        ("SetPtfxLoopedColour", RVA_SET_PTFX_LOOPED_COLOUR, ENTRY_SET_PTFX_LOOPED_COLOUR),
+        ("SetPtfxLoopedAlpha", RVA_SET_PTFX_LOOPED_ALPHA, ENTRY_SET_PTFX_LOOPED_ALPHA),
+        ("SetPtfxLoopedOffsets", RVA_SET_PTFX_LOOPED_OFFSETS, ENTRY_SET_PTFX_LOOPED_OFFSETS),
+        ("StopPtfxLooped", RVA_STOP_PTFX_LOOPED, ENTRY_STOP_PTFX_LOOPED),
         ("CEntity::SetPosition", RVA_ENTITY_SET_POSITION, ENTRY_ENTITY_SET_POSITION),
         ("EveryFrameStreamTick", RVA_EVERY_FRAME_STREAM, ENTRY_EVERY_FRAME_STREAM),
         ("Native::GET_GAME_TIMER", RVA_NATIVE_GET_GAME_TIMER, ENTRY_NATIVE_SIMPLE_TIMER),
@@ -1742,6 +1772,13 @@ pub fn verify_all_entries(b: usize) -> Result<(), String> {
         ("PTFX::HasNamedAsset", RVA_HAS_NAMED_PTFX, ENTRY_HAS_NAMED_PTFX),
         ("PTFX::UseAsset", RVA_USE_PTFX_ASSET, ENTRY_USE_PTFX_ASSET),
         ("PTFX::StartNonLoopedAtCoord", RVA_START_PTFX_NL_COORD, ENTRY_START_PTFX_NL_COORD),
+        ("PTFX::SetNonLoopedColour", RVA_SET_PTFX_NL_COLOUR, ENTRY_SET_PTFX_NL_COLOUR),
+        ("PTFX::SetNonLoopedAlpha", RVA_SET_PTFX_NL_ALPHA, ENTRY_SET_PTFX_NL_ALPHA),
+        ("PTFX::StartLoopedAtCoord", RVA_START_PTFX_LOOPED_COORD, ENTRY_START_PTFX_LOOPED_COORD),
+        ("PTFX::SetLoopedColour", RVA_SET_PTFX_LOOPED_COLOUR, ENTRY_SET_PTFX_LOOPED_COLOUR),
+        ("PTFX::SetLoopedAlpha", RVA_SET_PTFX_LOOPED_ALPHA, ENTRY_SET_PTFX_LOOPED_ALPHA),
+        ("PTFX::SetLoopedOffsets", RVA_SET_PTFX_LOOPED_OFFSETS, ENTRY_SET_PTFX_LOOPED_OFFSETS),
+        ("PTFX::StopLooped", RVA_STOP_PTFX_LOOPED, ENTRY_STOP_PTFX_LOOPED),
         ("IsJumpOrClimbBlocked", RVA_IS_JUMP_OR_CLIMB_BLOCKED, ENTRY_IS_JUMP_OR_CLIMB_BLOCKED),
         ("IsPosInRestrictedClimbZone", RVA_IS_POS_IN_RESTRICTED_CLIMB_ZONE, ENTRY_IS_POS_IN_RESTRICTED_CLIMB_ZONE),
         ("ProcessPedBlockingPushOut", RVA_PROCESS_PED_BLOCKING_PUSH_OUT, ENTRY_PROCESS_PED_BLOCKING_PUSH_OUT),
@@ -5736,6 +5773,147 @@ pub unsafe fn spawn_ptfx_at_coord_locked(
         start_fx(effect_hash, &p4.0, &r4.0, scale, 0, 0, 0, 0);
     }
     true
+}
+
+/// Spawns a native non-looped PTFX effect with RGB tint and alpha overrides at exact world
+/// coordinates (`0x03C2_1790` + `0x03C2_3480` + `0x03C2_3490` + `0x03C2_22E0`).
+/// `rot_rad` is in **radians** (verified in `0x1429849E0`: `Mat34V::FromEulersXYZ(rx, ry, rz)`).
+/// Must run on the script thread under `RVA_NATIVES_LOCK`.
+pub unsafe fn spawn_ptfx_tinted_at_coord_locked(
+    asset_hash: u32,
+    effect_hash: u32,
+    pos: Vec3,
+    rot_rad: Vec3,
+    scale: f32,
+    rgb: [f32; 3],
+    alpha: f32,
+) -> bool {
+    let b = base();
+    if b == 0
+        || asset_hash == 0
+        || effect_hash == 0
+        || !pos.x.is_finite()
+        || !pos.y.is_finite()
+        || !pos.z.is_finite()
+        || !rot_rad.x.is_finite()
+        || !rot_rad.y.is_finite()
+        || !rot_rad.z.is_finite()
+        || !scale.is_finite()
+        || scale <= 0.0
+        || !unsafe { has_current_script_handler_locked() }
+    {
+        return false;
+    }
+    #[repr(C, align(16))]
+    struct Vec4A([f32; 4]);
+    let p4 = Vec4A([pos.x, pos.y, pos.z, 0.0]);
+    let r4 = Vec4A([rot_rad.x, rot_rad.y, rot_rad.z, 0.0]);
+    let use_asset: unsafe extern "win64" fn(u32) =
+        unsafe { std::mem::transmute(b + RVA_USE_PTFX_ASSET) };
+    let set_col: unsafe extern "win64" fn(f32, f32, f32) =
+        unsafe { std::mem::transmute(b + RVA_SET_PTFX_NL_COLOUR) };
+    let set_alpha: unsafe extern "win64" fn(f32) =
+        unsafe { std::mem::transmute(b + RVA_SET_PTFX_NL_ALPHA) };
+    let start_fx: unsafe extern "win64" fn(u32, *const [f32; 4], *const [f32; 4], f32, u8, u8, u8, u32) =
+        unsafe { std::mem::transmute(b + RVA_START_PTFX_NL_COORD) };
+    unsafe {
+        use_asset(asset_hash);
+        set_col(rgb[0].clamp(0.0, 1.0), rgb[1].clamp(0.0, 1.0), rgb[2].clamp(0.0, 1.0));
+        set_alpha(alpha.clamp(0.0, 1.0));
+        start_fx(effect_hash, &p4.0, &r4.0, scale, 0, 0, 0, 0);
+    }
+    true
+}
+
+/// Starts a native looped PTFX effect at exact world coordinates (`0x03C2_1790` + `0x03C2_30B0`)
+/// and applies initial RGB tint (`0x03C2_1A40`) and alpha (`0x03C2_1A70`).
+/// Returns the script PTFX handle (`> 0`) on success, or `0` on failure.
+/// Must run on the script thread under `RVA_NATIVES_LOCK`.
+pub unsafe fn start_ptfx_looped_at_coord_locked(
+    asset_hash: u32,
+    effect_hash: u32,
+    pos: Vec3,
+    rot_rad: Vec3,
+    scale: f32,
+    rgb: [f32; 3],
+    alpha: f32,
+) -> i32 {
+    let b = base();
+    if b == 0
+        || asset_hash == 0
+        || effect_hash == 0
+        || !pos.x.is_finite()
+        || !pos.y.is_finite()
+        || !pos.z.is_finite()
+        || !rot_rad.x.is_finite()
+        || !rot_rad.y.is_finite()
+        || !rot_rad.z.is_finite()
+        || !scale.is_finite()
+        || scale <= 0.0
+        || !unsafe { has_current_script_handler_locked() }
+    {
+        return 0;
+    }
+    #[repr(C, align(16))]
+    struct Vec4A([f32; 4]);
+    let p4 = Vec4A([pos.x, pos.y, pos.z, 0.0]);
+    let r4 = Vec4A([rot_rad.x, rot_rad.y, rot_rad.z, 0.0]);
+    let use_asset: unsafe extern "win64" fn(u32) =
+        unsafe { std::mem::transmute(b + RVA_USE_PTFX_ASSET) };
+    let start_looped: unsafe extern "win64" fn(u32, *const [f32; 4], *const [f32; 4], f32, u8, u8, u8, u32) -> i32 =
+        unsafe { std::mem::transmute(b + RVA_START_PTFX_LOOPED_COORD) };
+    let set_col: unsafe extern "win64" fn(i32, f32, f32, f32) =
+        unsafe { std::mem::transmute(b + RVA_SET_PTFX_LOOPED_COLOUR) };
+    let set_alpha: unsafe extern "win64" fn(i32, f32) =
+        unsafe { std::mem::transmute(b + RVA_SET_PTFX_LOOPED_ALPHA) };
+    let handle = unsafe {
+        use_asset(asset_hash);
+        start_looped(effect_hash, &p4.0, &r4.0, scale, 0, 0, 0, 0)
+    };
+    if handle > 0 {
+        unsafe {
+            set_col(handle, rgb[0].clamp(0.0, 1.0), rgb[1].clamp(0.0, 1.0), rgb[2].clamp(0.0, 1.0));
+            set_alpha(handle, alpha.clamp(0.0, 1.0));
+        }
+    }
+    handle
+}
+
+/// Updates world position & radian rotation of a live looped PTFX handle (`0x03C2_19A0`).
+/// Must run on the script thread under `RVA_NATIVES_LOCK`.
+pub unsafe fn update_ptfx_looped_offsets_locked(handle: i32, pos: Vec3, rot_rad: Vec3) {
+    let b = base();
+    if b == 0
+        || handle <= 0
+        || !pos.x.is_finite()
+        || !pos.y.is_finite()
+        || !pos.z.is_finite()
+        || !rot_rad.x.is_finite()
+        || !rot_rad.y.is_finite()
+        || !rot_rad.z.is_finite()
+        || !unsafe { has_current_script_handler_locked() }
+    {
+        return;
+    }
+    #[repr(C, align(16))]
+    struct Vec4A([f32; 4]);
+    let p4 = Vec4A([pos.x, pos.y, pos.z, 0.0]);
+    let r4 = Vec4A([rot_rad.x, rot_rad.y, rot_rad.z, 0.0]);
+    let set_off: unsafe extern "win64" fn(i32, *const [f32; 4], *const [f32; 4]) =
+        unsafe { std::mem::transmute(b + RVA_SET_PTFX_LOOPED_OFFSETS) };
+    unsafe { set_off(handle, &p4.0, &r4.0) };
+}
+
+/// Cleanly stops and frees a native looped PTFX handle (`0x03C2_2590`).
+/// Must run on the script thread under `RVA_NATIVES_LOCK`.
+pub unsafe fn stop_ptfx_looped_locked(handle: i32) {
+    let b = base();
+    if b == 0 || handle <= 0 || !unsafe { has_current_script_handler_locked() } {
+        return;
+    }
+    let stop_fn: unsafe extern "win64" fn(i32) =
+        unsafe { std::mem::transmute(b + RVA_STOP_PTFX_LOOPED) };
+    unsafe { stop_fn(handle) };
 }
 
 // ============================================================================

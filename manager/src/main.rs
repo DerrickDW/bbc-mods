@@ -1391,10 +1391,15 @@ const BUNDLED_INTIMACY_PACKS: &[&str] = &[
     "lucia_wall_pleasure",
 ];
 
+const CLIMAX_FILES: &[&str] = &[
+    "pack.json", "ocum/contact-mask.bc7.linear", "ocum/ocum_meshes.bin", "ocum/ocum_textures.bin",
+];
+
 /// Verifies that all bundled VISF `.panim` animation packs are actually extracted in `<home>\mods\intimacy\packs\`.
 fn intimacy_packs_present(layout: &Layout) -> bool {
     let packs_root = layout.home.join("mods").join("intimacy").join("packs");
-    BUNDLED_INTIMACY_PACKS
+    let climax = layout.home.join("mods/intimacy/climax");
+    CLIMAX_FILES.iter().all(|rel| climax.join(rel).is_file()) && BUNDLED_INTIMACY_PACKS
         .iter()
         .all(|pack| packs_root.join(pack).join("pack.json").is_file())
 }
@@ -3861,6 +3866,10 @@ mod tests {
         z.write_all(b"LUCIA_EMOTES_PLUGIN").unwrap();
         z.start_file("bin/mods/salon_plus.dll", o).unwrap();
         z.write_all(b"SALON_PLUS_PLUGIN").unwrap();
+        for rel in CLIMAX_FILES.iter().copied().chain(["stage.panim"]) {
+            z.start_file(format!("mods/intimacy/climax/{rel}"), o).unwrap();
+            z.write_all(payload).unwrap();
+        }
         z.start_file("mods/lucia_emotes/poses/01_tease_sway.panim", o).unwrap();
         z.write_all(b"PANM_STARTER").unwrap();
         z.start_file("custom-radios/Edit-Radio-Stations.cmd", o).unwrap();
@@ -3886,6 +3895,40 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires BBC_RELEASE_DIR with the packaged catalog and archive"]
+    fn install_packaged_visf_update() {
+        let release = PathBuf::from(std::env::var_os("BBC_RELEASE_DIR").unwrap());
+        let cat: Catalog = serde_json::from_slice(&fs::read(release.join("catalog.json")).unwrap()).unwrap();
+        let zip = release.join(&cat.universal.as_ref().unwrap().file);
+        for flat in [true, false] {
+            let dir = std::env::temp_dir().join(format!("bbc-release-{}-{flat}-{}", std::process::id(),
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            fs::create_dir(&dir).unwrap();
+            let bin = if flat { dir.clone() } else { dir.join("bin") };
+            fs::create_dir_all(&bin).unwrap();
+            fs::write(bin.join(if flat { "vodka.exe" } else { "larp.exe" }), b"STOCK").unwrap();
+            fs::write(dir.join("intimacy-keys.ini"), b"custom").unwrap();
+            let layout = find_layout(&dir).unwrap();
+            let progress = |_: &str, _: u64, _: u64| {};
+            install_zip(&progress, &layout, &cat, &make_universal_zip(&dir, "old.zip", b"OLD")).unwrap();
+            install_zip(&progress, &layout, &cat, &zip).unwrap();
+            assert!(intimacy_packs_present(&layout));
+            assert!(bin.join("mods/vi_body.dll").is_file());
+            assert_eq!(fs::read(dir.join("intimacy-keys.ini")).unwrap(), b"custom");
+            let root = dir.join("mods/intimacy/climax");
+            let manifest: serde_json::Value = serde_json::from_slice(&fs::read(root.join("pack.json")).unwrap()).unwrap();
+            let stages = manifest["stages"].as_array().unwrap();
+            assert!(stages.len() >= 152);
+            for stage in stages {
+                assert!(root.join(stage["file"].as_str().unwrap()).is_file());
+            }
+            fs::remove_file(root.join("ocum/contact-mask.bc7.linear")).unwrap();
+            assert!(!intimacy_packs_present(&layout));
+            fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
     fn universal_dll_mods_survive_larp_update_and_preserve_user_data() {
         let dir = std::env::temp_dir().join(format!("bbc-mm-univ-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -3904,6 +3947,9 @@ mod tests {
 
         // Install universal mod DLLs — stock larp.exe stays untouched!
         install_zip(&none, &l, &cat, &make_universal_zip(&dir, "univ.zip", b"PAYLOAD_V1")).unwrap();
+        for rel in CLIMAX_FILES.iter().copied().chain(["stage.panim"]) {
+            assert_eq!(fs::read(dir.join("mods/intimacy/climax").join(rel)).unwrap(), b"PAYLOAD_V1");
+        }
         assert_eq!(fs::read(dir.join("bin").join("larp.exe")).unwrap(), b"STOCK_123");
         assert_eq!(fs::read(dir.join("bin").join("xinput1_4.dll")).unwrap(), b"LOADER");
         assert_eq!(fs::read(dir.join("bin").join("bbc_mods.dll")).unwrap(), b"PAYLOAD_V1");
@@ -4312,6 +4358,11 @@ mod tests {
         assert!(!up, "expected missing packs to mark install as not up-to-date");
         assert!(ver.unwrap_or_default().contains("missing animation packs"));
 
+        let climax = dir.join("mods/intimacy/climax");
+        fs::create_dir_all(climax.join("ocum")).unwrap();
+        for file in CLIMAX_FILES {
+            fs::write(climax.join(file), b"resource").unwrap();
+        }
         // Present packs -> up to date!
         for pack in BUNDLED_INTIMACY_PACKS {
             let p = dir.join("mods").join("intimacy").join("packs").join(pack);
@@ -4377,6 +4428,9 @@ mod tests {
 
         let none = |_: &str, _: u64, _: u64| {};
         install_zip(&none, &l, &cat, &make_universal_zip(&dir, "univ.zip", b"PAYLOAD_VODKA")).unwrap();
+        for rel in CLIMAX_FILES.iter().copied().chain(["stage.panim"]) {
+            assert_eq!(fs::read(dir.join("mods/intimacy/climax").join(rel)).unwrap(), b"PAYLOAD_VODKA");
+        }
         assert_eq!(fs::read(dir.join("vodka.exe")).unwrap(), b"VODKA_CORE");
         assert_eq!(fs::read(dir.join("xinput1_4.dll")).unwrap(), b"LOADER");
         assert_eq!(fs::read(dir.join("bbc_mods.dll")).unwrap(), b"PAYLOAD_VODKA");

@@ -842,6 +842,39 @@ pub fn load_all_packs() -> Vec<AnimPack> {
     packs
 }
 
+/// Loads the optional dedicated Skyrim OStim climax `.panim` animation library (`mods/intimacy/climax/pack.json`).
+/// Kept separate from `load_all_packs()` so climax clips never pollute normal stage/pack cycling.
+pub fn load_climax_pack() -> Option<AnimPack> {
+    let mut dirs = Vec::new();
+    for p in packs_dir_candidates() {
+        if let Some(parent) = p.parent() {
+            let c = parent.join("climax");
+            if !dirs.contains(&c) {
+                dirs.push(c);
+            }
+        }
+    }
+    for dir in dirs {
+        if dir.is_dir() && dir.join("pack.json").is_file() {
+            match load_pack_dir(&dir) {
+                Ok(pack) => {
+                    tracing::info!(
+                        "intimacy: loaded climax animation library ({} clips) from {}",
+                        pack.stages.len(),
+                        dir.display()
+                    );
+                    return Some(pack);
+                }
+                Err(e) => {
+                    tracing::warn!("intimacy: failed loading climax library {}: {e}", dir.display());
+                }
+            }
+        }
+    }
+    tracing::info!("intimacy: no external climax/ library found (using in-pose climax effects)");
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

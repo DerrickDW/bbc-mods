@@ -1,3 +1,26 @@
+## BBC Mods v0.7.71 + BBC Mod Manager v0.3.71
+
+### VISF v0.1.31
+
+This update addresses a crash when pressing **C** or **LB + right-stick click** during a scene ([#95](https://github.com/fxceless/bbc-mods/issues/95)). VISF now draws the effect on the queue that presents the frame. If it cannot verify the queue or write to the frame safely, the scene continues without the overlay.
+
+Close the game and open BBC Mod Manager. If automatic updates are off, select **Update Mods**. Check that mod support shows **v0.7.71**. Your existing key bindings and settings carry over.
+
+---
+
+## BBC Mods v0.7.70 + BBC Mod Manager v0.3.70
+
+Close the game and choose **Update Mods** in BBC Mod Manager. This installs the paired VISF and Body Studio components, animations and textures together. No separate patcher or game file edits are needed.
+
+### VISF v0.1.30
+
+- Press **C** or hold **LB** and click the **right stick** during a scene. Both characters play a short reaction and return to the current stage. Pressing again during playback won’t restart the clip.
+- Added matching animations for 126 stages, including the seven POV positions. Vehicle scenes keep the effect only.
+- The effect follows the body mesh as the character moves. When a surface is unavailable, the mark is skipped to avoid floating in midair.
+- Adjust effects, intensity and automatic timing in the in-game VISF settings.
+
+---
+
 ## BBC Mods v0.7.69 + BBC Mod Manager v0.3.69
 
 Close the game and open BBC Mod Manager. If auto-update is off, select **Update Mods**. Check that mod support shows **v0.7.69**.
@@ -9,6 +32,19 @@ Body Studio now uses smaller clothing lists for its wardrobe sliders. This reduc
 **Keep your presets, outfits and grooming files.** No reset or reinstall is needed. The update keeps worn clothing first when choosing which items make a slider visible.
 
 If the crash returns or a slider disappears, please include your launcher version, `vi-body.log`, `bbc-mods.log` and the latest game crash report with your bug report. Copy the logs before restarting the game.
+
+---
+
+## BBC Mods v0.7.68 + BBC Mod Manager v0.3.68
+
+Close the game and open BBC Mod Manager. If auto-update is off, select **Update Mods**. Check that mod support shows **v0.7.68**.
+
+### VISF vocal intensity
+
+- Open **Pause → Mod Settings → Intimacy → Vocal Intensity**. Choose **Soft** to keep the original voices, **Normal** for occasional extra reactions, or **Wild** to hear them earlier and more often. Normal is the default.
+- Scenes use the game’s own voice banks. If a new sound fails to play, the regular voice takes over. Lip sync and cooldowns follow actual playback.
+
+This update adds only the vocal changes to v0.7.67. Thanks to [Kino141](https://github.com/fxceless/VISF/pull/40) for the original contribution.
 
 ---
 

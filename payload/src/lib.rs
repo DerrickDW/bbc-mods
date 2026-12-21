@@ -244,3 +244,9 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         tracing::info!("bbc_mods.dll: all released mods installed cleanly");
     });
 }
+
+/// Synchronous component handoff from Body Studio.
+#[unsafe(no_mangle)]
+pub extern "C" fn visf_contact_drawable_v1(handler:usize,category:u32,item:u32,drawable:usize) {
+    intimacy::receive_drawable(handler,category,item,drawable);
+}

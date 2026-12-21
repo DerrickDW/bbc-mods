@@ -7,7 +7,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
-use crate::math::{Vec3, joaat32, pack_world_pos};
+use crate::math::{Vec3, joaat32, pack_world_pos, unpack_world_pos};
 use crate::pack::{ContactMode, OralRole};
 use crate::rva::{
     WORLD_PROBE_FLAGS_MAP_AND_PROPS, entity_bone_world_pos, is_ped_live, is_valid_ptr, probe_world_ray,
@@ -218,6 +218,144 @@ pub fn recenter_pov() {
 
 static CAM_FWD_X: AtomicU32 = AtomicU32::new(0);
 static CAM_FWD_Y: AtomicU32 = AtomicU32::new(0x3F80_0000); // (0, 1) default
+
+/// Live world-space camera snapshot captured every frame from `camManager::PropagateFrame`
+/// for exact 3D world -> clip projection in `ocum_d3d12.rs`.
+#[derive(Clone, Copy, Debug)]
+pub struct LiveCamera {
+    pub pos: Vec3,
+    pub right: Vec3,
+    pub fwd: Vec3,
+    pub up: Vec3,
+    pub fov_deg: f32,
+    pub near_clip: f32,
+    pub valid: bool,
+}
+
+impl LiveCamera {
+    const INVALID: Self = Self {
+        pos: Vec3::ZERO,
+        right: Vec3::new(1.0, 0.0, 0.0),
+        fwd: Vec3::new(0.0, 1.0, 0.0),
+        up: Vec3::new(0.0, 0.0, 1.0),
+        fov_deg: 52.0,
+        near_clip: 0.08,
+        valid: false,
+    };
+
+    /// Builds a row-major D3D12 camera-relative -> clip matrix (`z in [0, 1]`) for
+    /// `mul(float4(wp - cam.pos, 1.0), gViewProj)`. Subtracting `cam.pos` on the CPU eliminates
+    /// large-world-coordinate `f32` precision loss across Vice City (`~(-2355, -5520)`).
+    pub fn view_proj_cam_relative(&self, aspect: f32) -> [[f32; 4]; 4] {
+        let fov_rad = self.fov_deg.clamp(15.0, 130.0).to_radians();
+        let fy = 1.0 / (fov_rad * 0.5).tan();
+        let fx = fy / aspect.max(0.25);
+        let n = self.near_clip.clamp(0.01, 2.0);
+        let f = 250.0f32;
+        let a = f / (f - n);
+        let b = -(f * n) / (f - n);
+
+        let r = self.right;
+        let u = self.up;
+        let d = self.fwd;
+        [
+            [r.x * fx, u.x * fy, d.x * a, d.x],
+            [r.y * fx, u.y * fy, d.y * a, d.y],
+            [r.z * fx, u.z * fy, d.z * a, d.z],
+            [0.0, 0.0, b, 0.0],
+        ]
+    }
+
+    /// Projects a world-space point into D3D12 NDC `(ndc_x, ndc_y, depth_m)`.
+    pub fn project_world_ndc(&self, wp: Vec3, aspect: f32) -> Option<(f32, f32, f32)> {
+        let dp = wp.sub(self.pos);
+        let z = dp.dot(self.fwd);
+        if z <= self.near_clip {
+            return None;
+        }
+        let m = self.view_proj_cam_relative(aspect);
+        let cx = dp.x * m[0][0] + dp.y * m[1][0] + dp.z * m[2][0];
+        let cy = dp.x * m[0][1] + dp.y * m[1][1] + dp.z * m[2][1];
+        let cw = dp.x * m[0][3] + dp.y * m[1][3] + dp.z * m[2][3];
+        if cw.abs() < 1e-6 {
+            return None;
+        }
+        Some((cx / cw, cy / cw, z))
+    }
+
+    /// Builds a row-major D3D12 world -> clip matrix (`z in [0, 1]`) for `mul(float4(wp, 1.0), gViewProj)`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn view_proj_row_major(&self, aspect: f32) -> [[f32; 4]; 4] {
+        let fov_rad = self.fov_deg.clamp(15.0, 130.0).to_radians();
+        let fy = 1.0 / (fov_rad * 0.5).tan();
+        let fx = fy / aspect.max(0.25);
+        let n = self.near_clip.clamp(0.01, 2.0);
+        let f = 250.0f32;
+        let a = f / (f - n);
+        let b = -(f * n) / (f - n);
+
+        let r = self.right;
+        let u = self.up;
+        let d = self.fwd;
+        let p = self.pos;
+        [
+            [r.x * fx, u.x * fy, d.x * a, d.x],
+            [r.y * fx, u.y * fy, d.y * a, d.y],
+            [r.z * fx, u.z * fy, d.z * a, d.z],
+            [-p.dot(r) * fx, -p.dot(u) * fy, -p.dot(d) * a + b, -p.dot(d)],
+        ]
+    }
+}
+
+static LIVE_CAMERA: Mutex<LiveCamera> = Mutex::new(LiveCamera::INVALID);
+
+pub fn live_camera() -> Option<LiveCamera> {
+    let cam = LIVE_CAMERA.try_lock().ok().map(|g| *g)?;
+    cam.valid.then_some(cam)
+}
+
+unsafe fn capture_live_camera(frame: usize) {
+    if !is_valid_ptr(frame) {
+        return;
+    }
+    let (Some(r), Some(f), Some(u), Some(p_raw), Some(fov), Some(near)) = (
+        unsafe { crate::rva::rd::<[f32; 3]>(frame + F_RIGHT) },
+        unsafe { crate::rva::rd::<[f32; 3]>(frame + F_FORWARD) },
+        unsafe { crate::rva::rd::<[f32; 3]>(frame + F_UP) },
+        unsafe { crate::rva::rd::<[u32; 4]>(frame + F_POS) },
+        unsafe { crate::rva::rd::<f32>(frame + F_FOV) },
+        unsafe { crate::rva::rd::<f32>(frame + F_NEAR) },
+    ) else {
+        return;
+    };
+    let right = Vec3::new(r[0], r[1], r[2]);
+    let fwd = Vec3::new(f[0], f[1], f[2]);
+    let up = Vec3::new(u[0], u[1], u[2]);
+    let pos = unpack_world_pos(p_raw);
+    if !pos.x.is_finite()
+        || !pos.y.is_finite()
+        || !pos.z.is_finite()
+        || !fov.is_finite()
+        || fov < 10.0
+        || fov > 150.0
+        || fwd.len_sq() < 0.25
+        || right.len_sq() < 0.25
+        || up.len_sq() < 0.25
+    {
+        return;
+    }
+    if let Ok(mut g) = LIVE_CAMERA.try_lock() {
+        *g = LiveCamera {
+            pos,
+            right: right.normalize(),
+            fwd: fwd.normalize(),
+            up: up.normalize(),
+            fov_deg: fov,
+            near_clip: if near.is_finite() && near > 0.005 { near } else { 0.08 },
+            valid: true,
+        };
+    }
+}
 
 /// Updates the live camera anchor when the player repositions/rotates the whole scene.
 /// Compensates `ORBIT_YAW` by `-delta_yaw` so the Free Orbit camera stays steady in world space
@@ -1022,6 +1160,10 @@ pub extern "C" fn hook_propagate_frame(frame: usize) {
                 CamMode::Game => {}
             }
         }
+    }
+
+    if is_valid_ptr(frame) {
+        unsafe { capture_live_camera(frame) };
     }
 
     let orig_addr = ORIG_PROPAGATE.load(Ordering::Acquire);
