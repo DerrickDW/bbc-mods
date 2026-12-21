@@ -99,6 +99,7 @@ static BLOCKED_CAN_DELETE: AtomicU64 = AtomicU64::new(0);
 static BLOCKED_QUEUE_DESTROY: AtomicU64 = AtomicU64::new(0);
 static BLOCKED_DESTROY_PED: AtomicU64 = AtomicU64::new(0);
 static BLOCKED_DESTROY_VEHICLE: AtomicU64 = AtomicU64::new(0);
+
 /// Active stripped scene actor `CPed*` pointers whose unauthorized external `APPLY_OUTFIT`
 /// (`0x142778520`) re-dresses (such as the game's companion-protagonist outfit script re-applying
 /// tank top + denim shorts + necklace onto stripped NPC Lucia every ~300 ms) are rejected cleanly
@@ -207,6 +208,110 @@ fn is_protected_scene_ped(ped: usize) -> bool {
             || PROTECTED_ESCORT_PED.load(Ordering::Acquire) == ped
             || PROTECTED_ESCORT_VEH.load(Ordering::Acquire) == ped
             || PROTECTED_COMPANION_PED.load(Ordering::Acquire) == ped)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DancerId {
+    ped: usize,
+    handle: u32,
+}
+
+impl DancerId {
+    fn live(ped: usize) -> Option<Self> {
+        if !is_ped_live(ped) {
+            return None;
+        }
+        Some(Self { ped, handle: crate::rva::entity_handle(ped)? })
+    }
+}
+
+#[derive(Default)]
+struct EncoreCleanup {
+    active: Option<DancerId>,
+    requested: bool,
+    follow_up: Option<DancerId>,
+}
+
+impl EncoreCleanup {
+    fn begin(&mut self, dancer: Option<DancerId>) {
+        self.active = dancer;
+        self.requested = false;
+        self.follow_up = None;
+    }
+
+    fn defer(&mut self, ped: usize) {
+        if self.active.is_some_and(|id| id.ped == ped) {
+            self.requested = true;
+        }
+    }
+
+    fn finish(&mut self, ped: usize) -> Option<DancerId> {
+        let id = self.active.filter(|id| id.ped == ped)?;
+        self.active = None;
+        self.follow_up = Some(id);
+        std::mem::take(&mut self.requested).then_some(id)
+    }
+}
+
+static ENCORE_CLEANUP: Mutex<EncoreCleanup> = Mutex::new(EncoreCleanup {
+    active: None,
+    requested: false,
+    follow_up: None,
+});
+
+pub(super) fn track_encore_dancer(ped: usize) {
+    let dancer = DancerId::live(ped);
+    if dancer.is_none() {
+        tracing::warn!("intimacy[club-patron]: VIP dancer has no live handle ped={ped:#x}");
+    }
+    if let Ok(mut state) = ENCORE_CLEANUP.lock() {
+        state.begin(dancer);
+    }
+}
+
+pub(super) fn cancel_encore_dancer(ped: usize) {
+    if let Ok(mut state) = ENCORE_CLEANUP.lock() {
+        if state.active.is_some_and(|id| id.ped == ped) {
+            state.begin(None);
+        }
+    }
+}
+
+// Only defer actual removal attempts. Eligibility queries have no cleanup to replay.
+// The destroy hooks can run on other threads, so never call game functions under this mutex.
+fn defer_encore_removal(ped: usize) {
+    if let Ok(mut state) = ENCORE_CLEANUP.lock() {
+        state.defer(ped);
+    }
+}
+
+fn finish_encore_dancer(ped: usize) {
+    let Some(id) = ENCORE_CLEANUP.lock().ok().and_then(|mut state| state.finish(ped)) else {
+        return;
+    };
+    if DancerId::live(ped) != Some(id)
+        || is_protected_scene_ped(ped) || is_locked_pos_ped(ped)
+        || crate::rva::local_player_ped().is_none_or(|player| player == ped)
+        || is_jason_ped(ped) || is_lucia_ped(ped) || is_mandy_ped(ped)
+    {
+        tracing::warn!("intimacy[club-patron]: skipped deferred VIP removal, actor changed or protected {id:?}");
+        return;
+    }
+    let accepted = crate::rva::dismiss_ambient_ped_native(ped);
+    tracing::info!(
+        "intimacy[club-patron]: VIP deferred dancer removal ped={ped:#x} handle={:#x} accepted={accepted}",
+        id.handle
+    );
+}
+
+pub(super) fn check_encore_exit() -> Option<usize> {
+    let id = ENCORE_CLEANUP.lock().ok()?.follow_up.take()?;
+    let still_live = DancerId::live(id.ped) == Some(id);
+    tracing::info!(
+        "intimacy[club-patron]: VIP post-exit dancer ped={:#x} handle={:#x} still_live={still_live}",
+        id.ped, id.handle
+    );
+    (!still_live).then_some(id.ped)
 }
 
 pub fn despawn_block_counts() -> (u64, u64, u64, u64) {
@@ -2274,6 +2379,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
                         after.z
                     );
                 }
+                finish_encore_dancer(ped);
             }
             EntityCmd::LockVehicle { veh } => {
                 unsafe { freeze_vehicle_locked(veh, true) };
@@ -2623,6 +2729,7 @@ pub extern "win64" fn hook_can_ped_be_deleted(ped: usize, allow_flag: u8) -> u8 
 /// as the function's built-in already-queued guard).
 pub extern "win64" fn hook_queue_destroy_entity(entity: usize) -> u8 {
     if is_protected_scene_ped(entity) {
+        defer_encore_removal(entity);
         let n = BLOCKED_QUEUE_DESTROY.fetch_add(1, Ordering::Relaxed);
         if n < 4 {
             tracing::info!(
@@ -2647,6 +2754,7 @@ pub extern "win64" fn hook_queue_destroy_entity(entity: usize) -> u8 {
 /// Returns `0` (native no-op/failed return handled cleanly by both `0x14138BBC5` and `0x141AA60E0`).
 pub extern "win64" fn hook_destroy_ped(ped: usize, flag: u8) -> u8 {
     if is_protected_scene_ped(ped) {
+        defer_encore_removal(ped);
         let n = BLOCKED_DESTROY_PED.fetch_add(1, Ordering::Relaxed);
         if n < 4 {
             tracing::info!(
@@ -2818,6 +2926,40 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encore_only_finishes_the_requested_dancer_once() {
+        let id = DancerId { ped: 41, handle: 10 };
+        let mut state = EncoreCleanup::default();
+        state.begin(Some(id));
+        state.defer(42);
+        assert_eq!(state.finish(41), None);
+        state.begin(Some(id));
+        state.defer(41);
+        state.defer(41);
+        assert_eq!(state.finish(42), None);
+        assert_eq!(state.finish(41), Some(id));
+        assert_eq!(state.finish(41), None);
+        assert_eq!(state.follow_up, Some(id));
+    }
+
+    #[test]
+    fn encore_does_not_transfer_cleanup_to_another_booking() {
+        let mut state = EncoreCleanup::default();
+        let a = DancerId { ped: 41, handle: 10 };
+        let b = DancerId { ped: 41, handle: 11 };
+        state.begin(Some(a));
+        state.defer(a.ped);
+        state.begin(None);
+        assert_eq!(state.finish(a.ped), None);
+        state.begin(Some(a));
+        state.defer(a.ped);
+        let old = state.finish(a.ped);
+        assert_eq!(old, Some(a));
+        assert_ne!(old, Some(b));
+        state.begin(Some(b));
+        assert_eq!(state.finish(b.ped), None);
+    }
 
     #[test]
     fn female_nude_profiles_select_exact_streamed_genital_variants() {
