@@ -1,4 +1,4 @@
-name: Moderate unsupported integration requests
+name: Check new issues for unsupported integrations and missing logs
 
 'on':
   issues:
@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Reply, close as not planned, and lock matching issues
+      - name: Apply the support and log file policies
         shell: python3 -I {0}
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -38,7 +38,60 @@ jobs:
               raise SystemExit(0)
 
           tools = re.compile(r"\b(?:VISE|V-I-S-E|Kerosene)\b", re.IGNORECASE)
-          if not any(tools.search(issue.get(field) or "") for field in ("title", "body")):
+          unsupported = any(tools.search(issue.get(field) or "") for field in ("title", "body"))
+
+          # Check only GitHub upload links. Never fetch a URL supplied by a reporter.
+          upload = re.compile(
+              r'(?:^|[\s(<])https://github\.com/(?:user-attachments|fxceless/bbc-mods)/files/'
+              r'[0-9]+/[^\s/?#<>]+\.(?:log|txt|zip)(?=$|[\s)>?#])',
+              re.IGNORECASE,
+          )
+
+          def has_log(item):
+              return upload.search(item.get("body") or "") is not None
+
+          def needs_logs(report):
+              # Err on the side of leaving issues open for a maintainer to review.
+              if has_log(report):
+                  return False
+              labels = {label["name"].lower() for label in report.get("labels", [])}
+              if labels & {"enhancement", "feature request", "question"}:
+                  return False
+              title = report.get("title") or ""
+              body = report.get("body") or ""
+              text = (title + "\n" + body).lower().replace("’", "'")
+              text = re.sub(r"<[^<>\n]*>|https?://\S+", " ", text)
+              words = re.findall(r"\b\w+(?:'\w+)?\b", text)
+              if len(words) >= 25:
+                  return False
+
+              # Exclude questions and requests, even if they mention a symptom.
+              if re.search(
+                  r"\b(?:request|enhancement|suggestion|question|please add|any plans|thanks for (?:your |the )?help|"
+                  r"(?:can|could|would) (?:you|we) (?:please )?(?:add|include|support|make)|"
+                  r"how (?:do|can|to)|is (?:there|it possible)|where (?:can|do|is)|can (?:you|someone) help)\b", text
+              ):
+                  return False
+
+              # Compact reports can still give a specific error or steps to reproduce.
+              if re.search(
+                  r"\b(?:0x[0-9a-f]{4,}|(?:err|status|exception)_\w+|error (?:code )?\d+)\b"
+                  r"|(?:->|→)|(?:^|\n)\s*2[.)]\s+\S", text
+              ):
+                  return False
+              if re.search(r"\b(?:f[1-9]|f1[0-2]|pressing|selecting|clicking|opening|closing)\b", text):
+                  return False
+              if len(words) >= 5 and re.search(r"\b(?:when|whenever|while|after|before|if i)\b", text):
+                  return False
+
+              return "bug" in labels or bool(re.search(
+                  r"\b(?:bugs?|issues?|problems?|errors?|broken|crash(?:es|ed|ing)?|ctd|"
+                  r"freez(?:e|es|ing)|frozen|stuck|missing|glitch(?:es|ing)?|fail(?:s|ed|ing)?|"
+                  r"can'?t|cannot|won'?t|doesn'?t|isn'?t|unable to|not (?:work\w*|load\w*|show\w*|sav\w*)|"
+                  r"nothing (?:works|happens)|black screen|help(?: me)?)\b", text
+              ))
+
+          if not unsupported and not needs_logs(issue):
               raise SystemExit(0)
 
           number = issue["number"]
@@ -69,26 +122,45 @@ jobs:
           if "pull_request" in current:
               raise SystemExit(0)
 
-          # On reruns, only trust the marker in a comment from GitHub Actions.
-          marker = "<!-- bbc-mods:unsupported-integrations -->"
-          policy = (
-              "https://github.com/fxceless/bbc-mods/blob/main/README.md"
-              "#we-do-not-support-the-vise-framework-or-the-kerosene-mod-menu"
-          )
+          readme = "https://github.com/fxceless/bbc-mods/blob/main/README.md"
+          if unsupported:
+              marker = "<!-- bbc-mods:unsupported-integrations -->"
+              policy = readme + "#we-do-not-support-the-vise-framework-or-the-kerosene-mod-menu"
+              reply = (
+                  "Thanks for reaching out. BBC Mods doesn’t support the VISE framework "
+                  "or the Kerosene mod menu. Please see our "
+                  f"[README support policy]({policy}). We’re closing this issue as not planned."
+              )
+          else:
+              # Recheck the live description in case the author added details while queued.
+              if not needs_logs(current):
+                  raise SystemExit(0)
+              marker = "<!-- bbc-mods:missing-logs -->"
+              policy = readme + "#attach-your-log-files-when-reporting-a-bug"
+              reply = (
+                  "Thanks for the report. We need more detail to investigate and couldn’t find an "
+                  "attached log, so we’re closing and locking this issue. Please open a new issue with "
+                  "`bbc-mods.log` or the relevant log, your launcher and BBC Mods versions, and steps "
+                  f"to reproduce the problem. [How to find and attach your logs]({policy})."
+              )
+
+          # Only a comment from GitHub Actions can mark a reply as already sent.
+          replied = False
           for page in itertools.count(1):
               comments = request("GET", f"/comments?per_page=100&page={page}")
-              if any((comment.get("user") or {}).get("login") == "github-actions[bot]"
-                     and marker in (comment.get("body") or "") for comment in comments):
-                  break
+              for comment in comments:
+                  author = comment.get("user") or {}
+                  if author.get("login") == "github-actions[bot]" and marker in (comment.get("body") or ""):
+                      replied = True
+                  if not unsupported and author.get("id") == issue["user"]["id"] and has_log(comment):
+                      raise SystemExit(0)
               if len(comments) < 100:
-                  reply = (
-                      "Thanks for reaching out. BBC Mods doesn’t support the VISE framework "
-                      "or the Kerosene mod menu. Please see our "
-                      f"[README support policy]({policy}). We’re closing this issue as not planned.\n\n{marker}"
-                  )
-                  request("POST", "/comments", {"body": reply})
                   break
 
+          if not replied:
+              if not unsupported and current["state"] != "open":
+                  raise SystemExit(0)
+              request("POST", "/comments", {"body": f"{reply}\n\n{marker}"})
           if current["state"] == "open":
               request("PATCH", payload={"state": "closed", "state_reason": "not_planned"})
           if not current["locked"]:

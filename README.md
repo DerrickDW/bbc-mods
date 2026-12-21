@@ -2,6 +2,15 @@
 
 In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, and **BBC Mod Manager** for **[LarpCity (LARP)](https://github.com/larpcity/larp/releases)** and **[VODKA](https://github.com/skuza-oss/vodka/releases)**.
 
+# Attach your log files when reporting a bug
+
+**Vague bug reports without logs will be closed and locked automatically.** If that happens, open a new issue with your logs, launcher name and version, BBC Mods version, and the exact steps that caused the problem.
+
+1. **Save your logs before restarting.** Reproduce the problem, close the game, and copy the files before launching again. BBC Mods overwrites `bbc-mods.log` on startup.
+2. **Find the `logs` folder.** On **VODKA**, it’s next to `vodka.exe`. On **LARP**, it’s next to the `bin` folder.
+3. **Include `bbc-mods.log`** and the affected mod’s log, such as `vi-body.log` or `salon-plus.log`. If `bbc-mods.log` is missing, use `bbc-loader.log` or a launcher crash log. For crashes, also include `data\7952987A\crashes.log` if available.
+4. **Attach the files to the issue description.** Remove private information first. Drag in the `.log` or `.txt` files, or a `.zip` containing them. Wait for GitHub’s upload link to appear before submitting.
+
 # We do not support the VISE framework or the Kerosene mod menu
 
 Please stop requesting support for either tool. This decision is final.
