@@ -179,6 +179,20 @@ fn scene_toast(title: &str, body: &str, duration_secs: f32) {
     }
 }
 
+/// Manual whole-scene positioning only. Camera and gameplay collision stay enabled.
+static FREE_SCENE_MOVEMENT: AtomicBool = AtomicBool::new(false);
+static RESET_FREE_MOVE: AtomicBool = AtomicBool::new(false);
+
+/// Speed picked by hand during this scene (`f32` bits, `0` = none): kept across positions and packs.
+static USER_SPEED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+fn chosen_speed(stage_default: f32) -> f32 {
+    match USER_SPEED.load(Ordering::Relaxed) {
+        0 => stage_default,
+        bits => f32::from_bits(bits),
+    }
+}
+
 fn apply_scene_nudge(dxyz_world: Vec3, dyaw: f32, reset: bool, immediate_move: bool) -> bool {
     let Some((new_anchor, new_yaw, off, yaw_off)) = skeleton::nudge_scene(dxyz_world, dyaw, reset) else {
         return false;
@@ -889,6 +903,7 @@ fn start_scene(
     };
     undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
 
+    let speed = chosen_speed(speed);
     SELECTED_STAGE.store(0, Ordering::Relaxed);
     NUDGE_MODE.store(2, Ordering::Relaxed);
     PENDING_USER_EXIT_AT_MS.store(0, Ordering::Release);
@@ -979,74 +994,17 @@ fn start_scene(
     true
 }
 
-fn switch_pack_delta(delta: isize) {
-    let (
-        actor0,
-        actor1,
-        player_is_actor1,
-        anchor,
-        anchor_yaw,
-        from_mandy_sink,
-        bikini_mode,
-        anchor_filter,
-        car_exit,
-        locked_vehicle,
-        car_constraint,
-        cur_pack,
-    ) = {
-        let Ok(s) = SESSION.lock() else { return };
-        if !s.active {
-            return;
-        }
-        (
-            s.actor0,
-            s.actor1,
-            s.player_is_actor1,
-            s.anchor,
-            s.anchor_yaw,
-            s.from_mandy_sink,
-            s.bikini_mode,
-            s.anchor_filter,
-            s.car_exit,
-            s.locked_vehicle,
-            s.car_constraint,
-            s.pack_idx,
-        )
-    };
-    let next = {
-        let Ok(guard) = packs().lock() else { return };
-        let matching: Vec<usize> = guard
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| (pack_matches_anchor(p, anchor_filter) && !p.stages.is_empty()).then_some(i))
-            .collect();
-        if matching.len() <= 1 {
-            return;
-        }
-        let pos = matching.iter().position(|&i| i == cur_pack).unwrap_or(0);
-        let idx = (pos as isize + delta).rem_euclid(matching.len() as isize) as usize;
-        matching[idx]
-    };
-    PACK_MANUALLY_SELECTED.store(true, Ordering::Relaxed);
-    SELECTED_PACK.store(next, Ordering::Relaxed);
-    let (live_anchor, live_yaw) = skeleton::current_scene_anchor().unwrap_or((anchor, anchor_yaw));
-    let choice = if bikini_mode { OutfitChoice::MandyBikini } else { OutfitChoice::Auto };
-    start_scene(
-        actor0,
-        actor1,
-        player_is_actor1,
-        live_anchor,
-        live_yaw,
-        from_mandy_sink,
-        choice,
-        anchor_filter,
-        car_exit,
-        locked_vehicle,
-        car_constraint,
-    );
+// Switching packs in an active scene must preserve the original reset and exit
+// locations. Re-running start_scene here would record the moved poses as home.
+fn jump_to_pack(
+    packs: &[AnimPack], current: usize, anchor: Option<&str>, delta: isize,
+) -> Option<(usize, usize, usize, usize)> {
+    let edge = if delta > 0 { packs.get(current)?.stages.len().checked_sub(1)? } else { 0 };
+    let (next, _, position, total) = step_stage_across_packs(packs, current, edge, anchor, delta)?;
+    (next != current).then_some((next, 0, position, total))
 }
 
-fn switch_stage(delta: isize) {
+fn switch_stage(delta: isize, whole_pack: bool) {
     let (
         actor0,
         actor1,
@@ -1100,9 +1058,12 @@ fn switch_stage(delta: isize) {
         clips,
     ) = {
         let Ok(guard) = packs().lock() else { return };
-        let Some((next_pack, next_stage, p_pos, p_total)) =
+        let selection = if whole_pack {
+            jump_to_pack(&guard, pack_idx, anchor_filter, delta)
+        } else {
             step_stage_across_packs(&guard, pack_idx, cur_stage, anchor_filter, delta)
-        else {
+        };
+        let Some((next_pack, next_stage, p_pos, p_total)) = selection else {
             return;
         };
         let p = &guard[next_pack];
@@ -1147,7 +1108,12 @@ fn switch_stage(delta: isize) {
         car_constraint,
         true,
     ) {
+        camera::recenter_pov();
+        let speed = chosen_speed(speed);
         let crossed_pack = new_pack_idx != pack_idx;
+        if whole_pack {
+            PACK_MANUALLY_SELECTED.store(true, Ordering::Relaxed);
+        }
         if crossed_pack {
             SELECTED_PACK.store(new_pack_idx, Ordering::Relaxed);
         }
@@ -1228,6 +1194,8 @@ fn stop_scene(reason: &str) {
     if !was_active {
         return;
     }
+    RESET_FREE_MOVE.store(false, Ordering::Release);
+    USER_SPEED.store(0, Ordering::Relaxed);
     skeleton::clear();
     face::clear();
     audio::request_stop_scene_audio();
@@ -1369,6 +1337,9 @@ fn tick_frame() {
             stop_scene("actor despawned");
             return;
         }
+        if RESET_FREE_MOVE.swap(false, Ordering::AcqRel) {
+            apply_scene_nudge(Vec3::ZERO, 0.0, true, true);
+        }
         skeleton::advance_clock(dt, speed);
         camera::update_collision_probe();
         undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
@@ -1448,7 +1419,7 @@ fn tick_frame() {
     let want_mouse = (foreground
         && active
         && !game_paused
-        && ((camera::enabled() && camera::mode() == camera::CamMode::Orbit) || kb_move_held))
+        && ((camera::enabled() && camera::mode() != camera::CamMode::Game) || kb_move_held))
         || pole_cam_orbit;
     mouse::set_capture(want_mouse);
 
@@ -1880,26 +1851,27 @@ fn tick_frame() {
     if check_kb_scene(keybinds::Action::NextStage, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::NextStage, scene_mods)
     {
-        switch_stage(1);
+        switch_stage(1, false);
     } else if check_kb_scene(keybinds::Action::PrevStage, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::PrevStage, scene_mods)
     {
-        switch_stage(-1);
+        switch_stage(-1, false);
     }
     if check_kb_scene(keybinds::Action::NextPack, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::NextPack, scene_mods)
     {
-        switch_pack_delta(1);
+        switch_stage(1, true);
     } else if check_kb_scene(keybinds::Action::PrevPack, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::PrevPack, scene_mods)
     {
-        switch_pack_delta(-1);
+        switch_stage(-1, true);
     }
     if check_kb_scene(keybinds::Action::SpeedUp, &mut wheel_consumed)
         || pad_act_ex(keybinds::PadAction::SpeedUp, scene_mods)
     {
         if let Ok(mut s) = SESSION.lock() {
             s.speed = (s.speed + 0.2).clamp(0.4, 2.5);
+            USER_SPEED.store(s.speed.to_bits(), Ordering::Relaxed);
             audio::update_speed(s.speed);
             face::update_speed(s.speed);
             scene_toast("INTIMACY", &format!("Speed: {:.1}x", s.speed), 2.0);
@@ -1910,6 +1882,7 @@ fn tick_frame() {
     {
         if let Ok(mut s) = SESSION.lock() {
             s.speed = (s.speed - 0.2).clamp(0.4, 2.5);
+            USER_SPEED.store(s.speed.to_bits(), Ordering::Relaxed);
             audio::update_speed(s.speed);
             face::update_speed(s.speed);
             scene_toast("INTIMACY", &format!("Speed: {:.1}x", s.speed), 2.0);
@@ -1968,16 +1941,19 @@ fn tick_frame() {
     // Drain raw mouse deltas once so orbit camera & optional `kb_move_mod` never fight over them.
     let (mdx, mdy, mwheel) = if want_mouse { mouse::take_deltas() } else { (0, 0, 0) };
 
-    // Orbit camera: Mouse move + Mouse Wheel zoom, I/J/K/L + O/P keys, and Controller Right Stick + LT/RT
+    // Scene cameras (orbit, both POVs, close-up): Mouse move + Mouse Wheel zoom, I/J/K/L + O/P keys, and Controller Right Stick + LT/RT
     let mut dyaw = 0.0f32;
     let mut dpitch = 0.0f32;
     let mut ddist = 0.0f32;
-    if want_mouse && !kb_move_held && camera::enabled() && camera::mode() == camera::CamMode::Orbit {
+    let mut mouse_yaw = 0.0f32;
+    let mut mouse_pitch = 0.0f32;
+    let cam_mode = camera::mode();
+    if want_mouse && !kb_move_held && camera::enabled() && cam_mode != camera::CamMode::Game {
         if mdx != 0 {
-            dyaw += (mdx as f32) * 0.0045;
+            mouse_yaw = (mdx as f32) * 0.0045;
         }
         if mdy != 0 {
-            dpitch += (mdy as f32) * 0.0038;
+            mouse_pitch = (mdy as f32) * 0.0038;
         }
         if mwheel != 0 && !wheel_consumed {
             // Scroll up (+120) zooms in (-dist), scroll down (-120) zooms out (+dist).
@@ -1994,7 +1970,7 @@ fn tick_frame() {
     }
     if pad.connected()
         && !binds.any_action_mod_held(&pad)
-        && camera::mode() == camera::CamMode::Orbit
+        && cam_mode != camera::CamMode::Game
     {
         let (rx, ry) = pad.right_stick();
         let (lt, rt) = pad.triggers();
@@ -2002,8 +1978,8 @@ fn tick_frame() {
         dpitch += ry * 1.4 * dt;
         ddist += (lt - rt) * 1.6 * dt;
     }
-    if dyaw != 0.0 || dpitch != 0.0 || ddist != 0.0 {
-        camera::adjust_orbit(dyaw, dpitch, ddist);
+    if camera::enabled() {
+        camera::adjust_view(cam_mode, dyaw, dpitch, ddist, mouse_yaw, mouse_pitch);
     }
 
     // Whole-scene positioning on KB+M: Hold `kb_move_mod` + WASD (move), E/Space (up), Q/C (down), Mouse X (rotate).
@@ -2322,6 +2298,18 @@ fn register_switches() {
         help: "Add Mandy to Jason's native Contacts & WhatUp! apps after Pipework (COM_KBOS_NEIGHB) so you can text her anytime in free-roam.",
         get: phone::enabled,
         set: phone::set_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.free_scene_movement",
+        label: "Free Scene Movement",
+        help: "Allow whole-scene movement through walls, furniture and floors. Use Reset Position to return. Off by default.",
+        get: || FREE_SCENE_MOVEMENT.load(Ordering::Relaxed),
+        set: |on| {
+            if FREE_SCENE_MOVEMENT.swap(on, Ordering::AcqRel) && !on && SCENE_ACTIVE.load(Ordering::Acquire) {
+                RESET_FREE_MOVE.store(true, Ordering::Release);
+            }
+        },
     });
     register(Switch {
         group: "Intimacy",
@@ -3290,6 +3278,9 @@ mod anchor_filter_tests {
             stub_with_stages("crib_couch", "couch", 10),
             stub_with_stages("lucia_femdom_riding", "bed", 12),
         ];
+        assert_eq!(jump_to_pack(&multi, 1, None, 1), Some((3, 0, 3, 3)));
+        assert_eq!(jump_to_pack(&multi, 0, None, -1), Some((3, 0, 3, 3)));
+        assert_eq!(jump_to_pack(&multi, 2, Some("couch"), 1), None);
         // Within `lucia_pleasure_bed` (idx 1, bed pack 2/3)
         assert_eq!(step_stage_across_packs(&multi, 1, 0, None, 1), Some((1, 1, 2, 3)));
         // Past last stage of `lucia_pleasure_bed` -> seamlessly enters `lucia_femdom_riding` (idx 3, stage 0)
@@ -3301,6 +3292,17 @@ mod anchor_filter_tests {
         // Single matching couch pack wraps within itself
         assert_eq!(step_stage_across_packs(&multi, 2, 9, Some("couch"), 1), Some((2, 0, 1, 1)));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn speed_override_tracks_positions_until_scene_end() {
+    assert_eq!(chosen_speed(0.8), 0.8);
+    USER_SPEED.store(1.6_f32.to_bits(), Ordering::Relaxed);
+    assert_eq!(chosen_speed(0.8), 1.6);
+    assert_eq!(chosen_speed(1.1), 1.6);
+    USER_SPEED.store(0, Ordering::Relaxed);
+    assert_eq!(chosen_speed(1.1), 1.1);
 }
 
 #[cfg(test)]

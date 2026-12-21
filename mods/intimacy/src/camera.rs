@@ -115,6 +115,107 @@ static ORBIT_PITCH: AtomicU32 = AtomicU32::new(0x3E4C_CCCD); // ~0.20 rad
 static ORBIT_DIST: AtomicU32 = AtomicU32::new(0x3F93_3333); // 1.15 m default
 static CAM_COLLISION_DIST_BITS: AtomicU32 = AtomicU32::new(0x3F93_3333);
 static INDOORS: AtomicBool = AtomicBool::new(false);
+
+/// POV look-around. Until the player looks, the POV keeps aiming at the partner by itself.
+/// Afterwards the view direction is the player's (the eye still follows the head).
+static POV_FREE: AtomicBool = AtomicBool::new(false);
+/// Free-look yaw relative to the scene yaw, so rotating the scene turns the view with it.
+static POV_YAW: AtomicU32 = AtomicU32::new(0);
+static POV_PITCH: AtomicU32 = AtomicU32::new(0);
+static POV_FOV: AtomicU32 = AtomicU32::new(POV_FOV_DEFAULT.to_bits());
+/// Automatic (partner-facing) direction of the last POV frame, where free look starts from.
+static POV_BASE_YAW: AtomicU32 = AtomicU32::new(0);
+static POV_BASE_PITCH: AtomicU32 = AtomicU32::new(0);
+const POV_FOV_DEFAULT: f32 = 65.0;
+const POV_PITCH_MAX: f32 = 1.45;
+/// Furthest the view turns from facing the partner: beyond this it would look back through the head.
+const POV_YAW_MAX: f32 = 2.0;
+
+/// Close-up camera offsets from its preset angle.
+static CINE_YAW: AtomicU32 = AtomicU32::new(0);
+static CINE_PITCH: AtomicU32 = AtomicU32::new(0);
+static CINE_ZOOM: AtomicU32 = AtomicU32::new(0x3F80_0000); // 1.0
+
+fn load_f32(a: &AtomicU32) -> f32 {
+    f32::from_bits(a.load(Ordering::Relaxed))
+}
+
+fn store_f32(a: &AtomicU32, v: f32) {
+    a.store(v.to_bits(), Ordering::Relaxed);
+}
+
+/// Unit view direction for `yaw` (clockwise from +Y, so increasing looks right) and `pitch` (up).
+fn dir_from_angles(yaw: f32, pitch: f32) -> Vec3 {
+    let cp = pitch.cos();
+    Vec3::new(yaw.sin() * cp, yaw.cos() * cp, pitch.sin())
+}
+
+fn angles_from_dir(d: Vec3) -> (f32, f32) {
+    (d.x.atan2(d.y), d.z.clamp(-1.0, 1.0).asin())
+}
+
+fn wrap_pi(a: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    (a + PI).rem_euclid(TAU) - PI
+}
+
+/// Adds look input to a world `(yaw, pitch)`, keeping it within reach of the automatic direction.
+fn step_look(yaw: f32, pitch: f32, base_yaw: f32, base_pitch: f32, dyaw: f32, dup: f32) -> (f32, f32) {
+    let p = (pitch + dup).clamp(-POV_PITCH_MAX, POV_PITCH_MAX);
+    let mut y = yaw + dyaw;
+    // Facing almost straight up/down the automatic yaw means nothing, so there is nothing to limit against.
+    if base_pitch.abs() < 1.1 {
+        y = base_yaw + wrap_pi(y - base_yaw).clamp(-POV_YAW_MAX, POV_YAW_MAX);
+    }
+    (wrap_pi(y), p)
+}
+
+/// Looks around in a POV camera: `dyaw` right, `dup` up (radians), `dfov` zoom out (degrees).
+pub fn adjust_pov(dyaw: f32, dup: f32, dfov: f32) {
+    if dfov != 0.0 {
+        store_f32(&POV_FOV, (load_f32(&POV_FOV) + dfov).clamp(30.0, 90.0));
+    }
+    if dyaw == 0.0 && dup == 0.0 {
+        return;
+    }
+    let ayaw = load_f32(&ANCHOR_YAW);
+    let (by, bp) = (load_f32(&POV_BASE_YAW), load_f32(&POV_BASE_PITCH));
+    let (y, p) = if POV_FREE.load(Ordering::Acquire) {
+        (load_f32(&POV_YAW) - ayaw, load_f32(&POV_PITCH))
+    } else {
+        (by, bp)
+    };
+    let (y, p) = step_look(y, p, by, bp, dyaw, dup);
+    store_f32(&POV_YAW, y + ayaw);
+    store_f32(&POV_PITCH, p);
+    POV_FREE.store(true, Ordering::Release);
+}
+
+// Use the same adjusted ray for the collision query and for rendering.
+fn closeup_pose(center: Vec3, anchor_z: f32, yaw: f32, indoors: bool) -> (Vec3, f32) {
+    let scale = if indoors { 0.72 } else { 1.0 };
+    let side = Vec3::new(1.35 * scale, 0.35 * scale, 0.30 * scale).rotate_z(yaw);
+    let (sy, sp) = angles_from_dir(side.normalize());
+    let pitch = (sp + load_f32(&CINE_PITCH)).clamp(-0.65, 1.35);
+    let limit = if indoors { 1.55 } else { 4.5 };
+    let dist = (side.len_sq().sqrt() * load_f32(&CINE_ZOOM)).clamp(0.45, limit);
+    let mut pos = center.add(dir_from_angles(sy + load_f32(&CINE_YAW), pitch).scale(dist));
+    pos.z = pos.z.clamp(anchor_z - 0.55, anchor_z + 1.25);
+    (pos, pos.dist(center).max(0.42))
+}
+
+/// Moves the close-up camera around the couple (same directions as the free orbit camera).
+pub fn adjust_closeup(dyaw: f32, dpitch: f32, dzoom: f32) {
+    store_f32(&CINE_YAW, wrap_pi(load_f32(&CINE_YAW) + dyaw));
+    store_f32(&CINE_PITCH, (load_f32(&CINE_PITCH) + dpitch).clamp(-0.85, 1.10));
+    store_f32(&CINE_ZOOM, (load_f32(&CINE_ZOOM) + dzoom).clamp(0.45, 1.8));
+}
+
+/// Points the POV back at the partner (new position or camera); the zoom is kept.
+pub fn recenter_pov() {
+    POV_FREE.store(false, Ordering::Release);
+}
+
 static CAM_FWD_X: AtomicU32 = AtomicU32::new(0);
 static CAM_FWD_Y: AtomicU32 = AtomicU32::new(0x3F80_0000); // (0, 1) default
 
@@ -607,15 +708,13 @@ pub fn update_collision_probe() {
             let offset = Vec3::new(yaw.sin() * cp * dist, yaw.cos() * cp * dist, pitch.sin() * dist);
             (look_center.add(offset), dist)
         }
-        CamMode::CinematicSide => {
-            let scale = if INDOORS.load(Ordering::Relaxed) { 0.72 } else { 1.0 };
-            let side = Vec3::new(1.35 * scale, 0.35 * scale, 0.30 * scale).rotate_z(ayaw);
-            let d = side.len_sq().sqrt().max(0.45);
-            (look_center.add(side), d)
-        }
+        CamMode::CinematicSide => closeup_pose(look_center, anchor.z, ayaw, INDOORS.load(Ordering::Relaxed)),
         _ => return,
     };
 
+    if !desired_dist.is_finite() || desired_dist < 0.42 {
+        return;
+    }
     let target_dist = if let Some(hit) = probe_world_ray(look_center, desired_pos, WORLD_PROBE_FLAGS_MAP_AND_PROPS) {
         let hit_d = hit.dist(look_center);
         (hit_d - 0.16).clamp(0.42, desired_dist)
@@ -625,7 +724,7 @@ pub fn update_collision_probe() {
 
     let prev = f32::from_bits(CAM_COLLISION_DIST_BITS.load(Ordering::Relaxed));
     let next = if prev.is_finite() && prev > 0.25 && prev < 10.0 {
-        let alpha = if target_dist < prev { 0.55 } else { 0.16 };
+        let alpha = if target_dist < prev { 1.0 } else { 0.16 };
         prev + (target_dist - prev) * alpha
     } else {
         target_dist
@@ -636,7 +735,22 @@ pub fn update_collision_probe() {
 pub fn cycle_mode() -> CamMode {
     let next = mode().next();
     MODE.store(next as u8, Ordering::Relaxed);
+    recenter_pov();
     next
+}
+
+pub fn adjust_view(mode: CamMode, yaw: f32, pitch: f32, zoom: f32, mouse_x: f32, mouse_y: f32) {
+    let input = [yaw, pitch, zoom, mouse_x, mouse_y];
+    if input.iter().any(|v| !v.is_finite()) || input.iter().all(|v| *v == 0.0) {
+        return;
+    }
+    match mode {
+        CamMode::Actor0Pov | CamMode::Actor1Pov =>
+            adjust_pov(yaw + mouse_x * 0.5, pitch - mouse_y * 0.5, zoom * 25.0),
+        CamMode::CinematicSide => adjust_closeup(yaw + mouse_x, pitch + mouse_y, zoom * 0.7),
+        CamMode::Orbit => adjust_orbit(yaw + mouse_x, pitch + mouse_y, zoom),
+        CamMode::Game => {}
+    }
 }
 
 pub fn adjust_orbit(dyaw: f32, dpitch: f32, ddist: f32) {
@@ -663,6 +777,11 @@ pub fn set_scene(active: bool, anchor: Vec3, anchor_yaw: f32, actor0: usize, act
         let default_dist: f32 = if indoors { 1.15 } else { 1.80 };
         ORBIT_DIST.store(default_dist.to_bits(), Ordering::Relaxed);
         CAM_COLLISION_DIST_BITS.store(default_dist.to_bits(), Ordering::Release);
+        recenter_pov();
+        store_f32(&POV_FOV, POV_FOV_DEFAULT);
+        store_f32(&CINE_YAW, 0.0);
+        store_f32(&CINE_PITCH, 0.0);
+        store_f32(&CINE_ZOOM, 1.0);
     } else {
         if IN_FIRST_PERSON_PACK.swap(false, Ordering::AcqRel) {
             let restored = CamMode::from_u8(SAVED_NON_FP_MODE.load(Ordering::Acquire));
@@ -699,6 +818,37 @@ unsafe fn write_cam_frame(frame: usize, pos: Vec3, target: Vec3, fov: f32, near:
         std::ptr::write_unaligned((frame + F_FOV) as *mut f32, fov);
         std::ptr::write_unaligned((frame + F_NEAR) as *mut f32, near);
     }
+}
+
+/// POV frame from the head at `eye`: aims at `tgt` until the player looks around.
+unsafe fn write_pov_frame(frame: usize, eye: Vec3, tgt: Vec3, ayaw: f32) {
+    let base = tgt.sub(eye).normalize();
+    let (by, bp) = angles_from_dir(base);
+    store_f32(&POV_BASE_YAW, by);
+    store_f32(&POV_BASE_PITCH, bp);
+    let fov = load_f32(&POV_FOV);
+    if !POV_FREE.load(Ordering::Acquire) {
+        unsafe { write_cam_frame(frame, eye.add(base.scale(0.11)), tgt, fov, 0.06) };
+        return;
+    }
+    let look = dir_from_angles(load_f32(&POV_YAW) - ayaw, load_f32(&POV_PITCH));
+    // Stay in front of the face: follow sideways looks, but don't sink into the neck when looking down.
+    let lead = base.add(Vec3::new(look.x, look.y, look.z * 0.25).scale(0.8));
+    let lead = if lead.len_sq() > 0.05 { lead.normalize() } else { base };
+    let pos = eye.add(lead.scale(0.11));
+    unsafe { write_cam_frame(frame, pos, pos.add(look), fov, 0.06) };
+}
+
+/// Look-around inside the first-person pack: same input as the plain POV, applied to its own pose.
+fn pov_look(pos: Vec3, tgt: Vec3, fov: f32, ayaw: f32) -> (Vec3, f32) {
+    let (by, bp) = angles_from_dir(tgt.sub(pos).normalize());
+    store_f32(&POV_BASE_YAW, by);
+    store_f32(&POV_BASE_PITCH, bp);
+    let fov = (fov + load_f32(&POV_FOV) - POV_FOV_DEFAULT).clamp(30.0, 100.0);
+    if !POV_FREE.load(Ordering::Acquire) {
+        return (tgt, fov);
+    }
+    (pos.add(dir_from_angles(load_f32(&POV_YAW) - ayaw, load_f32(&POV_PITCH))), fov)
 }
 
 /// Detour of `camManager::PropagateFrame(camFrame*)`.
@@ -845,13 +995,12 @@ pub extern "C" fn hook_propagate_frame(frame: usize) {
                                 pos = pos.add(fwd_xy.scale(0.016 * kick));
                             }
 
+                            let (tgt, fov_deg) = pov_look(pos, tgt, fov_deg, ayaw);
                             unsafe { write_cam_frame(frame, pos, tgt, fov_deg, 0.045) };
                         } else {
                             let eye = entity_bone_world_pos(a0, SKEL_HEAD).unwrap_or(look_center);
                             let tgt = entity_bone_world_pos(a1, SKEL_SPINE3).unwrap_or(look_center);
-                            let fwd = tgt.sub(eye).normalize();
-                            let pos = eye.add(fwd.scale(0.11));
-                            unsafe { write_cam_frame(frame, pos, tgt, 65.0, 0.06) };
+                            unsafe { write_pov_frame(frame, eye, tgt, ayaw) };
                         }
                     }
                 }
@@ -859,23 +1008,15 @@ pub extern "C" fn hook_propagate_frame(frame: usize) {
                     if is_ped_live(a0) && is_ped_live(a1) {
                         let eye = entity_bone_world_pos(a1, SKEL_HEAD).unwrap_or(look_center);
                         let tgt = entity_bone_world_pos(a0, joaat32("SKEL_Head")).unwrap_or(look_center);
-                        let fwd = tgt.sub(eye).normalize();
-                        let pos = eye.add(fwd.scale(0.11));
-                        unsafe { write_cam_frame(frame, pos, tgt, 65.0, 0.06) };
+                        unsafe { write_pov_frame(frame, eye, tgt, ayaw) };
                     }
                 }
                 CamMode::CinematicSide => {
-                    let scale = if indoors { 0.72 } else { 1.0 };
-                    let side = Vec3::new(1.35 * scale, 0.35 * scale, 0.30 * scale).rotate_z(ayaw);
-                    let side_len = side.len_sq().sqrt().max(0.45);
-                    let probed_dist = f32::from_bits(CAM_COLLISION_DIST_BITS.load(Ordering::Acquire));
-                    let eff_len = if probed_dist.is_finite() && probed_dist >= 0.40 {
-                        side_len.min(probed_dist)
-                    } else {
-                        side_len
-                    };
-                    let mut pos = look_center.add(side.scale(eff_len / side_len));
-                    pos.z = pos.z.clamp(anchor.z - 0.55, anchor.z + 1.25);
+                    let (mut pos, dist) = closeup_pose(look_center, anchor.z, ayaw, indoors);
+                    let probed = load_f32(&CAM_COLLISION_DIST_BITS);
+                    if probed.is_finite() && probed >= 0.40 && probed < dist {
+                        pos = look_center.add(pos.sub(look_center).scale(probed / dist));
+                    }
                     unsafe { write_cam_frame(frame, pos, look_center, 42.0, 0.08) };
                 }
                 CamMode::Game => {}
@@ -1013,5 +1154,50 @@ mod tests {
             ),
             PovArchetype::ReverseCowgirl
         );
+    }
+
+    #[test]
+    fn view_inputs_control_both_povs_and_the_closeup_probe() {
+        for mode in [CamMode::Actor0Pov, CamMode::Actor1Pov] {
+            recenter_pov();
+            store_f32(&POV_FOV, POV_FOV_DEFAULT);
+            adjust_view(mode, 0.0, 0.0, -0.2, 0.4, -0.1);
+            assert!(POV_FREE.load(Ordering::Acquire));
+            assert_eq!(load_f32(&POV_FOV), 60.0);
+            recenter_pov();
+            assert!(!POV_FREE.load(Ordering::Acquire));
+        }
+        store_f32(&POV_FOV, POV_FOV_DEFAULT);
+        let base = closeup_pose(Vec3::ZERO, 0.0, 0.0, true);
+        adjust_view(CamMode::CinematicSide, 1.0, 0.1, -0.4, 0.0, 0.0);
+        let (eye, distance) = closeup_pose(Vec3::ZERO, 0.0, 0.0, true);
+        assert!(eye.dist(base.0) > 0.3 && distance < base.1);
+        assert!((eye.len_sq().sqrt() - distance).abs() < 1e-5);
+        adjust_view(CamMode::Game, 0.2, 0.2, 0.2, 0.2, 0.2);
+        assert!((load_f32(&CINE_YAW) - 1.0).abs() < 1e-5);
+        store_f32(&CINE_YAW, 0.0);
+        store_f32(&CINE_PITCH, 0.0);
+        store_f32(&CINE_ZOOM, 1.0);
+    }
+
+    #[test]
+    fn look_angles_round_trip_and_turn_the_right_way() {
+        for &(y, p) in &[(0.0f32, 0.0f32), (1.2, 0.4), (-2.7, -1.2), (3.0, 1.0)] {
+            let (y2, p2) = angles_from_dir(dir_from_angles(y, p));
+            assert!((wrap_pi(y2 - y)).abs() < 1e-3 && (p2 - p).abs() < 1e-3);
+        }
+        // Facing +Y, the right-hand side is +X (same basis as `write_cam_frame`).
+        assert!(dir_from_angles(0.3, 0.0).x > 0.0);
+        assert!(dir_from_angles(0.0, 0.3).z > 0.0);
+    }
+
+    #[test]
+    fn look_is_limited_around_partner_even_across_the_wrap() {
+        let (y, p) = step_look(3.0, 0.0, 3.0, 0.0, 9.0 - std::f32::consts::TAU, 5.0);
+        assert!((wrap_pi(y - 3.0) - POV_YAW_MAX).abs() < 1e-3);
+        assert!((p - POV_PITCH_MAX).abs() < 1e-6);
+        // Partner straight below: free to turn all the way.
+        let (y, _) = step_look(0.0, -1.4, 0.0, -1.4, 2.6, 0.0);
+        assert!((y - 2.6).abs() < 1e-3);
     }
 }

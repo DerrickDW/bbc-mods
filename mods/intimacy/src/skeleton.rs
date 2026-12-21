@@ -2027,7 +2027,8 @@ pub fn set_stage(
         }
     }
     st.blend_duration = if crossfade {
-        (0.35 + max_root_jump * 0.45).clamp(0.35, 0.90)
+        // Near-instant: just enough to hide the pop, a touch longer for big lying<->standing moves.
+        (0.15 + max_root_jump * 0.10).clamp(0.15, 0.25)
     } else {
         0.35
     };
@@ -2127,6 +2128,32 @@ pub fn nudge_actor(actor_idx: usize, dxyz: Vec3, dyaw: f32, reset: bool) -> (Vec
     (Vec3::ZERO, 0.0)
 }
 
+fn scene_offset_for_move(next: Vec3, free: bool) -> Option<Vec3> {
+    if ![next.x, next.y, next.z].iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    if free {
+        return Some(next);
+    }
+    Some(Vec3::new(
+        next.x.clamp(-4.0, 4.0),
+        next.y.clamp(-4.0, 4.0),
+        next.z.clamp(-0.20, 2.5),
+    ))
+}
+
+#[cfg(test)]
+#[test]
+fn free_move_is_optional_and_cannot_inject_invalid_coordinates() {
+    let next = Vec3::new(11.0, -8.0, -0.9);
+    assert_eq!(scene_offset_for_move(next, true).unwrap().dist(next), 0.0);
+    let limited = scene_offset_for_move(next, false).unwrap();
+    assert_eq!((limited.x, limited.y, limited.z), (4.0, -4.0, -0.2));
+    for free in [false, true] {
+        assert!(scene_offset_for_move(Vec3::new(f32::NAN, 0.0, 0.0), free).is_none());
+    }
+}
+
 /// Moves and/or rotates the entire paired scene (both actors together) in world space so players
 /// can position the couple cleanly onto beds, couches, tables, or away from walls.
 /// Returns `(new_anchor, new_anchor_yaw, scene_offset, scene_yaw_offset)`.
@@ -2138,11 +2165,14 @@ pub fn nudge_scene(dxyz_world: Vec3, dyaw: f32, reset: bool) -> Option<(Vec3, f3
     if reset {
         st.scene_offset = Vec3::ZERO;
         st.scene_yaw_offset = 0.0;
+    } else if ![dxyz_world.x, dxyz_world.y, dxyz_world.z, dyaw].iter().all(|x| x.is_finite()) {
+        return None;
     } else {
+        let free = crate::FREE_SCENE_MOVEMENT.load(Ordering::Relaxed);
         // Respect world walls & solid furniture when sliding the scene horizontally (`RB + Stick` / Numpad):
         // probe at waist/hip height with a small clearance margin, falling back to axis-sliding on contact.
         let mut step_xy = Vec3::new(dxyz_world.x, dxyz_world.y, 0.0);
-        if step_xy.x != 0.0 || step_xy.y != 0.0 {
+        if !free && (step_xy.x != 0.0 || step_xy.y != 0.0) {
             let probe_z = st.anchor.z + st.stage_lift_z - 0.25;
             let cur_xy = Vec3::new(st.anchor.x, st.anchor.y, probe_z);
             let blocked = |dx: f32, dy: f32| -> bool {
@@ -2171,12 +2201,7 @@ pub fn nudge_scene(dxyz_world: Vec3, dyaw: f32, reset: bool) -> Option<(Vec3, f3
             }
         }
         let next = st.scene_offset.add(Vec3::new(step_xy.x, step_xy.y, dxyz_world.z));
-        st.scene_offset = Vec3::new(
-            next.x.clamp(-4.0, 4.0),
-            next.y.clamp(-4.0, 4.0),
-            // Floor guard: never let manual nudge push actors underground below `-0.20 m`.
-            next.z.clamp(-0.20, 2.5),
-        );
+        st.scene_offset = scene_offset_for_move(next, free)?;
         let pi = std::f32::consts::PI;
         st.scene_yaw_offset = (st.scene_yaw_offset + dyaw + pi).rem_euclid(2.0 * pi) - pi;
     }

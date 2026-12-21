@@ -331,6 +331,33 @@ pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
     tracing::info!("intimacy: queued native in-game flirt modal choice dialog (is_club={is_club}, club={club_name:?})");
 }
 
+/// Queues one round of the "work for it" chat after she turned Jason down: her line and two replies.
+pub fn open_flirt_chat_modal(
+    title: &'static std::ffi::CStr,
+    her_line: &'static std::ffi::CStr,
+    accept: &'static std::ffi::CStr,
+    option: &'static std::ffi::CStr,
+) {
+    if is_modal_open() {
+        return;
+    }
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_TITLE, Some(title));
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_BODY, Some(her_line));
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_SMOOTH, Some(accept));
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_BOLD, Some(option));
+    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    MODAL_FROM_MISSION.store(false, Ordering::Release);
+    MODAL_KIND.store(MODAL_KIND_FLIRT, Ordering::Release);
+    MODAL_PENDING_OPEN.store(true, Ordering::Release);
+    crate::undress::request_open_modal(
+        TXT_FLIRT_TITLE,
+        TXT_FLIRT_BODY,
+        TXT_FLIRT_SMOOTH,
+        TXT_FLIRT_BOLD,
+        TXT_FLIRT_BACK,
+    );
+}
+
 /// Queues opening the game's native Modal Choice Dialog for clocking in at a strip club.
 pub fn open_club_clockin_modal(club_name: &str) {
     if is_modal_open() {

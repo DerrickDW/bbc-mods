@@ -17,9 +17,13 @@
 //!   with despawn protection + auto-detected skin-tone `FemaleNudeProfile` (613-head lookup table),
 //!   so she leaves the club / street with Jason, boards his car natively, GPS-routes to his nearest
 //!   safehouse, and works with all VISF crib/furniture/car/wall intimacy scenes!
-//! - **On Rejection**: plays native dismissive/shrug/middle-finger gesture + rejection speech line,
-//!   records her `entity_handle` on a 3-minute cooldown so she cannot be spammed, and lets her walk off.
+//! - **On Rejection**: she isn't sold yet, so a short chat opens (`Chat`): each round she says something
+//!   and Jason picks one of two replies. Reading her right raises her interest, reading her wrong lowers
+//!   it; full interest is a yes, none left is a final no.
+//! - **On a final no (or when Jason leaves the chat)**: dismissive gesture + rejection speech line, her
+//!   `entity_handle` goes on a 3-minute cooldown so she cannot be spammed, and she walks off.
 
+use std::ffi::CStr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
@@ -120,6 +124,91 @@ const BOLD_REJECT_TOASTS: &[&str] = &[
     "She flips you off and walks straight away.",
     "\"Way too forward. Back off!\"",
 ];
+
+const BOLD_NOT_YET_TOASTS: &[&str] = &[
+    "\"Wow. Try that again, slower.\"",
+    "\"Straight to that? You'll have to do better.\"",
+];
+const NOT_YET_TOASTS: &[&str] = &[
+    "\"Cute. But it's not going to be that easy.\"",
+    "\"Hm. Not sold yet. What else you got?\"",
+    "\"That line? Really? Okay, talk to me.\"",
+];
+const CHAT_RIGHT_TOASTS: &[&str] = &["She smiles. That landed.", "She laughs. Keep going.", "She steps a little closer."];
+const CHAT_WRONG_TOASTS: &[&str] = &["She looks away. Wrong move.", "\"Uh... okay.\" That didn't land.", "She checks her phone. You're losing her."];
+
+/// One thing she says in the chat after a rejection. Her words hint at which reply fits.
+struct ChatLine {
+    her: &'static CStr,
+    right: &'static CStr,
+    wrong: &'static CStr,
+}
+
+const CHAT_LINES: &[ChatLine] = &[
+    ChatLine {
+        her: c"\"Let me guess, you say that to every girl out here.\"",
+        right: c"\"Only the ones who'd call me out on it.\"",
+        wrong: c"\"Yeah, and it usually works.\"",
+    },
+    ChatLine {
+        her: c"\"I've had a really long day. I'm not in the mood for games.\"",
+        right: c"\"Fair. Want to tell me about it?\"",
+        wrong: c"\"Come on, smile a little.\"",
+    },
+    ChatLine {
+        her: c"\"So what do you even do?\" She sounds actually curious.",
+        right: c"\"Odd jobs. Nothing I'd brag about.\"",
+        wrong: c"\"I'm kind of a big deal around here.\"",
+    },
+    ChatLine {
+        her: c"\"Okay, make me laugh. You've got one shot.\"",
+        right: c"\"I practiced this in the mirror. It went better there.\"",
+        wrong: c"\"I'm not really the funny type.\"",
+    },
+    ChatLine {
+        her: c"She looks you up and down. \"You always dress like that?\"",
+        right: c"\"This is me making an effort.\"",
+        wrong: c"\"You're one to talk.\"",
+    },
+    ChatLine {
+        her: c"\"My friends are waiting for me, you know.\"",
+        right: c"\"Then I'll be quick. One minute, and you decide.\"",
+        wrong: c"\"Forget them, they can wait.\"",
+    },
+    ChatLine {
+        her: c"\"My ex had that same confidence. Didn't end well.\"",
+        right: c"\"Then let's go slow. No pressure.\"",
+        wrong: c"\"Sounds like he couldn't handle you.\"",
+    },
+    ChatLine {
+        her: c"\"I just moved here. I barely know the city.\"",
+        right: c"\"What made you pick Vice City?\"",
+        wrong: c"\"It's easy. Just stick with me.\"",
+    },
+    ChatLine {
+        her: c"She tries not to smile. \"You don't give up, do you?\"",
+        right: c"\"Say the word and I'm gone. But you're smiling.\"",
+        wrong: c"\"Never. I always get what I want.\"",
+    },
+    ChatLine {
+        her: c"\"I like people who do crazy stuff. You look kind of safe.\"",
+        right: c"\"Give me a day and I'll ruin that opinion.\"",
+        wrong: c"\"Safe is good. I'm in bed by ten.\"",
+    },
+    ChatLine {
+        her: c"\"I hate when guys only talk about themselves.\"",
+        right: c"\"Then your turn. What are you into?\"",
+        wrong: c"\"Same. Like this one time, I...\"",
+    },
+    ChatLine {
+        her: c"\"You seem nervous.\" She says it kindly.",
+        right: c"\"A little. You're kind of intimidating.\"",
+        wrong: c"\"Me? Nervous? Please.\"",
+    },
+];
+
+/// Interest she needs for a yes; at 0 it's a final no.
+const CHAT_INTEREST_GOAL: u8 = 4;
 
 const FLIRT_MAX_DIST_M: f32 = 3.2;
 const FLIRT_MAX_DZ_M: f32 = 1.8;
@@ -318,6 +407,68 @@ impl PendingAnim {
     }
 }
 
+/// Jason winning her over after she said no.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Chat {
+    interest: u8,
+    /// Bit per `CHAT_LINES` entry already used, so she never repeats herself.
+    used: u32,
+    line: usize,
+    /// Which button holds the fitting reply this round.
+    right_is_accept: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChatResult {
+    Continue,
+    Won,
+    Lost,
+}
+
+impl Chat {
+    fn new(diff: FlirtDifficulty, opener: FlirtApproach) -> Self {
+        let interest = if opener == FlirtApproach::Bold || diff == FlirtDifficulty::Hard { 1 } else { 2 };
+        Self { interest, used: 0, line: 0, right_is_accept: true }
+    }
+
+    /// Picks her next line. `false` when she has nothing left to say.
+    fn next_round(&mut self, roll: u32) -> bool {
+        let left: Vec<usize> = (0..CHAT_LINES.len()).filter(|&i| self.used & (1 << i) == 0).collect();
+        if left.is_empty() {
+            return false;
+        }
+        self.line = left[(roll / 2) as usize % left.len()];
+        self.used |= 1 << self.line;
+        self.right_is_accept = roll % 2 == 0;
+        true
+    }
+
+    fn answer(&mut self, approach: FlirtApproach) -> (bool, ChatResult) {
+        let right = (approach == FlirtApproach::Smooth) == self.right_is_accept;
+        self.interest = if right { self.interest.saturating_add(1) } else { self.interest.saturating_sub(1) };
+        let result = match self.interest {
+            0 => ChatResult::Lost,
+            CHAT_INTEREST_GOAL.. => ChatResult::Won,
+            _ => ChatResult::Continue,
+        };
+        (right, result)
+    }
+
+    fn title(&self) -> &'static CStr {
+        match self.interest {
+            0 | 1 => c"INTEREST 1 / 4",
+            2 => c"INTEREST 2 / 4",
+            _ => c"INTEREST 3 / 4",
+        }
+    }
+
+    fn open(&self) {
+        let l = &CHAT_LINES[self.line];
+        let (accept, option) = if self.right_is_accept { (l.right, l.wrong) } else { (l.wrong, l.right) };
+        crate::native_ui::open_flirt_chat_modal(self.title(), l.her, accept, option);
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FlirtPhase {
     Idle,
@@ -371,6 +522,7 @@ struct FlirtState {
     roll_counter: u64,
     jason_anim: Option<PendingAnim>,
     target_anim: Option<PendingAnim>,
+    chat: Option<Chat>,
     cooldowns: CooldownList,
 }
 
@@ -392,6 +544,7 @@ impl FlirtState {
             roll_counter: 0,
             jason_anim: None,
             target_anim: None,
+            chat: None,
             cooldowns: CooldownList::new(),
         }
     }
@@ -599,6 +752,11 @@ fn finish_cleanup_locked(st: &mut FlirtState, clear_protection: bool) {
     if matches!(st.phase, FlirtPhase::Choosing { .. }) {
         crate::native_ui::dismiss_kitchen_choice_modal();
     }
+    // A chat that ends without a yes, however it ended, is a no for now.
+    if st.chat.take().is_some() {
+        let handle = st.target_handle;
+        st.cooldowns.record(handle, crate::now_ms());
+    }
     st.phase = FlirtPhase::Idle;
     st.target_ped = 0;
     st.target_handle = 0;
@@ -635,6 +793,16 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         finish_cleanup_locked(&mut st, should_clear_prot);
         st.candidate_ped = 0;
         st.candidate_handle = 0;
+        HAS_SCRIPT_WORK.store(false, Ordering::Release);
+        return;
+    }
+
+    // A despawned NPC's address may already have been reused while the modal was open.
+    if st.phase != FlirtPhase::Idle && (!is_ped_live(st.target_ped)
+        || entity_handle(st.target_ped) != Some(st.target_handle)
+        || is_ped_dead_or_dying(st.target_ped) || ped_current_vehicle(st.target_ped).is_some())
+    {
+        finish_cleanup_locked(&mut st, true);
         HAS_SCRIPT_WORK.store(false, Ordering::Release);
         return;
     }
@@ -691,7 +859,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             || is_ped_dead_or_dying(target)
             || entity_handle(target) != Some(st.target_handle)
         {
-            if is_ped_live(target) {
+            if is_ped_live(target) && entity_handle(target) == Some(st.target_handle) && !is_ped_dead_or_dying(target) {
                 unsafe {
                     let _ = task_wander_standard_locked(target, DEFAULT_NAVMESH_FINAL_HEADING, 0);
                 }
@@ -703,10 +871,22 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
         let is_club = st.target_club.is_some();
         let diff = FlirtDifficulty::from_idx(difficulty_idx());
-        let chance = acceptance_chance_pct(diff, is_club, approach);
+        // Only the opener rolls for acceptance. Chat replies use the interest meter.
+        let chat_answer = st.chat.as_mut().map(|c| c.answer(approach));
+        let chance = match chat_answer {
+            Some((_, ChatResult::Won)) => 100,
+            Some(_) => 0,
+            None => acceptance_chance_pct(diff, is_club, approach),
+        };
         st.roll_counter = st.roll_counter.wrapping_add(1);
         let roll = roll_0_99(now_ms, st.target_handle, st.roll_counter);
         let accepted = roll < chance;
+        let final_no = matches!(chat_answer, Some((_, ChatResult::Lost)));
+        if accepted {
+            st.chat = None;
+        } else if st.chat.is_none() {
+            st.chat = Some(Chat::new(diff, approach));
+        }
 
         // Jason opener gesture + native greet speech
         let j_clips = match approach {
@@ -727,7 +907,24 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             crate::undress::request_toast(&title.to_uppercase(), msg, 5.5);
             crate::haptics::trigger_accent_pulse(0.70);
             crate::trigger_pad_rumble_fallback(110, 120.0);
+        } else if !final_no {
+            let right = matches!(chat_answer, Some((true, _)));
+            let clips = if right { FEMALE_ACCEPT_CLIPS } else { FEMALE_SOFT_REJECT_CLIPS };
+            let (f_dict, f_clip) = clips[(roll as usize) % clips.len()];
+            st.target_anim = Some(PendingAnim::new(target, f_dict, f_clip));
+            if right {
+                crate::audio::request_ambient_speech(target, &[CTX_GREET_FRIENDLY]);
+            }
+            let pool = match (chat_answer, approach) {
+                (Some((true, _)), _) => CHAT_RIGHT_TOASTS,
+                (Some(_), _) => CHAT_WRONG_TOASTS,
+                (None, FlirtApproach::Bold) => BOLD_NOT_YET_TOASTS,
+                (None, _) => NOT_YET_TOASTS,
+            };
+            crate::undress::request_toast("FLIRT", pool[(roll as usize) % pool.len()], 2.5);
         } else {
+            // Which button she was lost on says nothing about how hard Jason came on.
+            let approach = FlirtApproach::Smooth;
             let r_clips = match approach {
                 FlirtApproach::Bold => FEMALE_HARD_REJECT_CLIPS,
                 _ => FEMALE_SOFT_REJECT_CLIPS,
@@ -752,12 +949,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             let msg = pool[(roll as usize) % pool.len()];
             let title = if is_club { "REJECTED AT THE CLUB" } else { "REJECTED" };
             crate::undress::request_toast(title, msg, 4.5);
-            let th = st.target_handle;
-            st.cooldowns.record(th, now_ms);
         }
 
         tracing::info!(
-            "intimacy/flirt: roll={roll} vs chance={chance}% ({diff:?}, is_club={is_club}, approach={approach:?}) -> accepted={accepted} (ped={target:#x})"
+            "intimacy/flirt: roll={roll} vs chance={chance}% ({diff:?}, is_club={is_club}, approach={approach:?}) -> accepted={accepted} (ped={target:#x}, chat={:?})",
+            st.chat
         );
         st.phase = FlirtPhase::Reacting { accepted, started_ms: now_ms };
         return;
@@ -796,12 +992,40 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 pump_anim_req_locked(&mut st.jason_anim);
                 pump_anim_req_locked(&mut st.target_anim);
             }
-            let dur = if accepted { REACTION_ACCEPT_DURATION_MS } else { REACTION_REJECT_DURATION_MS };
+            let dur = if accepted {
+                REACTION_ACCEPT_DURATION_MS
+            } else if st.chat.is_some_and(|c| c.interest > 0) {
+                1_200
+            } else {
+                REACTION_REJECT_DURATION_MS
+            };
             if now_ms.saturating_sub(started_ms) >= dur {
                 let target = st.target_ped;
                 let handle = st.target_handle;
                 let club = st.target_club;
-                if accepted && is_ped_live(target) && entity_handle(target) == Some(handle) {
+                let alive = is_ped_live(target) && entity_handle(target) == Some(handle);
+                // The last round's dialog may still be closing.
+                if !accepted && st.chat.is_some() && crate::native_ui::is_modal_open() && now_ms.saturating_sub(started_ms) < dur + 2_000 {
+                    return;
+                }
+                if !accepted && alive && !crate::native_ui::is_modal_open() {
+                    st.roll_counter = st.roll_counter.wrapping_add(1);
+                    let roll = roll_0_99(now_ms, handle, st.roll_counter);
+                    if let Some(chat) = st.chat.as_mut().filter(|c| c.interest > 0) {
+                        if chat.next_round(roll) {
+                            // One facing task per round. Normal world events can interrupt it.
+                            if let Some(player) = local_player_ped().filter(|&p| is_ped_live(p)) {
+                                unsafe { let _ = task_turn_ped_to_face_entity_locked(target, player, 4000); }
+                            }
+                            chat.open();
+                            st.jason_anim = None;
+                            st.target_anim = None;
+                            st.phase = FlirtPhase::Choosing { started_ms: now_ms };
+                            return;
+                        }
+                    }
+                }
+                if accepted && alive {
                     let display_name = match club {
                         Some(_) => "Club Date",
                         None => "Vice City Date",
@@ -867,6 +1091,45 @@ mod tests {
         cd.record(0x1111, 1000);
         assert!(cd.is_cooled_down(0x1111, 1000 + REJECT_COOLDOWN_MS - 1));
         assert!(!cd.is_cooled_down(0x1111, 1000 + REJECT_COOLDOWN_MS + 1));
+    }
+
+    #[test]
+    fn chat_is_won_by_reading_her_right() {
+        use FlirtApproach::{Bold, Smooth};
+        let play = |diff, opener, right: &[bool]| {
+            let mut c = Chat::new(diff, opener);
+            let mut last = ChatResult::Continue;
+            for (i, &r) in right.iter().enumerate() {
+                assert_eq!(last, ChatResult::Continue);
+                assert!(c.next_round(i as u32 * 7));
+                let pick = if c.right_is_accept == r { Smooth } else { Bold };
+                let (was_right, res) = c.answer(pick);
+                assert_eq!(was_right, r);
+                last = res;
+            }
+            last
+        };
+        let n = FlirtDifficulty::Normal;
+        assert_eq!(play(n, Smooth, &[true, true]), ChatResult::Won);
+        assert_eq!(play(n, Smooth, &[false, false]), ChatResult::Lost);
+        assert_eq!(play(n, Smooth, &[false, true, true, true]), ChatResult::Won);
+        assert_eq!(play(n, Bold, &[true, true, true]), ChatResult::Won);
+        assert_eq!(play(n, Bold, &[false]), ChatResult::Lost);
+        assert_eq!(play(FlirtDifficulty::Hard, Smooth, &[false]), ChatResult::Lost);
+    }
+
+    #[test]
+    fn she_never_repeats_herself_and_buttons_vary() {
+        let mut c = Chat::new(FlirtDifficulty::Normal, FlirtApproach::Smooth);
+        let mut seen = std::collections::HashSet::new();
+        let mut sides = std::collections::HashSet::new();
+        for i in 0..CHAT_LINES.len() as u32 {
+            assert!(c.next_round(i * 13 % 100));
+            assert!(seen.insert(c.line));
+            sides.insert(c.right_is_accept);
+        }
+        assert_eq!(sides.len(), 2);
+        assert!(!c.next_round(5));
     }
 
     #[test]

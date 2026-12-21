@@ -12,11 +12,15 @@ I’ve experienced harassment and racist abuse from some members of the GTA 6 mo
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.66**. Updating the manager app itself is a separate step.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.67**. Updating the manager app itself is a separate step.
 
-## What's new in v0.7.66
+## What's new in v0.7.67
 
-Fixed a crash when closing the Tempesta’s front trunk with a partner nearby. VISF now skips vehicle prompts when a low or moving panel leaves too little clearance. You can leave **Jason & Lucia Prompts** on. [Release notes](PATCH-NOTES.md)
+**Movable cameras** — During a scene, tap **LB + RB** or **F6** to cycle to either POV or Cinematic Close-Up. Release the bumpers, then look around with the **right stick** and zoom with **LT / RT**. On PC, use the mouse and scroll wheel.
+
+**Free Scene Movement** is off by default. Enable it under **Pause → Mod Settings → Intimacy** to move the whole scene through walls, furniture and floors. With **Whole Scene** selected, press **RB + left stick click** or **Numpad 5** to reset.
+
+[See all changes in this update](PATCH-NOTES.md)
 
 ## Partner prompts
 

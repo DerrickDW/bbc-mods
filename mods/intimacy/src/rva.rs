@@ -3285,19 +3285,20 @@ pub unsafe fn script_cam_destroy_locked(cam_id: i32) {
 
 /// Posts a native in-game Type 1 on-screen feed toast (`0x14225C6F0`, verified against `game_scarlett_master.exe`).
 /// Safe no-op if the game's feed system is not initialized yet.
-pub unsafe fn post_feed_toast_locked(title: &std::ffi::CStr, body: &std::ffi::CStr, duration_secs: f32) -> bool {
+/// Returns the feed handle (> 0), or 0 when nothing was posted.
+pub unsafe fn post_feed_toast_locked(title: &std::ffi::CStr, body: &std::ffi::CStr, duration_secs: f32) -> u32 {
     let b = base();
     if b == 0 {
-        return false;
+        return 0;
     }
-    let Some(guard) = (unsafe { rd::<i32>(b + RVA_FEED_GUARD) }) else { return false };
+    let Some(guard) = (unsafe { rd::<i32>(b + RVA_FEED_GUARD) }) else { return 0 };
     // MSVC thread-safe static guard: 0 = uninit, -1 = initializing, any other value = built.
     if ((guard.wrapping_add(1)) & !1) == 0 {
-        return false;
+        return 0;
     }
-    let Some(feed_obj) = (unsafe { rd::<usize>(b + RVA_FEED_OBJ_PTR) }) else { return false };
+    let Some(feed_obj) = (unsafe { rd::<usize>(b + RVA_FEED_OBJ_PTR) }) else { return 0 };
     if !is_valid_ptr(feed_obj) {
-        return false;
+        return 0;
     }
 
     #[repr(C, align(16))]
@@ -3313,11 +3314,17 @@ pub unsafe fn post_feed_toast_locked(title: &std::ffi::CStr, body: &std::ffi::CS
         std::ptr::write_unaligned(p.add(0x60) as *mut *const i8, title.as_ptr());
         std::ptr::write_unaligned(p.add(0x68) as *mut *const i8, body.as_ptr());
 
-        let post: unsafe extern "system" fn(usize, *const FeedMsgType1) =
+        // Tail-calls the same `PostItem` (`0x141CA1CD0`) as the modal path, which returns the item's handle.
+        let post: unsafe extern "system" fn(usize, *const FeedMsgType1) -> u32 =
             std::mem::transmute(b + RVA_FEED_POST_TYPE1);
-        post(feed_obj, &msg);
+        post(feed_obj, &msg)
     }
-    true
+}
+
+/// Cancels one Type 1 feed toast by handle, whether it is on screen or still waiting its turn.
+/// No-op when it already expired: the game looks the handle up before touching anything.
+pub unsafe fn dismiss_feed_toast_locked(handle: u32) {
+    unsafe { dismiss_feed_item_locked(1, handle) }
 }
 
 /// Posts a 100% native in-game Modal Choice Dialog (`FeedsRoot.ModalDialogFeed`, Channel 7) using
@@ -3387,6 +3394,10 @@ pub unsafe fn post_modal_dialog_locked(
 
 /// Dismisses a live the Xbox title native Modal Dialog (Channel 7) cleanly by handle (`0x14225D290`).
 pub unsafe fn dismiss_modal_dialog_locked(handle: u32) {
+    unsafe { dismiss_feed_item_locked(7, handle) }
+}
+
+unsafe fn dismiss_feed_item_locked(channel: u32, handle: u32) {
     if handle == 0 {
         return;
     }
@@ -3405,7 +3416,7 @@ pub unsafe fn dismiss_modal_dialog_locked(handle: u32) {
     unsafe {
         let dismiss: unsafe extern "system" fn(usize, u32, u32) =
             std::mem::transmute(b + RVA_FEED_DISMISS);
-        dismiss(feed_obj, 7, handle);
+        dismiss(feed_obj, channel, handle);
     }
 }
 
