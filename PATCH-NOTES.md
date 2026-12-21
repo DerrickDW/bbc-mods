@@ -1,3 +1,18 @@
+## BBC Mods v0.7.64 + BBC Mod Manager v0.3.64
+
+Close the game and open BBC Mod Manager. With auto-update enabled, the manager installs the mod update. Otherwise, select **Update Mods**. Check for **v0.7.64** under mod support.
+
+### Strangers on Jason’s phone
+
+- After a successful street or club flirt, Jason can keep the contact’s name, portrait, outfit, and where and when they met. Open **Strangers** and like a card to message her through **WhatUp!** and arrange another meetup.
+- To enable it, open **Pause → Mod Settings → Intimacy**. Turn on **Intimacy Framework** and **Strangers (Jason's Phone)**. Leave **Club & Street Flirting (Jason)** on. Strangers is off by default.
+- Portraits use a single frame from the focused game window. The desktop is never captured. If capture is unavailable, the contact is still saved. The app works through the regular mod DLL on stock VODKA and LARP, with no extra installer.
+- Up to 31 contacts and their photos stay on your PC in the `strangers` folder beside the runner. Press **Y** or **Delete** twice on a card to remove it. Restart the game to reuse a deleted slot.
+
+Thanks to [kob-apps](https://github.com/fxceless/VISF/pull/33) for the original Strangers contribution.
+
+---
+
 ## BBC Mods v0.7.63 + BBC Mod Manager v0.3.63
 
 ### Body Studio v1.5.1

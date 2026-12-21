@@ -4,16 +4,14 @@ In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, 
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.63**. Updating the manager app itself is a separate step.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.64**. Updating the manager app itself is a separate step.
 
 > [!IMPORTANT]
 > **No Support for Third-Party Mods or Other Frameworks:** We do **not** provide support or compatibility for other mods or other people's frameworks/loaders. Do **not** ask or open issues requesting support for external mods or frameworks — it will not happen.
 
-## What's new in v0.7.63
+## What's new in v0.7.64
 
-- **Body Studio v1.5.1** lets you turn off **Jason Body Presets** under Pause → Mod Settings → Body Studio. His muscle level then follows the game. Lucia's preset and Jason's face edits stay active.
-- Clothing previews and purchases keep the selected body preset. Uncapped slider limits follow each preset.
-- The game handles scripted accessory removals again to address a possible crash trigger during outfit changes. [See the release notes](PATCH-NOTES.md).
+**[Strangers](#strangers-on-jasons-phone)** adds a contact book to Jason's phone. Save portraits and outfits after successful flirts, then message contacts on WhatUp! to meet again. Enable it in **Pause → Mod Settings → Intimacy** or in **BBC Mod Manager → VISF**. [Release notes](PATCH-NOTES.md)
 
 ## Included Mods
 
@@ -34,9 +32,9 @@ This repository contains no game files, assets, or executable code from the game
 
 ---
 
-## Strangers (unreleased)
+## Strangers on Jason’s phone
 
-Strangers ships inside the normal mod DLL for stock VODKA and LARP. In **Mod Settings → Intimacy**, turn on **Intimacy Framework** and **Strangers (Jason's Phone)**. Strangers is off by default. Leave **Club & Street Flirting (Jason)** on to meet new contacts.
+Strangers is included in the normal mod DLL for stock VODKA and LARP. It needs no separate setup or texture patch. In **Mod Settings → Intimacy**, turn on **Intimacy Framework** and **Strangers (Jason's Phone)**. Strangers is off by default. Leave **Club & Street Flirting (Jason)** on to meet new contacts.
 
 After a successful flirt, open Strangers on Jason's phone. Like a card to message the contact through WhatUp! and invite her back in her saved outfit. Press **Y** or **Delete** twice on a card to remove it. Restart to reuse a deleted slot.
 
