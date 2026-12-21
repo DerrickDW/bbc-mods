@@ -31,6 +31,10 @@ Close the game and open BBC Mod Manager with your existing VODKA or LARP folder 
 
 [See all changes in this update](PATCH-NOTES.md)
 
+## VISF club shifts
+
+Lucia can clock in at Delights Cabaret and NINE1NINE as well as Jack of Hearts. At Delights, approach the cage to start a show or switch moves. At NINE1NINE, choose **Dance on Stage** and then **Return to Floor** to continue the same shift. Use **Clock Out** to finish work. VIP placement at NINE1NINE is experimental.
+
 ## Partner prompts
 
 Turn off **Jason & Lucia Prompts** in **Pause → Mod Settings → Intimacy** to hide **Spend Time** and partner prompts at furniture, by walls, and inside or near parked cars. The switch defaults to on. You can still send an invited partner home, use manual shortcuts and interact with other contacts.

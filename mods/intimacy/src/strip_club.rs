@@ -154,6 +154,11 @@ pub struct ClubVenue {
 /// Live-verified `CInteriorProxy[+0x00]` 64-bit `arch_key` of The Jack of Hearts (`proxy_idx=1103`).
 pub const JACK_OF_HEARTS_ARCH_KEY: u64 = 0xA759_5277_6FFE_DEE3;
 
+// Live-verified through ViceHook Custom LUA Script
+pub const DELIGHTS_ARCH_KEY: u64 = 0x86D1_0D9D_9B90_027C;
+pub const NINE_ONE_NINE_ARCH_KEY: u64 = 0x502E_30B4_2CAB_728D;
+
+
 /// Verified Jack of Hearts raised stages (`levels.rpf@0xf8648000` `nm_19_jack_of_hearts_stage_blocking`
 /// `row=571` + live stage dancer sweeps across both stepped 1st-floor levels).
 pub const JACK_OF_HEARTS_STAGE_ZONES: &[ClubStageZone] = &[
@@ -171,6 +176,15 @@ pub const JACK_OF_HEARTS_STAGE_ZONES: &[ClubStageZone] = &[
     },
 ];
 
+pub const NINE_ONE_NINE_STAGE_ZONES: &[ClubStageZone] = &[
+    ClubStageZone {
+        label: "Main Stage",
+        min: Vec3::new(-679.38, 497.18, 5.74),
+        max: Vec3::new(-670.38, 506.18, 6.54),
+        surrounding_floor_ped_z: 5.46,
+    },
+];
+
 /// Verified Jack of Hearts Main Stage brass pole positions (`levels.rpf@0xfbabd7000 #76`,
 /// `deck_z = 3.087`, cross-verified against `story000_script.rpf@0x3127000 #727` scene origins).
 /// Stored at standing ped center Z (`3.087 + 0.965 = 4.052`) so `escort::scan_nearby_stripper_pole`
@@ -182,7 +196,7 @@ pub const JACK_OF_HEARTS_STAGE_POLES: &[Vec3] = &[
 ];
 
 /// Verified Jack of Hearts 2nd-floor U-shaped private VIP booths (`levels.rpf`
-/// `nm_19_jack_of_hearts_vip_purchase_antigrief` z=`5.50..8.62` + seated `CScenarioPoint`s):
+/// `levels/americas/gameshapes/americascommon.rpf/americascommon/nm_19_jack_of_hearts_vip_purchase_antigrief` z=`5.50..8.62` + seated `CScenarioPoint`s):
 /// - Booth #1 (East 2F VIP booth): back banquette center `(-678.21, 1228.64, 6.12)` facing SSW
 ///   (`+2.79 rad`, `outward = (-0.344, -0.939)`) directly into open booth center `(-678.6, 1226.5)`.
 /// - Booth #2 (West 2F VIP booth): back banquette center `(-684.06, 1231.40, 6.08)` facing SSW
@@ -204,20 +218,98 @@ pub const JACK_OF_HEARTS_VIP_BOOTHS: &[ClubVipBoothSpec] = &[
     },
 ];
 
-pub const CLUB_VENUES: &[ClubVenue] = &[ClubVenue {
-    id: "jack_of_hearts",
-    name: "The Jack of Hearts",
-    arch_key: JACK_OF_HEARTS_ARCH_KEY,
-    exterior_pos: Vec3::new(-676.60, 1231.90, 2.80),
-    interior_radius_m: 48.0,
-    lap_dance_usd: 150,
-    vip_happy_ending_usd: 400,
-    upsell_bonus_usd: 250,
-    main_floor_ped_z: Some(3.38),
-    stage_zones: JACK_OF_HEARTS_STAGE_ZONES,
-    stage_poles: JACK_OF_HEARTS_STAGE_POLES,
-    vip_booths: JACK_OF_HEARTS_VIP_BOOTHS,
-}];
+// scripted@businesses@strip_club@player_private_dance@delights@club_del_ppd.zas
+pub const DELIGHTS_CABARET_VIP_BOOTHS: &[ClubVipBoothSpec] = &[
+    ClubVipBoothSpec {
+        label: "Private VIP Room",
+        seat_pos: Vec3::new(-6380.62, 3557.54, 7.689),
+        floor_z: 6.69,
+        surface_z: 7.6,
+        heading_rad: 0.0421,
+    },
+];
+
+// levels.rpf/levels/americas/gameshapes/americascommon.rpf/americascommon/dn_03b_nine_1_nine_vip_antigrief/all.zmt
+pub const NINE_ONE_NINE_VIP_BOOTHS: &[ClubVipBoothSpec] = &[
+    ClubVipBoothSpec {
+        label: "VIP Booth",
+        seat_pos: Vec3::new(-672.08, 506.63, 7.10),
+        floor_z: 6.63,
+        surface_z: 7.10,
+        heading_rad: 1.796,
+    },
+];
+
+pub const CLUB_VENUES: &[ClubVenue] = &[
+    ClubVenue {
+        id: "jack_of_hearts",
+        name: "The Jack of Hearts",
+        arch_key: JACK_OF_HEARTS_ARCH_KEY,
+        exterior_pos: Vec3::new(-676.60, 1231.90, 2.80),
+        interior_radius_m: 48.0,
+        lap_dance_usd: 150,
+        vip_happy_ending_usd: 400,
+        upsell_bonus_usd: 250,
+        main_floor_ped_z: Some(3.38),
+        stage_zones: JACK_OF_HEARTS_STAGE_ZONES,
+        stage_poles: JACK_OF_HEARTS_STAGE_POLES,
+        vip_booths: JACK_OF_HEARTS_VIP_BOOTHS,
+    },
+    ClubVenue {
+        id: "delights_cabaret",
+        name: "Delights Cabaret",
+        arch_key: DELIGHTS_ARCH_KEY,
+
+        // Currently unused by strict arch-key venue detection.
+        // Populate when the exterior reference is mapped.
+        exterior_pos: Vec3::new(0.0, 0.0, 0.0),
+        interior_radius_m: 48.0,
+
+        // Temporary test values copied from Jack of Hearts.
+        lap_dance_usd: 50,
+        vip_happy_ending_usd: 275,
+        upsell_bonus_usd: 150,
+
+        // Let the existing code estimate the main floor from live patrons.
+        main_floor_ped_z: None,
+
+        // Initial automatic stage-dancer detection.
+        stage_zones: &[],
+
+        // Populate from live stage dancers during clock-in.
+        stage_poles: &[],
+
+        // Leave booth selection to the existing generic furniture scanner.
+        vip_booths: DELIGHTS_CABARET_VIP_BOOTHS,
+    },
+    ClubVenue {
+        id: "nine1nine",
+        name: "NINE1NINE",
+        arch_key: NINE_ONE_NINE_ARCH_KEY,
+
+        // Currently unused by strict arch-key venue detection.
+        // Populate when the exterior reference is mapped.
+        exterior_pos: Vec3::new(0.0, 0.0, 0.0),
+        interior_radius_m: 48.0, //this is a total guess
+
+        // Temporary test values copied from Jack of Hearts.
+        lap_dance_usd: 300,
+        vip_happy_ending_usd: 800,
+        upsell_bonus_usd: 500,
+
+        // Let the existing code estimate the main floor from live patrons.
+        main_floor_ped_z: None,
+
+        // Initial automatic stage-dancer detection.
+        stage_zones: NINE_ONE_NINE_STAGE_ZONES,
+
+        // Populate from live stage dancers during clock-in.
+        stage_poles: &[],
+
+        // Leave booth selection to the existing generic furniture scanner.
+        vip_booths: NINE_ONE_NINE_VIP_BOOTHS,
+    },
+];
 
 const PED_STANDING_HALF_HEIGHT: f32 = 0.965;
 const PATRON_OFFER_RANGE_M: f32 = 2.85;
@@ -237,6 +329,58 @@ const BOOTH_HOLD_VISF_MIN_MS: u64 = 380;
 const BOOTH_HOLD_VISF_MAX_MS: u64 = 1_100;
 const BOOTH_HOLD_RETURN_MS: u64 = 240;
 const BOOTH_FADE_FAILSAFE_MS: u64 = 3_500;
+
+//NINEONENINE Stage Dance Position Coords, vectors are based on one of the dancers.
+const NINE1NINE_STAGE_DANCE_POS: Vec3 = Vec3::new(-679.38, 497.18, 5.74);
+const NINE1NINE_STAGE_DANCE_YAW_RAD: f32 = -0.79761547;
+const NINE1NINE_STAGE_PROMPT_RADIUS_M: f32 = 4.95; //detection radius for dance prompt on sky platform
+
+// Delights Cabaret cage dance detection
+const DELIGHTS_CAGE_CENTER: Vec3 = Vec3::new(-6369.87, 3587.58, 8.03);
+const DELIGHTS_CAGE_PROMPT_RADIUS_M: f32 = 4.25;
+
+// Delights Cabaret cage performers
+const DELIGHTS_CAGE_DANCER_A_DICT: &str =
+    "scripted@businesses@strip_club@delights@cage_dancers@dancer_a";
+
+const DELIGHTS_CAGE_DANCER_B_DICT: &str =
+    "scripted@businesses@strip_club@delights@cage_dancers@dancer_b";
+
+const STAGE_DICT: &str = "scripted@non_interactive_events@ped_twerk@showoff_twerk";
+const STAGE_CLIP: &str = "1f_standing_loop_ped_00";
+
+#[derive(Clone, Copy)]
+struct Performer {
+    ped: usize,
+    handle: u32,
+}
+
+impl Performer {
+    fn capture(ped: usize) -> Option<Self> {
+        if !is_ped_live(ped) || is_ped_dead_or_dying(ped) {
+            return None;
+        }
+        Some(Self { ped, handle: crate::rva::entity_handle(ped)? })
+    }
+
+    fn live(self) -> bool {
+        Self::capture(self.ped).is_some_and(|actor| actor.handle == self.handle)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CageShow {
+    actors: [Performer; 2],
+    playing: Option<usize>,
+    requested: Option<(usize, u64)>,
+}
+
+const CAGE_DICTS: [&str; 2] = [DELIGHTS_CAGE_DANCER_A_DICT, DELIGHTS_CAGE_DANCER_B_DICT];
+const DELIGHTS_CAGE_MOVE_CLIPS: &[&str] = &[
+    "pose_a_idle_v1_ped_00",
+    "pose_b_idle_v1_ped_00",
+    "pose_c_idle_v1_ped_00",
+];
 
 /// Verified `anm_paper` (`data.rpf@0xb07000`, `fxlists.rpf` row 30) 3D flying dollar-bill PTFX!
 /// Uses the game's real 3D cash-bill debris meshes (`ptfx_model_debris_paper_cash_01..04`).
@@ -396,6 +540,10 @@ enum ClubPhase {
     InVisfVipScene,
     InVipBoothIdle,
     LeavingVipBooth,
+    // NINE1NINE
+    EnteringNine1NineStage,
+    OnNine1NineStage,
+    LeavingNine1NineStage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -550,6 +698,10 @@ struct StripClubState {
     last_crowd_log_count: usize,
     pending_stop_crowd: Vec<(usize, u32, u32)>,
 
+    cage: Option<CageShow>,
+    stage_performer: Option<Performer>,
+    pending_stop_loops: Vec<(Performer, u32, u32)>,
+
     // Nearby floor patron & active VIP customer
     nearby_patron: Option<(usize, Vec3, f32)>,
     client_ped: usize,
@@ -564,6 +716,7 @@ struct StripClubState {
     active_vip_seat: Option<FurnitureTarget>,
     active_vip_booth_label: &'static str,
     pre_booth_return: Option<(Vec3, f32)>,
+    pre_stage_return: Option<(Vec3, f32)>, // Save LuciaPlayer original position in nineonenine club for dancing
     booth_fade_stage: BoothFadeStage,
     booth_fade_stage_ms: u64,
     screen_faded_by_us: bool,
@@ -654,6 +807,7 @@ impl StripClubState {
             active_vip_seat: None,
             active_vip_booth_label: "",
             pre_booth_return: None,
+            pre_stage_return: None, //nineonenine return
             booth_fade_stage: BoothFadeStage::Done,
             booth_fade_stage_ms: 0,
             screen_faded_by_us: false,
@@ -702,6 +856,9 @@ impl StripClubState {
             logged_first_ptfx: false,
             last_stage_sweep_ms: 0,
             last_trespass_refresh_ms: 0,
+            cage: None,
+            stage_performer: None,
+            pending_stop_loops: Vec::new(),
         }
     }
 }
@@ -960,6 +1117,13 @@ unsafe fn clear_stage_strippers_and_block_locked(
         let dist = pos.dist_2d(ppos);
         // 44 m covers the full interior from the front door (-698, 1194) to the far main stage (-676, 1222).
         if dist > 44.0 || get_interior_at_coords(pos) != club_int {
+            return;
+        }
+        // Preserve Delights' native cage performers.
+        // They must not be dismissed by the normal raised-stage stripper sweep.
+        if venue.id == "delights_cabaret"
+            && pos.dist_2d(DELIGHTS_CAGE_CENTER) <= DELIGHTS_CAGE_PROMPT_RADIUS_M
+        {
             return;
         }
         let cz_hash = ped_cz_staff_roster_hash_native(ped).unwrap_or(0);
@@ -1734,6 +1898,26 @@ fn queue_lap_move_anim(st: &mut StripClubState, now_ms: u64) {
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
 
+fn scan_delights_cage_dancers(player: usize, player_pos: Vec3) -> Option<[Performer; 2]> {
+    let club_int = get_interior_at_coords(player_pos);
+    if club_int == 0 || !is_lucia_ped(player) {
+        return None;
+    }
+    let mut best: Option<(f32, usize)> = None;
+    for_each_live_ped(player, |ped, pos, _| {
+        let d = pos.dist_2d(DELIGHTS_CAGE_CENTER);
+        if d <= DELIGHTS_CAGE_PROMPT_RADIUS_M && (pos.z - DELIGHTS_CAGE_CENTER.z).abs() <= 1.6
+            && best.is_none_or(|(prev, _)| d < prev)
+            && ped != player && !is_lucia_ped(ped)
+            && !is_ped_dead_or_dying(ped) && crate::rva::is_ped_female_human(ped)
+            && ped_current_vehicle(ped).is_none() && get_interior_at_coords(pos) == club_int
+        {
+            best = Some((d, ped));
+        }
+    });
+    Some([Performer::capture(player)?, Performer::capture(best?.1)?])
+}
+
 /// Scans real live male patrons inside the same club floor within `max_range` meters of `ppos`.
 fn scan_nearest_club_patron(
     player: usize,
@@ -1837,7 +2021,38 @@ fn stop_lap_dance_locks_inner(st: &mut StripClubState, player: usize, teleport_t
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
 
+fn cancel_cage(st: &mut StripClubState) {
+    if let Some(CageShow { actors, playing: Some(idx), .. }) = st.cage.take() {
+        for (actor, dict) in actors.into_iter().zip(CAGE_DICTS) {
+            st.pending_stop_loops.push((actor, joaat32(dict), joaat32(DELIGHTS_CAGE_MOVE_CLIPS[idx])));
+        }
+        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+    }
+}
+
+fn leave_stage(st: &mut StripClubState) {
+    st.pre_stage_return = None;
+    if let Some(actor) = st.stage_performer.take() {
+        st.pending_stop_loops.push((actor, joaat32(STAGE_DICT), joaat32(STAGE_CLIP)));
+        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+    }
+}
+
+fn finish_stage_transition(st: &mut StripClubState, teleported: bool) {
+    // A failed entry stays on the floor. A failed return stays on stage
+    // with its saved destination, so the player can retry.
+    let entering = st.phase == ClubPhase::EnteringNine1NineStage;
+    if entering == teleported {
+        st.phase = ClubPhase::OnNine1NineStage;
+    } else {
+        leave_stage(st);
+        st.phase = ClubPhase::OnShiftFloor;
+    }
+}
+
 fn clock_out_inner(st: &mut StripClubState, player: Option<usize>, reason: &str, show_summary: bool, now_ms: u64) {
+    cancel_cage(st);
+    leave_stage(st);
     let was_on_shift = !matches!(st.phase, ClubPhase::OffShift | ClubPhase::ClockInModal) && !st.apt_lap_mode;
     if st.phase == ClubPhase::LapDancing || st.phase == ClubPhase::UpsellModal {
         if let Some(p) = player {
@@ -2861,8 +3076,42 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
     let (p_primary, p_secondary, p_cancel) = crate::prompt::poll_escort_triggered();
     let venue = st.venue_idx.and_then(|i| CLUB_VENUES.get(i)).unwrap_or(&CLUB_VENUES[0]);
 
+    let near_nine1nine_stage_ground = venue.id == "nine1nine"
+        && ppos.z < NINE1NINE_STAGE_DANCE_POS.z
+        && ppos.dist_2d(NINE1NINE_STAGE_DANCE_POS) <= NINE1NINE_STAGE_PROMPT_RADIUS_M;
+    let near_delights_cage = venue.id == "delights_cabaret"
+        && (ppos.z - DELIGHTS_CAGE_CENTER.z).abs() <= 1.6
+        && ppos.dist_2d(DELIGHTS_CAGE_CENTER) <= DELIGHTS_CAGE_PROMPT_RADIUS_M;
+    if st.cage.is_some_and(|show| !near_delights_cage || st.phase != ClubPhase::OnShiftFloor
+        || show.actors[0].ped != player || !show.actors.iter().all(|actor| actor.live()))
+    {
+        cancel_cage(&mut st);
+    }
+
     // 4) Club Shift State Machine
     match st.phase {
+        ClubPhase::EnteringNine1NineStage
+        | ClubPhase::LeavingNine1NineStage => {
+            set_desired_prompts(&mut st, None, None, None);
+        }
+
+        ClubPhase::OnNine1NineStage => {
+            if p_cancel {
+                st.phase = ClubPhase::LeavingNine1NineStage;
+                st.booth_fade_stage = BoothFadeStage::NeedFadeOut;
+                st.booth_fade_stage_ms = now;
+
+                set_desired_prompts(&mut st, None, None, None);
+                HAS_SCRIPT_WORK.store(true, Ordering::Release);
+            } else {
+                set_desired_prompts(
+                    &mut st,
+                    None,
+                    None,
+                    Some("Return to Floor"),
+                );
+            }
+        }
         ClubPhase::OffShift => {
             if near_pole {
                 if p_primary {
@@ -2881,7 +3130,14 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                     st.phase = ClubPhase::ClockInModal;
                     crate::native_ui::open_club_clockin_modal(venue.name);
                 }
-                set_desired_prompts(&mut st, Some("Clock In at Jack of Hearts"), None, None);
+
+                let clockin_prompt = match venue.id {
+                    "delights_cabaret" => "Clock In at Delights Cabaret",
+                    "nine1nine" => "Clock In at NINE1NINE",
+                    _ => "Clock In at Jack of Hearts",
+                };
+
+                set_desired_prompts(&mut st, Some(clockin_prompt), None, None);
             }
         }
         ClubPhase::ClockInModal
@@ -2905,7 +3161,48 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                 return;
             }
 
-            if near_pole {
+            if near_delights_cage {
+                if p_primary {
+                    if st.cage.is_none() {
+                        st.cage = scan_delights_cage_dancers(player, ppos).map(|actors| CageShow {
+                            actors, playing: None, requested: None,
+                        });
+                    }
+                    if let Some(show) = st.cage.as_mut() {
+                        let next = show.playing.map_or(0, |i| (i + 1) % DELIGHTS_CAGE_MOVE_CLIPS.len());
+                        show.requested = Some((next, now));
+                        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                    } else {
+                        undress::request_toast("DELIGHTS CAGE", "Could not find both cage performers.", 3.0);
+                    }
+                }
+                let label = if st.cage.is_some() { "Next Cage Dance" } else { "Start Cage Show" };
+                set_desired_prompts(&mut st, Some(label), None, Some("Clock Out"));
+            } else if near_nine1nine_stage_ground {
+                if p_primary
+                    && st.pre_stage_return.is_none()
+                    && st.pre_booth_return.is_none()
+                    && st.booth_fade_stage == BoothFadeStage::Done
+                    && !st.screen_faded_by_us
+                {
+                    st.pre_stage_return = Some((ppos, entity_yaw(player)));
+                    st.phase = ClubPhase::EnteringNine1NineStage;
+                    st.booth_fade_stage = BoothFadeStage::NeedFadeOut;
+                    st.booth_fade_stage_ms = now;
+
+                    crate::prompt::reset_escort_latches();
+                    set_desired_prompts(&mut st, None, None, None);
+                    HAS_SCRIPT_WORK.store(true, Ordering::Release);
+                    return;
+                }
+
+                set_desired_prompts(
+                    &mut st,
+                    Some("Dance on Stage"),
+                    None,
+                    Some("Clock Out"),
+                );
+            } else if near_pole {
                 if p_primary {
                     set_owns_prompts(false);
                     crate::prompt::reset_escort_latches();
@@ -3143,6 +3440,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
         || st.pending_force_fade_in
         || st.screen_faded_by_us
         || matches!(st.phase, ClubPhase::EnteringVipBooth | ClubPhase::LeavingVipBooth)
+        || matches!(st.phase, ClubPhase::EnteringNine1NineStage | ClubPhase::LeavingNine1NineStage) //nineonenine club
     {
         HAS_SCRIPT_WORK.store(true, Ordering::Release);
     }
@@ -3173,13 +3471,26 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         unsafe { cam_fade_in_locked(400) };
         st.pending_force_fade_in = false;
         st.screen_faded_by_us = false;
+        // Remember whether the teleport completed before resetting the fade state.
+        let stage_teleport_completed = matches!(
+            st.booth_fade_stage,
+            BoothFadeStage::HoldingBlackBeforeFadeIn
+        );
+
         st.booth_fade_stage = BoothFadeStage::Done;
-        if matches!(st.phase, ClubPhase::EnteringVipBooth | ClubPhase::LeavingVipBooth) {
+
+        // Preserve existing VIP recovery.
+        if matches!(
+            st.phase,
+            ClubPhase::EnteringVipBooth | ClubPhase::LeavingVipBooth
+        ) {
             st.phase = if st.pre_booth_return.is_some() {
                 ClubPhase::InVipBoothIdle
             } else {
                 ClubPhase::OnShiftFloor
             };
+        } else if matches!(st.phase, ClubPhase::EnteringNine1NineStage | ClubPhase::LeavingNine1NineStage) {
+            finish_stage_transition(&mut st, stage_teleport_completed);
         }
     }
 
@@ -3211,6 +3522,54 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             if let Some(player) = local_player_ped() {
                 if let Some(ppos) = entity_world_pos(player) {
                     unsafe { clear_stage_strippers_and_block_locked(&mut st, player, ppos, now_ms, initial) };
+                }
+            }
+        }
+    }
+    // Stop only the clips we own, never the replacement occupant of a pool slot.
+    for (actor, dict, clip) in st.pending_stop_loops.drain(..) {
+        if actor.live() {
+            unsafe { stop_anim_task_locked(actor.ped, dict, clip, -4.0) };
+        }
+    }
+    if let Some(show) = st.cage
+        && let Some((idx, since)) = show.requested
+    {
+        let dicts = CAGE_DICTS.map(joaat32);
+        if st.phase != ClubPhase::OnShiftFloor || local_player_ped() != Some(show.actors[0].ped)
+            || !show.actors.iter().all(|actor| actor.live())
+            || now_ms.saturating_sub(since) >= 2500
+        {
+            cancel_cage(&mut st);
+        } else if unsafe { has_current_script_handler_locked() } {
+            if !dicts.iter().all(|&d| unsafe { does_anim_dict_exist_locked(d) }) {
+                cancel_cage(&mut st);
+            } else {
+                let mut loaded = true;
+                for dict in dicts {
+                    if !unsafe { has_anim_dict_loaded_locked(dict) } {
+                        unsafe { request_anim_dict_locked(dict) };
+                        loaded = false;
+                    }
+                }
+                if loaded {
+                    let clip = joaat32(DELIGHTS_CAGE_MOVE_CLIPS[idx]);
+                    let mut started = Vec::new();
+                    for (actor, dict) in show.actors.into_iter().zip(dicts) {
+                        if let Some(prev) = show.playing {
+                            let old = joaat32(DELIGHTS_CAGE_MOVE_CLIPS[prev]);
+                            unsafe { stop_anim_task_locked(actor.ped, dict, old, -4.0) };
+                        }
+                        if unsafe { task_scripted_anim_locked(actor.ped, dict, clip, -1, 1, 0, 0.28, 0.35) }.is_some() {
+                            started.push((actor, dict, clip));
+                        }
+                    }
+                    if started.len() == 2 {
+                        st.cage = Some(CageShow { playing: Some(idx), requested: None, ..show });
+                    } else {
+                        st.pending_stop_loops.extend(started);
+                        st.cage = None;
+                    }
                 }
             }
         }
@@ -3263,6 +3622,99 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     }
 
     // 3) Drive immersive Fade-to-Black Private VIP Booth entry & return transitions!
+
+    // NINE1NINE elevated stage entry and return.
+    if matches!(
+        st.phase,
+        ClubPhase::EnteringNine1NineStage | ClubPhase::LeavingNine1NineStage
+    ) && st.booth_fade_stage != BoothFadeStage::Done
+    {
+        let entering = st.phase == ClubPhase::EnteringNine1NineStage;
+        let elapsed = now_ms.saturating_sub(st.booth_fade_stage_ms);
+
+        let stage_twerk_dict_hash = joaat32(STAGE_DICT);
+        let stage_twerk_clip_hash = joaat32(STAGE_CLIP);
+
+        if entering
+            && unsafe { does_anim_dict_exist_locked(stage_twerk_dict_hash) }
+            && !unsafe { has_anim_dict_loaded_locked(stage_twerk_dict_hash) }
+        {
+            unsafe { request_anim_dict_locked(stage_twerk_dict_hash) };
+        }
+
+        match st.booth_fade_stage {
+            BoothFadeStage::NeedFadeOut => {
+                unsafe { cam_fade_out_locked(BOOTH_FADE_OUT_MS, true) };
+                st.screen_faded_by_us = true;
+                st.screen_faded_since_ms = now_ms;
+                st.booth_fade_stage = BoothFadeStage::WaitingBlack;
+                st.booth_fade_stage_ms = now_ms;
+            }
+
+            BoothFadeStage::WaitingBlack => {
+                let is_black = unsafe { cam_is_faded_out_locked() };
+
+                if should_complete_fade_out_wait(is_black, elapsed) {
+                    let player = local_player_ped().unwrap_or(0);
+
+                    let destination = if entering {
+                        Some((
+                            NINE1NINE_STAGE_DANCE_POS,
+                            NINE1NINE_STAGE_DANCE_YAW_RAD,
+                        ))
+                    } else {
+                        st.pre_stage_return
+                    };
+
+                    if player != 0
+                        && is_lucia_ped(player)
+                        && !is_ped_dead_or_dying(player)
+                        && let Some((pos, yaw)) = destination
+                    {
+                        unsafe {
+                            let _ = clear_ped_tasks_primary_locked(player, true, true, true, true);
+                            set_entity_coords_locked(player, pos, yaw);
+                        }
+
+                        if !entering {
+                            st.pre_stage_return = None;
+                        }
+
+                        st.booth_fade_stage =
+                            BoothFadeStage::HoldingBlackBeforeFadeIn;
+                        st.booth_fade_stage_ms = now_ms;
+                    } else {
+                        unsafe { cam_fade_in_locked(400) };
+                        st.screen_faded_by_us = false;
+                        st.booth_fade_stage = BoothFadeStage::Done;
+
+                        finish_stage_transition(&mut st, false);
+                    }
+                }
+            }
+            BoothFadeStage::HoldingBlackBeforeFadeIn => {
+                if elapsed >= BOOTH_HOLD_RETURN_MS {
+                    if entering
+                        && let Some(player) = local_player_ped().filter(|&p| is_lucia_ped(p))
+                        && let Some(actor) = Performer::capture(player)
+                        && unsafe { has_anim_dict_loaded_locked(stage_twerk_dict_hash) }
+                        && unsafe {
+                            task_scripted_anim_locked(player, stage_twerk_dict_hash, stage_twerk_clip_hash,
+                                -1, 1, 0, 0.28, 0.35)
+                        }.is_some()
+                    {
+                        st.stage_performer = Some(actor);
+                    }
+                    unsafe { cam_fade_in_locked(BOOTH_FADE_IN_MS) };
+                    st.screen_faded_by_us = false;
+                    st.booth_fade_stage = BoothFadeStage::Done;
+                    finish_stage_transition(&mut st, true);
+                }
+            }
+            BoothFadeStage::Done => {}
+        }
+    }
+
     // Runs on the script thread under `RVA_NATIVES_LOCK` (including `HoldingBlackBeforeFadeIn`
     // while `InVisfVipScene` is starting up so upfront VISF Happy Endings fade in seamlessly).
     if matches!(st.phase, ClubPhase::EnteringVipBooth | ClubPhase::InVisfVipScene)
@@ -3982,7 +4434,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         || st.phase == ClubPhase::OfferModal
         || st.screen_faded_by_us
         || st.pending_force_fade_in
-        || st.booth_fade_stage != BoothFadeStage::Done;
+        || st.booth_fade_stage != BoothFadeStage::Done
+        || !st.pending_stop_loops.is_empty()
+        || st.cage.is_some_and(|show| show.requested.is_some());
     HAS_SCRIPT_WORK.store(still_busy, Ordering::Release);
 }
 
@@ -3994,6 +4448,38 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 mod tests {
     use super::*;
     use crate::furniture_catalog::FurnitureKind;
+
+    #[test]
+    fn stage_return_preserves_shift_and_failed_exit_can_retry() {
+        for (phase, moved, expected) in [
+            (ClubPhase::EnteringNine1NineStage, false, ClubPhase::OnShiftFloor),
+            (ClubPhase::EnteringNine1NineStage, true, ClubPhase::OnNine1NineStage),
+            (ClubPhase::LeavingNine1NineStage, false, ClubPhase::OnNine1NineStage),
+            (ClubPhase::LeavingNine1NineStage, true, ClubPhase::OnShiftFloor),
+        ] {
+            let mut st = StripClubState::new();
+            st.phase = phase;
+            st.pre_stage_return = Some((Vec3::ZERO, 1.0));
+            finish_stage_transition(&mut st, moved);
+            assert_eq!(st.phase, expected);
+            assert_eq!(st.pre_stage_return.is_some(), expected == ClubPhase::OnNine1NineStage);
+        }
+    }
+
+    #[test]
+    fn clock_out_cancels_pending_cage_and_stops_only_owned_loops_once() {
+        let mut st = StripClubState::new();
+        let actors = [Performer { ped: 10, handle: 1 }, Performer { ped: 20, handle: 2 }];
+        st.phase = ClubPhase::OnShiftFloor;
+        st.pre_stage_return = Some((Vec3::ZERO, 0.0));
+        st.cage = Some(CageShow { actors, playing: Some(1), requested: Some((2, 100)) });
+        clock_out_inner(&mut st, None, "test", false, 120);
+        assert!(st.cage.is_none() && st.pre_stage_return.is_none());
+        assert_eq!(st.phase, ClubPhase::OffShift);
+        cancel_cage(&mut st);
+        assert_eq!(st.pending_stop_loops.len(), 2);
+        assert!(st.pending_stop_loops.iter().all(|x| x.2 == joaat32(DELIGHTS_CAGE_MOVE_CLIPS[1])));
+    }
 
     #[test]
     fn matches_jack_of_hearts_by_verified_arch_key_and_rejects_outdoors() {
