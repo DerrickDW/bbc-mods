@@ -2325,6 +2325,14 @@ fn register_switches() {
     });
     register(Switch {
         group: "Intimacy",
+        key: "intimacy.partner_prompts",
+        label: "Jason & Lucia Prompts",
+        help: "Show Spend Time, furniture, wall and car prompts between Jason and Lucia. Turning this off keeps Send Home, manual shortcuts and other contacts available.",
+        get: bootycall::partner_prompts_enabled,
+        set: bootycall::set_partner_prompts_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
         key: "intimacy.safehouse_interactions",
         label: "Apartment Furniture Prompts",
         help: "Show contextual intimacy prompts on apartment & safehouse beds, couches, chairs, tables, counters, and walls (turn OFF to keep only Spend Time, cars/outdoors, and native bed/couch/TV prompts).",

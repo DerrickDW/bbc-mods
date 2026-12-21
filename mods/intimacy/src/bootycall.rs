@@ -893,6 +893,7 @@ fn is_companion_fleeing_away(
 static STATE: Mutex<BootycallState> = Mutex::new(BootycallState::new());
 static HAS_SCRIPT_WORK: AtomicBool = AtomicBool::new(false);
 static SAFEHOUSE_INTERACTIONS: AtomicBool = AtomicBool::new(true);
+static PARTNER_PROMPTS: AtomicBool = AtomicBool::new(true);
 static CRIB_PROMPTS_VISIBLE: AtomicBool = AtomicBool::new(false);
 static DISMISS_PROMPT_VISIBLE: AtomicBool = AtomicBool::new(false);
 static FURNITURE_PROMPT_VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -923,6 +924,39 @@ fn is_tracked_companion(ped: usize, handle: u32, model_key: u64) -> bool {
         return false;
     }
     is_ped_live(ped) && entity_handle(ped) == Some(handle) && is_ped_model(ped, model_key)
+}
+
+pub fn partner_prompts_enabled() -> bool {
+    PARTNER_PROMPTS.load(Ordering::Acquire)
+}
+
+pub fn set_partner_prompts_enabled(on: bool) {
+    if PARTNER_PROMPTS.swap(on, Ordering::AcqRel) != on {
+        // Clearing native UI belongs on the script thread. Keep partner discovery
+        // available to explicit manual actions, even while prompts are hidden.
+        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+        tracing::info!("intimacy: Jason & Lucia prompts -> {on}");
+    }
+}
+
+// None denotes the nearby protagonist in free roam. A WhatUp invitation can
+// also have either protagonist as its target. All other dates keep their UI.
+fn allow_partner_actions(on: bool, invited: Option<u64>) -> bool {
+    on || invited.is_some_and(|key| !matches!(key, JASON_MODEL_KEY | LUCIA_MODEL_KEY))
+}
+
+fn current_actions_allowed() -> bool {
+    let invited = (ACTIVE_MANDY_PED.load(Ordering::Acquire) != 0)
+        .then(|| ACTIVE_MODEL_KEY.load(Ordering::Acquire));
+    allow_partner_actions(partner_prompts_enabled(), invited)
+}
+
+fn clear_partner_visibility() -> bool {
+    // Every swap must run, even if the first slot was visible.
+    let standing = CRIB_PROMPTS_VISIBLE.swap(false, Ordering::AcqRel);
+    let dismiss = DISMISS_PROMPT_VISIBLE.swap(false, Ordering::AcqRel);
+    let context = FURNITURE_PROMPT_VISIBLE.swap(false, Ordering::AcqRel);
+    standing || dismiss || context
 }
 
 #[inline]
@@ -985,12 +1019,13 @@ pub fn is_dismissing_ped(ped: usize, handle: u32) -> bool {
 
 #[inline]
 pub fn crib_prompts_visible() -> bool {
-    CRIB_PROMPTS_VISIBLE.load(Ordering::Acquire) || DISMISS_PROMPT_VISIBLE.load(Ordering::Acquire)
+    (current_actions_allowed() && CRIB_PROMPTS_VISIBLE.load(Ordering::Acquire))
+        || DISMISS_PROMPT_VISIBLE.load(Ordering::Acquire)
 }
 
 #[inline]
 pub fn furniture_prompt_visible() -> bool {
-    FURNITURE_PROMPT_VISIBLE.load(Ordering::Acquire)
+    current_actions_allowed() && FURNITURE_PROMPT_VISIBLE.load(Ordering::Acquire)
 }
 
 /// Lock-free check for whether the currently active companion is a paying Lucia incall client.
@@ -1459,7 +1494,7 @@ pub fn tick_frame(
     };
 
     // 2a. Handle context-specific native furniture / public wall / car sex prompts
-    if ui_free && FURNITURE_PROMPT_VISIBLE.load(Ordering::Acquire) && (furn_primary || furn_secondary) {
+    if ui_free && furniture_prompt_visible() && (furn_primary || furn_secondary) {
         if let Some((prim, sec)) = crate::furniture::active_targets() {
             let chosen = if furn_primary { Some(prim) } else { sec };
             if let Some(target) = chosen {
@@ -1512,7 +1547,7 @@ pub fn tick_frame(
 
     // 2b. Handle base native bottom-right crib prompts + outdoor/on-foot "Send Home" dismiss prompt
     if ui_free && (CRIB_PROMPTS_VISIBLE.load(Ordering::Acquire) || DISMISS_PROMPT_VISIBLE.load(Ordering::Acquire)) {
-        if primary_pressed && CRIB_PROMPTS_VISIBLE.load(Ordering::Acquire) {
+        if primary_pressed && current_actions_allowed() && CRIB_PROMPTS_VISIBLE.load(Ordering::Acquire) {
             CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
             DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
             crate::furniture::clear_pending_scene();
@@ -2399,7 +2434,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         let mut keep_work = st.pending_cash_verify.is_some()
             || !st.pending_client_credits.is_empty()
             || st.pending_client_cash_verify.is_some();
-        if live_partner != 0 && is_ped_live(live_partner) && !is_ped_dead_or_dying(live_partner) {
+        if partner_prompts_enabled() && live_partner != 0 && is_ped_live(live_partner) && !is_ped_dead_or_dying(live_partner) {
             if let (Some(player), Some(mpos)) = (
                 local_player_ped().filter(|&p| is_ped_live(p) && !is_ped_dead_or_dying(p)),
                 entity_world_pos(live_partner),
@@ -2473,10 +2508,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                                 crate::prompt::hide_all();
                             }
                         }
-                    } else if CRIB_PROMPTS_VISIBLE.swap(false, Ordering::AcqRel)
-                        || DISMISS_PROMPT_VISIBLE.swap(false, Ordering::AcqRel)
-                        || FURNITURE_PROMPT_VISIBLE.swap(false, Ordering::AcqRel)
-                    {
+                    } else if clear_partner_visibility() {
                         crate::furniture::clear_active_target();
                         if !crate::fappages::wants_book_prompt() {
                             crate::prompt::hide_all();
@@ -2484,10 +2516,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     }
                 }
             }
-        } else if CRIB_PROMPTS_VISIBLE.swap(false, Ordering::AcqRel)
-            || DISMISS_PROMPT_VISIBLE.swap(false, Ordering::AcqRel)
-            || FURNITURE_PROMPT_VISIBLE.swap(false, Ordering::AcqRel)
-        {
+        } else if clear_partner_visibility() {
             crate::furniture::clear_active_target();
             if !crate::fappages::wants_book_prompt() {
                 crate::prompt::hide_all();
@@ -3239,7 +3268,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 crib_blip_id = 0;
             }
 
-            let show_base_crib_prompts = should_show_crib_prompts_at(
+            let actions_allowed = allow_partner_actions(partner_prompts_enabled(), Some(spec.model_key));
+            let show_base_crib_prompts = actions_allowed && should_show_crib_prompts_at(
                 at_safehouse,
                 ppos,
                 mpos,
@@ -3274,17 +3304,25 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 let s_dismiss_lbl = format!("Send {} Home", spec.display_name);
                 let on_foot_near = jason_veh.is_none() && mandy_veh.is_none() && dist <= CRIB_PROMPT_DIST_M;
                 let player_yaw = crate::rva::entity_yaw(player);
-                if let Some((prim, sec)) = crate::furniture::scan_context_targets(
-                    player,
-                    mandy,
-                    ppos,
-                    player_yaw,
-                    mpos,
-                    at_safehouse,
-                    jason_veh,
-                    mandy_veh,
-                    now_ms,
-                ) {
+                let target = if actions_allowed {
+                    crate::furniture::scan_context_targets(
+                        player,
+                        mandy,
+                        ppos,
+                        player_yaw,
+                        mpos,
+                        at_safehouse,
+                        jason_veh,
+                        mandy_veh,
+                        now_ms,
+                    )
+                } else {
+                    if FURNITURE_PROMPT_VISIBLE.load(Ordering::Acquire) {
+                        crate::furniture::clear_active_target();
+                    }
+                    None
+                };
+                if let Some((prim, sec)) = target {
                     let show_dismiss = on_foot_near && !prim.kind.is_car();
                     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
                     DISMISS_PROMPT_VISIBLE.store(show_dismiss, Ordering::Release);
@@ -3799,6 +3837,18 @@ mod tests {
         let m0_out = Vec3::new(8.0, 0.0, 3.0);
         let m1_out_flee = Vec3::new(14.5, 0.0, 3.0);
         assert!(is_companion_fleeing_away(Vec3::new(0.0, 0.0, 3.0), m0_out, Vec3::new(1.0, 0.0, 3.0), m1_out_flee, false).0);
+    }
+
+    #[test]
+    fn partner_switch_covers_proximity_and_invitations_only_for_the_two_leads() {
+        for key in [None, Some(JASON_MODEL_KEY), Some(LUCIA_MODEL_KEY)] {
+            assert!(allow_partner_actions(true, key));
+            assert!(!allow_partner_actions(false, key));
+        }
+        for key in [MANDY_MODEL_KEY, 0x1234] {
+            assert!(allow_partner_actions(false, Some(key)));
+            assert!(allow_partner_actions(true, Some(key)));
+        }
     }
 
     #[test]

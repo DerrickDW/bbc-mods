@@ -1,3 +1,17 @@
+## BBC Mods v0.7.65 + BBC Mod Manager v0.3.65
+
+Close the game and open BBC Mod Manager. If auto-update is off, select **Update Mods**. Check that mod support shows **v0.7.65**.
+
+### Jason & Lucia Prompts
+
+- Open **Pause → Mod Settings → Intimacy** and turn **Jason & Lucia Prompts** off to hide **Spend Time** and partner prompts at furniture, by walls, and inside or near parked vehicles. The setting works when playing as either character.
+- **Send Home** remains available for invited partners. Manual shortcuts and prompts for other contacts still work.
+- The switch starts on and remembers your choice. To hide only apartment furniture prompts, leave this switch on and turn **Apartment Furniture Prompts** off.
+
+You can also change this setting in **BBC Mod Manager → VISF**.
+
+---
+
 ## BBC Mods v0.7.64 + BBC Mod Manager v0.3.64
 
 Close the game and open BBC Mod Manager. With auto-update enabled, the manager installs the mod update. Otherwise, select **Update Mods**. Check for **v0.7.64** under mod support.
