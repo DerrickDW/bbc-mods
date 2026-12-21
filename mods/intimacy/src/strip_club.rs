@@ -35,6 +35,9 @@
 //!      right back to her saved main-floor position & heading, dismisses the customer, and fades back
 //!      in cleanly to the club floor.
 
+mod patron;
+pub(crate) use patron::{PatronInput, patron_enabled, patron_private_dance_active, set_patron_enabled};
+
 use std::f32::consts::PI;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1240,13 +1243,13 @@ pub fn set_enabled(on: bool) {
 }
 
 pub fn has_script_work() -> bool {
-    HAS_SCRIPT_WORK.load(Ordering::Acquire)
+    HAS_SCRIPT_WORK.load(Ordering::Acquire) || patron::has_script_work()
 }
 
 /// True when `strip_club` currently owns native `CUiPrompt` slots `[6..9]` (inside a supported
 /// club while `escort.rs` is not running a pole dance, street twerk, or street escort).
 pub fn owns_escort_prompts() -> bool {
-    OWNS_PROMPTS.load(Ordering::Acquire)
+    OWNS_PROMPTS.load(Ordering::Acquire) || patron::patron_prompt_live()
 }
 
 /// True while Lucia is clocked in for an active strip club shift.
@@ -2151,6 +2154,7 @@ fn clock_out_inner(st: &mut StripClubState, player: Option<usize>, reason: &str,
 
 /// Aborts any active strip club shift cleanly (switch toggled off or protagonist switched).
 pub fn request_abort(reason: &str) {
+    patron::patron_clear_prompt(reason);
     let now = crate::now_ms();
     let player = local_player_ped();
     let Ok(mut st) = STATE.lock() else { return };
@@ -2160,7 +2164,7 @@ pub fn request_abort(reason: &str) {
         && st.venue_idx.is_none()
         && !OWNS_PROMPTS.load(Ordering::Acquire)
         && !had_prompts
-        && !crate::prompt::has_visible_escort_prompts()
+        && (patron::patron_prompt_live() || !crate::prompt::has_visible_escort_prompts())
     {
         return;
     }
@@ -2175,6 +2179,7 @@ pub fn request_abort(reason: &str) {
 /// `[Y/E] Leave Private Booth` (or returns to floor if no booth return spot was saved), and
 /// re-applies her shift outfit after unlock settles!
 pub fn on_scene_stopped(user_exit: bool) {
+    patron::patron_on_scene_stopped(user_exit);
     let now = crate::now_ms();
     let Ok(mut st) = STATE.lock() else { return };
     if st.phase != ClubPhase::InVisfVipScene {
@@ -2245,8 +2250,37 @@ pub fn on_scene_stopped(user_exit: bool) {
 // Frame Tick (Called From `lib.rs::tick_frame` Before `escort::tick_frame`)
 // ============================================================================
 
-pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) {
+pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool, input: PatronInput) {
     let now = crate::now_ms();
+
+    let Some(player) = local_player_ped() else {
+        set_owns_prompts(false);
+        patron::patron_clear_prompt("no player");
+        return;
+    };
+    let Some(ppos) = entity_world_pos(player) else {
+        return;
+    };
+    let in_veh = ped_current_vehicle(player);
+    let companion_active = crate::bootycall::active_companion_ped().is_some();
+
+    if crate::rva::is_jason_ped(player) && !is_ped_dead_or_dying(player) {
+        let lucia_active = STATE
+            .lock()
+            .map(|st| {
+                st.phase != ClubPhase::OffShift
+                    || st.venue_idx.is_some()
+                    || st.prompt_primary.is_some()
+                    || st.prompt_secondary.is_some()
+                    || st.prompt_cancel.is_some()
+            })
+            .unwrap_or(false);
+        if lucia_active {
+            request_abort("protagonist changed or dead");
+        }
+        return patron::tick(player, ppos, in_veh, game_foreground, game_paused, scene_active, now, input);
+    }
+    patron::patron_clear_prompt("not Jason");
 
     if !ENABLED.load(Ordering::Relaxed) {
         request_abort("disabled");
@@ -2261,19 +2295,10 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
         return;
     }
 
-    let Some(player) = local_player_ped() else {
-        set_owns_prompts(false);
-        return;
-    };
     if !is_lucia_ped(player) || is_ped_dead_or_dying(player) {
         request_abort("protagonist changed or dead");
         return;
     }
-    let Some(ppos) = entity_world_pos(player) else {
-        return;
-    };
-    let in_veh = ped_current_vehicle(player);
-    let companion_active = crate::bootycall::active_companion_ped().is_some();
 
     // Handle completed native modal choices first (even while modal closes).
     if let Some(choice) = crate::native_ui::take_club_clockin_choice() {
@@ -3451,6 +3476,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
 // ============================================================================
 
 pub unsafe fn pump_script_thread_locked(now_ms: u64) {
+    unsafe { patron::patron_pump_script_thread_locked(now_ms) };
     // Snapshot `escort` state BEFORE locking `strip_club::STATE` so we maintain a strict
     // acyclic lock order (`escort::STATE` never acquired while holding `strip_club::STATE`).
     let escort_active = crate::escort::is_active_dance_or_solicit();
@@ -3578,7 +3604,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     // 1) Sync native `CUiPrompt` slots [6..9] when owned by `strip_club`, OR clear them on
     // ownership release / protagonist switch to Jason so `[Y] Clock In at Jack of Hearts` never sticks.
     let is_lucia_live = local_player_ped().is_some_and(|p| is_lucia_ped(p) && !is_ped_dead_or_dying(p));
-    if OWNS_PROMPTS.load(Ordering::Acquire) && is_lucia_live {
+    let patron_prompt_live = patron::patron_prompt_live();
+    if OWNS_PROMPTS.load(Ordering::Acquire) && is_lucia_live && !patron_prompt_live {
         PROMPT_CLEAR_PENDING.store(false, Ordering::Release);
         if st.prompts_dirty {
             if crate::prompt::set_escort_prompts(st.prompt_primary, st.prompt_secondary, st.prompt_cancel) {
@@ -3587,8 +3614,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
             }
         }
-    } else if PROMPT_CLEAR_PENDING.swap(false, Ordering::AcqRel)
-        || (!is_lucia_live && crate::prompt::has_visible_escort_prompts())
+    } else if !patron_prompt_live
+        && (PROMPT_CLEAR_PENDING.swap(false, Ordering::AcqRel)
+            || (!is_lucia_live && crate::prompt::has_visible_escort_prompts()))
     {
         st.prompts_dirty = false;
         if !is_lucia_live || (!escort_active && !escort_near_pole) {

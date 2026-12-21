@@ -119,6 +119,11 @@ const UIPROMPT_MODE_OFF: usize = 0xC40;
 /// `1` -> `stack_70[0]` and `2` -> `stack_70[1]` coexist in `ResolveControlBucket` (`0x1406FA844..0x1406FA871`)
 /// while cleanly evicting exclusive vanilla prompts in `stack_70[2..3]`.
 const UIPROMPT_CONTROL_SLOT_MASK_OFF: usize = 0xC7A;
+/// `CUiPrompt::m_flags` bitset (`u64[]`, flag 0 = visible, flag 1 = script prompt).
+const UIPROMPT_FLAGS_OFF: usize = 0xC0;
+/// `CPromptSystem` registered prompt pool (`CUiPrompt**` + count/cap), verified in `Register`.
+const PROMPT_SYSTEM_POOL_OFF: usize = 0x128;
+const PROMPT_SYSTEM_POOL_COUNT_OFF: usize = 0x130;
 /// `CUiPrompt::m_runtimeFlags` (`u8`), bit `0x02` triggers `CPromptSystem::BeginFrame` (`0x14097C340` -> `0x1456E1B90`)
 /// to rebuild all control buckets cleanly after live control updates.
 const UIPROMPT_RUNTIME_FLAGS_OFF: usize = 0xC7C;
@@ -358,6 +363,59 @@ fn get_prompt_system(base: usize) -> Option<usize> {
     }
     let active = unsafe { rd::<u8>(sys + 0xE8)? };
     (active == 1).then_some(sys)
+}
+
+/// Reads a `CUiPrompt` text string (16-byte SSO string at `prompt + 0xB50`: pointer or
+/// inline buffer at +0, byte length at +8, inline flag bit 7 at +0xF).
+unsafe fn read_prompt_text(prompt: usize) -> Option<String> {
+    let field = prompt.checked_add(UIPROMPT_TEXT_OFF)?;
+    let len = unsafe { rd::<u16>(field + 8)? } as usize;
+    if len == 0 || len > 96 {
+        return None;
+    }
+    let inline = unsafe { rd::<u8>(field + 0xF)? } & 0x80 != 0;
+    let ptr = if inline { field } else { unsafe { rd::<usize>(field)? } };
+    if (inline && len > 8) || !crate::rva::is_committed_read(ptr, len) {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(ptr as *const u8, len) };
+    let text = String::from_utf8_lossy(bytes).into_owned();
+    if text.is_empty() || text.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    Some(text)
+}
+
+/// Returns the labels of all currently visible native `CUiPrompt`s in the game's
+/// `CPromptSystem` pool, including prompts created by the game itself (encore prompts,
+/// interaction prompts) and by this mod. Used by the club patron overlay to react to the
+/// game's own private-dance encore prompt in any strip club.
+pub fn visible_prompt_texts() -> Vec<String> {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return Vec::new();
+    }
+    let Some(sys) = get_prompt_system(base) else { return Vec::new() };
+    let Some(pool) = (unsafe { rd::<usize>(sys + PROMPT_SYSTEM_POOL_OFF) }) else { return Vec::new() };
+    let Some(count) = (unsafe { rd::<u16>(sys + PROMPT_SYSTEM_POOL_COUNT_OFF) }) else { return Vec::new() };
+    if count == 0 || count > 1024 || !crate::rva::is_committed_read(pool, count as usize * 8) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for i in 0..count as usize {
+        let Some(prompt) = (unsafe { rd::<usize>(pool + i * 8) }) else { continue };
+        if !crate::rva::is_committed_read(prompt, UIPROMPT_TEXT_OFF + 16) {
+            continue;
+        }
+        let Some(flags) = (unsafe { rd::<u64>(prompt + UIPROMPT_FLAGS_OFF) }) else { continue };
+        if flags & 1 == 0 {
+            continue;
+        }
+        if let Some(text) = unsafe { read_prompt_text(prompt) } {
+            out.push(text);
+        }
+    }
+    out
 }
 
 unsafe fn resolve_control_input(base: usize, candidates: &[(&'static str, u32)]) -> Option<(&'static str, u16, u8)> {
@@ -1081,6 +1139,21 @@ pub fn reset_escort_latches() {
     }
 }
 
+// Jason borrows the dance X/G row while the frame thread handles the hold.
+pub(super) fn set_vip_prompt(label: Option<&str>) -> bool {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return label.is_none();
+    }
+    let Ok(mut mgr) = PROMPTS.try_lock() else { return false };
+    if label.is_some() && !ensure_initialized(&mut mgr, base) {
+        return false;
+    }
+    let slot = &mut mgr.slots[7];
+    apply_slot(base, slot, label);
+    slot.visible == label.is_some()
+}
+
 /// Shows or hides Jason's native Club / Street Flirt `CUiPrompt` (`slot[9]`, bound to `INPUT_CONTEXT_Y`).
 /// Must be called on the script thread under `RVA_NATIVES_LOCK`.
 pub fn set_flirt_prompt(label: Option<&str>) {
@@ -1101,7 +1174,12 @@ pub fn set_flirt_prompt(label: Option<&str>) {
     if !ensure_initialized(&mut mgr, base) {
         return;
     }
-    apply_slot(base, &mut mgr.slots[9], label);
+    let slot = &mut mgr.slots[9];
+    let was_visible = slot.visible;
+    apply_slot(base, slot, label);
+    if !was_visible && slot.visible {
+        tracing::info!("intimacy/flirt: enabled native prompt {label:?}");
+    }
 }
 
 /// Polls the game's native `CStandardPromptMode` for Jason's Club / Street Flirt prompt (`slot[9]`).

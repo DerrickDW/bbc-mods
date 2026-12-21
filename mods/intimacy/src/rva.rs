@@ -1400,7 +1400,7 @@ fn is_committed_exec(addr: usize, len: usize) -> bool {
         && region_end >= end
 }
 
-fn is_committed_read(addr: usize, len: usize) -> bool {
+pub(crate) fn is_committed_read(addr: usize, len: usize) -> bool {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
         PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE,

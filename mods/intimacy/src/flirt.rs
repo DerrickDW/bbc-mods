@@ -47,7 +47,9 @@ const CLUB_INTERIORS: &[(u64, &str)] = &[
     (0xA759_5277_6FFE_DEE3, "Jack of Hearts"),   // Jack of Hearts live CInteriorProxy arch_key
     (0xCE36_ABD4_777C_722A, "Jack of Hearts"),   // NM19_CLB_1_BESPOKE metadata hash
     (0xCB58_FA30_4711_DF48, "Delights Cabaret"), // TW10_04_STP_1_GFA_BESPOKE
+    (0x86D1_0D9D_9B90_027C, "Delights Cabaret"), // live CInteriorProxy arch_key (PR #73)
     (0xB72C_8E35_42D5_07EE, "NINE1NINE"),        // DN03B_CLB_1_GFA_BESPOKE
+    (0x502E_30B4_2CAB_728D, "NINE1NINE"),        // live CInteriorProxy arch_key (PR #73)
     (0x9121_A41E_2241_A178, "The Vault"),        // DN02B_CLB_1_GFA_BESPOKE
     (0xD808_06E8_9B85_D648, "Doigt d'Or"),       // SB01_CLB_1_GFA_BESPOKE (VYB)
     (0xED8C_B42A_1496_9AC2, "Doigt d'Or"),       // SB01_CLB_1_GFB_BESPOKE (VYB)
@@ -577,6 +579,7 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
         return;
     }
 
+    let patron_busy = crate::strip_club::patron_private_dance_active();
     let Ok(mut st) = STATE.try_lock() else { return };
 
     // Always consume any pending native flirt modal choice first so it never lingers.
@@ -613,7 +616,8 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
         && !is_ped_dead_or_dying(player)
         && ped_current_vehicle(player).is_none()
         && !is_cellphone_active()
-        && !companion_busy;
+        && !companion_busy
+        && !patron_busy;
 
     if !eligible_now {
         if st.phase != FlirtPhase::Idle || st.prompt_visible {
@@ -1060,7 +1064,9 @@ mod tests {
         assert_eq!(club_name_for_arch_key(0xA759_5277_6FFE_DEE3), Some("Jack of Hearts"));
         assert_eq!(club_name_for_arch_key(0xCE36_ABD4_777C_722A), Some("Jack of Hearts"));
         assert_eq!(club_name_for_arch_key(0xCB58_FA30_4711_DF48), Some("Delights Cabaret"));
+        assert_eq!(club_name_for_arch_key(0x86D1_0D9D_9B90_027C), Some("Delights Cabaret"));
         assert_eq!(club_name_for_arch_key(0xB72C_8E35_42D5_07EE), Some("NINE1NINE"));
+        assert_eq!(club_name_for_arch_key(0x502E_30B4_2CAB_728D), Some("NINE1NINE"));
         assert_eq!(club_name_for_arch_key(0x9121_A41E_2241_A178), Some("The Vault"));
         assert_eq!(club_name_for_arch_key(0xD808_06E8_9B85_D648), Some("Doigt d'Or"));
         assert_eq!(club_name_for_arch_key(0x5A92_3C16_08FC_EFB5), Some("Vice Strip Club"));

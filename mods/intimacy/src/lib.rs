@@ -20,6 +20,7 @@ mod audio;
 mod bootycall;
 mod camera;
 mod dualsense;
+mod encore;
 mod escort;
 mod face;
 mod fappages;
@@ -46,6 +47,8 @@ mod strangers_photo;
 mod strangers_textures;
 mod strip_club;
 mod undress;
+mod vip_cash;
+mod vip_hud;
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -53,7 +56,7 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_E, VK_F, VK_RETURN, VK_SHIFT, VK_SPACE,
+    GetAsyncKeyState, VK_BACK, VK_E, VK_F, VK_RETURN, VK_SHIFT, VK_SPACE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
@@ -1552,19 +1555,27 @@ fn tick_frame() {
         && keys.pressed(b'T' as i32);
     let pad_twerk_toggle =
         !active && !game_paused && pad.bind_pressed_ex(gamepad::BTN_LB, gamepad::BTN_DPAD_DOWN, 0);
-    strip_club::tick_frame(true, game_paused, active);
+    let vip_input = strip_club::PatronInput {
+        native_choice: pad.any_held(gamepad::BTN_A | gamepad::BTN_B)
+            || keys.held(VK_RETURN as i32) || keys.held(VK_BACK as i32),
+        accept_pressed: pad.pressed(gamepad::BTN_X) || keys.pressed(b'G' as i32),
+        accept_held: (pad.held(gamepad::BTN_X) || keys.held(b'G' as i32))
+            && !pad.any_held(gamepad::BTN_LB | gamepad::BTN_RB | gamepad::BTN_B),
+    };
+    strip_club::tick_frame(foreground, game_paused, active, vip_input);
     escort::tick_frame(true, game_paused, active, kb_twerk_toggle || pad_twerk_toggle);
     flirt::tick_frame(true, game_paused, active);
 
     if !active {
         let post_diag = POST_EXIT_DIAG_AT_MS.load(Ordering::Acquire);
         if post_diag != 0 && now >= post_diag && POST_EXIT_DIAG_AT_MS.swap(0, Ordering::AcqRel) != 0 {
+            let removed_dancer = undress::check_encore_exit();
             let p0 = POST_EXIT_PEDS[0].swap(0, Ordering::AcqRel);
             let p1 = POST_EXIT_PEDS[1].swap(0, Ordering::AcqRel);
-            if p0 != 0 && is_ped_live(p0) {
+            if p0 != 0 && removed_dancer != Some(p0) && is_ped_live(p0) {
                 undress::log_worn_summary("post-exit actor0", p0);
             }
-            if p1 != 0 && is_ped_live(p1) {
+            if p1 != 0 && removed_dancer != Some(p1) && is_ped_live(p1) {
                 undress::log_worn_summary("post-exit actor1", p1);
                 if let Some(pos) = entity_world_pos(p1) {
                     tracing::info!(
@@ -2270,6 +2281,14 @@ fn register_switches() {
         help: "Let Lucia/Mandy/Vicki clock in at The Jack of Hearts, perform stage pole shifts for live patron crowd tips, invite customers to native VIP lap dances, and offer VISF VIP happy endings for real Wallet cash.",
         get: strip_club::enabled,
         set: strip_club::set_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.club_happy_ending",
+        label: "Strip Club VIP Happy Ending (Jason)",
+        help: "Hold X or G during a private dance when the offer appears. At Jack of Hearts, spend down to $250 or less. At Delights and NINE1NINE, four tips make the encore offer free.",
+        get: strip_club::patron_enabled,
+        set: strip_club::set_patron_enabled,
     });
     register_choice(Choice {
         group: "Intimacy",
