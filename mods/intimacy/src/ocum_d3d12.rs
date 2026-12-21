@@ -4,6 +4,7 @@
 //! per-build offsets and zero GPU cost when idle:
 //! - Captures the presentation queue at DXGI swap-chain creation and ResizeBuffers1.
 //!   A chain without a proven queue is left untouched (including late attachment).
+//! - Attaches Present and Present1 only once the first VISF scene starts.
 //! - Fast path when `!climax::has_active_visuals()` is a single relaxed atomic load.
 //! - When active, renders real sculpted Skyrim OCum `DropL`/`DropM`/`DropS` 3D meshes into a
 //!   matched `D32_FLOAT` self-occlusion depth buffer, followed by depth-sorted `CumDrops4x4`
@@ -24,7 +25,7 @@ use std::time::Duration;
 
 use windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue;
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_SWAP_CHAIN_FLAG_HW_PROTECTED, DXGI_USAGE_READ_ONLY, IDXGIFactory2,
+    DXGI_SWAP_CHAIN_FLAG_HW_PROTECTED, DXGI_USAGE_READ_ONLY, IDXGIFactory2, IDXGISwapChain3,
 };
 use windows::core::Interface;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND};
@@ -41,6 +42,7 @@ unsafe extern "system" {
         name: *const u16,
     ) -> HANDLE;
 }
+#[cfg(test)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, WS_OVERLAPPEDWINDOW,
 };
@@ -280,6 +282,7 @@ const IID_ID3D12_DEVICE: Guid = Guid {
     data3: 0x4B57,
     data4: [0xBE, 0x54, 0x18, 0x21, 0x33, 0x9B, 0x85, 0xF7],
 };
+#[cfg(test)]
 const IID_ID3D12_COMMAND_QUEUE: Guid = Guid {
     data1: 0x0EC8_70A6,
     data2: 0x5D7E,
@@ -342,6 +345,7 @@ const IID_IDXGI_SWAP_CHAIN3: Guid = Guid {
 };
 
 // D3D12 / DXGI constants (verified against Windows SDK 10.0.26100.0)
+#[cfg(test)]
 const D3D_FEATURE_LEVEL_11_0: u32 = 0xB000;
 const D3D_ROOT_SIGNATURE_VERSION_1_0: u32 = 1;
 const D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST: u32 = 4;
@@ -356,7 +360,6 @@ const DXGI_FORMAT_D32_FLOAT: u32 = 40;
 const DXGI_FORMAT_R16_UINT: u32 = 57;
 
 const DXGI_USAGE_RENDER_TARGET_OUTPUT: u32 = 0x20;
-const DXGI_SWAP_EFFECT_FLIP_DISCARD: i32 = 4;
 
 const D3D12_COMMAND_LIST_TYPE_DIRECT: i32 = 0;
 const D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV: i32 = 0;
@@ -1045,8 +1048,6 @@ type FnResizeBuffers1 = unsafe extern "system" fn(
 ) -> i32;
 type FnExecuteCommandLists = unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void);
 
-type FnD3D12CreateDevice =
-    unsafe extern "system" fn(*mut c_void, u32, *const Guid, *mut *mut c_void) -> i32;
 type FnD3D12SerializeRootSignature = unsafe extern "system" fn(
     *const D3D12RootSignatureDesc,
     u32,
@@ -1147,28 +1148,20 @@ fn install_worker() {
     // Install before the host creates its chain. GetDevice alone cannot recover
     // the presentation queue if we miss CreateSwapChainForHwnd.
 
-    let p_create_dev = unsafe { GetProcAddress(h_d3d12, b"D3D12CreateDevice\0".as_ptr()) };
     let p_ser_rs = unsafe { GetProcAddress(h_d3d12, b"D3D12SerializeRootSignature\0".as_ptr()) };
     let p_create_fac = unsafe { GetProcAddress(h_dxgi, b"CreateDXGIFactory1\0".as_ptr()) };
-    let (Some(p_create_dev), Some(p_ser_rs), Some(p_create_fac)) =
-        (p_create_dev, p_ser_rs, p_create_fac)
-    else {
+    let (Some(p_ser_rs), Some(p_create_fac)) = (p_ser_rs, p_create_fac) else {
         tracing::error!("intimacy[ocum_d3d12]: missing D3D12/DXGI exports");
         return;
     };
 
     FN_SERIALIZE_ROOT_SIG.store(p_ser_rs as usize, Ordering::Release);
 
-    match discover_and_patch_vtables(
-        unsafe { std::mem::transmute::<_, FnD3D12CreateDevice>(p_create_dev) },
-        unsafe { std::mem::transmute::<_, FnCreateDxgiFactory1>(p_create_fac) },
-    ) {
-        Ok(has_sc3) => {
-            tracing::info!(
-                "intimacy[ocum_d3d12]: DXGI hooks installed (CreateSwapChain*, Present, Present1, ResizeBuffers{})",
-                if has_sc3 { ", ResizeBuffers1" } else { "" }
-            );
-        }
+    let create_factory = unsafe { std::mem::transmute::<_, FnCreateDxgiFactory1>(p_create_fac) };
+    match install_queue_capture(create_factory) {
+        Ok(()) => tracing::info!(
+            "intimacy[ocum_d3d12]: DXGI queue capture installed, waiting for first VISF scene (#95)"
+        ),
         Err(e) => {
             tracing::error!("intimacy[ocum_d3d12]: hook install failed: {e}");
         }
@@ -1181,10 +1174,15 @@ unsafe fn patch_vtable_slot(
     hook: usize,
     orig_store: &AtomicUsize,
 ) -> Result<(), String> {
+    // A partial install can be retried after another overlay has chained us.
+    // Never save that wrapper as our own original and form a call cycle.
+    if orig_store.load(Ordering::Acquire) != 0 {
+        return Ok(());
+    }
     let slot_ptr = unsafe { vtbl.add(slot) };
     let cur = unsafe { std::ptr::read_volatile(slot_ptr) };
-    if cur == hook {
-        return Ok(());
+    if cur == hook || cur == 0 {
+        return Err(format!("invalid original DXGI method at slot {slot}"));
     }
     let mut old: PAGE_PROTECTION_FLAGS = 0;
     if unsafe {
@@ -1205,141 +1203,105 @@ unsafe fn patch_vtable_slot(
     Ok(())
 }
 
-fn discover_and_patch_vtables(
-    create_device: FnD3D12CreateDevice,
-    create_factory1: FnCreateDxgiFactory1,
-) -> Result<bool, String> {
-    // Capture new host chains even while the dummy D3D12 device is starting.
+fn install_queue_capture(create_factory1: FnCreateDxgiFactory1) -> Result<(), String> {
     let mut factory = null_mut();
     let hr = unsafe { create_factory1(&IID_IDXGI_FACTORY2, &mut factory) };
     if hr < 0 || factory.is_null() {
-        return Err(format!("dummy CreateDXGIFactory1 failed (hr={hr:#x})"));
+        return Err(format!("CreateDXGIFactory1 failed (hr={hr:#x})"));
     }
     let factory = unsafe { IDXGIFactory2::from_raw(factory) };
-    unsafe { present_queue::install(factory.as_raw()) }?;
+    unsafe { present_queue::install(factory.as_raw()) }
+}
 
-    let cls_w = wide_z("STATIC");
-    let title_w = wide_z("visf_ocum_dummy");
-    let hwnd: HWND = unsafe {
-        CreateWindowExW(
-            0,
-            cls_w.as_ptr(),
-            title_w.as_ptr(),
-            WS_OVERLAPPEDWINDOW,
-            0,
-            0,
-            64,
-            64,
-            null_mut(),
-            null_mut(),
-            null_mut(),
-            null(),
-        )
-    };
-    if hwnd.is_null() {
-        return Err("CreateWindowExW failed for dummy HWND".to_owned());
-    }
+// Capture the real queue immediately, but leave both Present methods entirely
+// alone while Streamline initializes. Start rendering on the first scene.
+// Either the scene or the chain may arrive first.
+struct OverlayInstall {
+    table: Option<usize>,
+    scene_started: bool,
+    active: bool,
+}
 
-    let mut dev = null_mut();
-    let hr = unsafe { create_device(null_mut(), D3D_FEATURE_LEVEL_11_0, &IID_ID3D12_DEVICE, &mut dev) };
-    if hr < 0 || dev.is_null() {
-        unsafe { DestroyWindow(hwnd) };
-        return Err(format!("dummy D3D12CreateDevice failed (hr={hr:#x})"));
-    }
+static OVERLAY: Mutex<OverlayInstall> = Mutex::new(OverlayInstall {
+    table: None,
+    scene_started: false,
+    active: false,
+});
 
-    let q_desc = D3D12CommandQueueDesc {
-        ty: D3D12_COMMAND_LIST_TYPE_DIRECT,
-        priority: 0,
-        flags: 0,
-        node_mask: 0,
-    };
-    let mut queue = null_mut();
-    let f_create_q: unsafe extern "system" fn(
-        *mut c_void,
-        *const D3D12CommandQueueDesc,
-        *const Guid,
-        *mut *mut c_void,
-    ) -> i32 = unsafe { std::mem::transmute(vtbl_slot(dev, 8)) };
-    let hr = unsafe { f_create_q(dev, &q_desc, &IID_ID3D12_COMMAND_QUEUE, &mut queue) };
-    if hr < 0 || queue.is_null() {
+impl OverlayInstall {
+    fn activate_if_ready(&mut self) -> Result<(), String> {
+        let Some(table) = self.table else {
+            return Ok(());
+        };
+        if !self.scene_started || self.active {
+            return Ok(());
+        }
+        // Register resize handling before a draw can retain any backbuffers.
+        let table = table as *mut usize;
         unsafe {
-            com_release(dev);
-            DestroyWindow(hwnd);
-        }
-        return Err(format!("dummy CreateCommandQueue failed (hr={hr:#x})"));
-    }
-
-    let sc_desc = DxgiSwapChainDesc1 {
-        width: 64,
-        height: 64,
-        format: DXGI_FORMAT_R8G8B8A8_UNORM,
-        stereo: 0,
-        sample_desc: DxgiSampleDesc { count: 1, quality: 0 },
-        buffer_usage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-        buffer_count: 2,
-        scaling: 0,
-        swap_effect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-        alpha_mode: 0,
-        flags: 0,
-    };
-    let mut sc = null_mut();
-    let f_create_sc: present_queue::CreateForHwnd =
-        unsafe { std::mem::transmute(vtbl_slot(factory.as_raw(), 15)) };
-    let hr = unsafe { f_create_sc(factory.as_raw(), queue, hwnd, &sc_desc, null(), null_mut(), &mut sc) };
-    if hr < 0 || sc.is_null() {
-        unsafe {
-            com_release(queue);
-            com_release(dev);
-            DestroyWindow(hwnd);
-        }
-        return Err(format!("dummy CreateSwapChainForHwnd failed (hr={hr:#x})"));
-    }
-
-    let sc3 = unsafe { com_query_interface(sc, &IID_IDXGI_SWAP_CHAIN3) };
-    let has_sc3 = !sc3.is_null();
-    let sc_vtbl = unsafe { *((if has_sc3 { sc3 } else { sc }) as *const *mut usize) };
-
-    // Release the dummy resources before installing the Present hooks.
-    unsafe {
-        if !sc3.is_null() {
-            com_release(sc3);
-        }
-        com_release(sc);
-        com_release(queue);
-        com_release(dev);
-        DestroyWindow(hwnd);
-    }
-
-    unsafe {
-        patch_vtable_slot(
-            sc_vtbl,
-            8,
-            hook_present as *const () as usize,
-            &ORIG_PRESENT,
-        )?;
-        patch_vtable_slot(
-            sc_vtbl,
-            22,
-            hook_present1 as *const () as usize,
-            &ORIG_PRESENT1,
-        )?;
-        patch_vtable_slot(
-            sc_vtbl,
-            13,
-            hook_resize_buffers as *const () as usize,
-            &ORIG_RESIZE_BUFFERS,
-        )?;
-        if has_sc3 {
             patch_vtable_slot(
-                sc_vtbl,
+                table,
+                13,
+                hook_resize_buffers as *const () as usize,
+                &ORIG_RESIZE_BUFFERS,
+            )?;
+            patch_vtable_slot(table, 8, hook_present as *const () as usize, &ORIG_PRESENT)?;
+            patch_vtable_slot(table, 22, hook_present1 as *const () as usize, &ORIG_PRESENT1)?;
+        }
+        self.active = true;
+        tracing::info!("intimacy[ocum_d3d12]: scene started, VISF presentation active (#95)");
+        Ok(())
+    }
+}
+
+pub(super) fn on_scene_start() {
+    if let Ok(mut state) = OVERLAY.lock() {
+        state.scene_started = true;
+        if let Err(e) = state.activate_if_ready() {
+            tracing::error!("intimacy[ocum_d3d12]: could not start scene overlay: {e}");
+        }
+    }
+}
+
+fn register_swap_chain(sc: &IDXGISwapChain3) -> Result<(), String> {
+    use windows_sys::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GetModuleHandleExW,
+    };
+
+    let table = Interface::vtable(sc) as *const _ as usize;
+    let mut state = OVERLAY.lock().map_err(|_| "overlay lock poisoned")?;
+    if let Some(existing) = state.table {
+        // The callbacks have one set of originals. Never overwrite those
+        // with a different implementation or another overlay's wrappers.
+        if table != existing {
+            return Err("different DXGI swap-chain implementation".to_owned());
+        }
+    } else {
+        // A chain can be destroyed before the first scene. Keep a reference
+        // to the module owning the shared table for the life of the callbacks,
+        // never to the chain, window or buffers. The factory's native chain
+        // can have a module-backed table outside dxgi.dll under frame generation.
+        let mut owner = null_mut();
+        if unsafe {
+            GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, table as _, &mut owner)
+        } == 0 {
+            return Err("swap-chain table is not shared".to_owned());
+        }
+        // ResizeBuffers1 can change the queue even before any scene starts.
+        if let Err(e) = unsafe {
+            patch_vtable_slot(
+                table as *mut usize,
                 39,
                 hook_resize_buffers1 as *const () as usize,
                 &ORIG_RESIZE_BUFFERS1,
-            )?;
+            )
+        } {
+            unsafe { windows_sys::Win32::Foundation::FreeLibrary(owner) };
+            return Err(e);
         }
+        state.table = Some(table);
     }
-
-    Ok(has_sc3)
+    state.activate_if_ready()
 }
 
 // ============================================================================

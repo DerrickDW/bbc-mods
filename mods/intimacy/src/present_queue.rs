@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_COMMAND_LIST_TYPE_DIRECT, ID3D12CommandQueue, ID3D12Device,
 };
-use windows::Win32::Graphics::Dxgi::IDXGISwapChain;
+use windows::Win32::Graphics::Dxgi::{IDXGISwapChain, IDXGISwapChain3};
 use windows::core::{GUID, IUnknown, Interface};
 
 const PRESENT_QUEUE: GUID = GUID::from_u128(0x6467b18b_3859_441b_86a5_557a234d344b);
@@ -35,10 +35,18 @@ unsafe fn validated_queue(sc: &IDXGISwapChain, raw: *mut c_void) -> Option<ID3D1
 }
 
 unsafe fn bind(sc: &IDXGISwapChain, raw: *mut c_void) {
-    if let Some(queue) = unsafe { validated_queue(sc, raw) } {
-        if let Err(err) = unsafe { sc.SetPrivateDataInterface(&PRESENT_QUEUE, &queue) } {
-            tracing::warn!("intimacy[ocum_d3d12]: could not retain DXGI present queue: {err}");
-        }
+    let Some(queue) = (unsafe { validated_queue(sc, raw) }) else {
+        return;
+    };
+    let Ok(sc3) = sc.cast::<IDXGISwapChain3>() else {
+        return;
+    };
+    if let Err(err) = super::register_swap_chain(&sc3) {
+        tracing::warn!("intimacy[ocum_d3d12]: could not register DXGI chain: {err}");
+        return;
+    }
+    if let Err(err) = unsafe { sc.SetPrivateDataInterface(&PRESENT_QUEUE, &queue) } {
+        tracing::warn!("intimacy[ocum_d3d12]: could not retain DXGI present queue: {err}");
     }
 }
 

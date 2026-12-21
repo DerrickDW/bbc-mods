@@ -196,6 +196,47 @@ unsafe fn present_six_buffers(
             .unwrap();
         let owner = present_queue::get(sc.as_raw()).unwrap();
         assert_eq!(&owner, queue);
+        // Exercise real startup frames before VISF owns either Present path.
+        let startup = [vtbl_slot(sc.as_raw(), 8), vtbl_slot(sc.as_raw(), 22)];
+        for _ in 0..6 {
+            sc.Present(1, Default::default()).ok().unwrap();
+        }
+        assert_eq!(ORIG_PRESENT.load(Ordering::Acquire), 0);
+        assert_eq!(ORIG_PRESENT1.load(Ordering::Acquire), 0);
+        assert!(!is_ready());
+
+        // Rebinding before a scene must be tracked without touching Present.
+        let replacement = IUnknown::from_raw_borrowed(&other).unwrap();
+        let queues = [(); 6].map(|_| Some(replacement.clone()));
+        sc.ResizeBuffers1(
+            6,
+            1920,
+            1080,
+            desc.Format,
+            Default::default(),
+            [1; 6].as_ptr(),
+            queues.as_ptr(),
+        )
+        .unwrap();
+        assert_eq!(present_queue::get(sc.as_raw()).unwrap().as_raw(), other);
+        let queues = [(); 6].map(|_| Some(queue.cast::<IUnknown>().unwrap()));
+        sc.ResizeBuffers1(
+            6,
+            1920,
+            1080,
+            desc.Format,
+            Default::default(),
+            [1; 6].as_ptr(),
+            queues.as_ptr(),
+        )
+        .unwrap();
+        assert_eq!(present_queue::get(sc.as_raw()).unwrap(), owner);
+        assert_eq!(vtbl_slot(sc.as_raw(), 8), startup[0]);
+        assert_eq!(vtbl_slot(sc.as_raw(), 22), startup[1]);
+        on_scene_start();
+        on_scene_start();
+        assert_eq!(ORIG_PRESENT.load(Ordering::Acquire), startup[0]);
+        assert_eq!(ORIG_PRESENT1.load(Ordering::Acquire), startup[1]);
         let mut renderer = D3D12OcumRenderer::create(sc.as_raw(), owner, assets).unwrap();
         let mut seen = [false; 6];
         for _ in 0..18 {
@@ -309,7 +350,7 @@ fn moving_plane_gpu_readback() {
         // A chain that predates installation must never borrow the next queue seen.
         assert!(present_queue::get(sc).is_none());
         com_release(sc);
-        discover_and_patch_vtables(D3D12CreateDevice, CreateDXGIFactory1).unwrap();
+        install_queue_capture(CreateDXGIFactory1).unwrap();
         let make_chain: MakeChain = std::mem::transmute(vtbl_slot(fac, 24));
         check(make_chain(fac, queue, &sc_desc, null_mut(), &mut sc));
         // #95: the last DIRECT queue to submit can be unrelated to this chain.
