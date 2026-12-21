@@ -2525,13 +2525,12 @@ pub(crate) fn with_natives_lock(f: impl FnOnce()) {
     IN_HOOK.with(|flag| flag.set(false));
 }
 
-/// Pumps the intimacy script-thread command queue (and safe `tid == 0` escort task/transform
-/// queue) directly from `scrThread::UpdateAll` while zero parallel ped-task workers are running.
-/// Acquires `RVA_NATIVES_LOCK` via `RVA_LOCK`, runs both pumps, and releases via `ORIG_UNLOCK`.
+/// Run at scrThread::UpdateAll while parallel ped task workers are idle.
 pub(crate) fn pump_under_natives_lock() {
     let undress_work = HAS_WORK.load(Ordering::Acquire);
     let escort_t0 = crate::escort::has_tid0_work();
-    if !undress_work && !escort_t0 {
+    let flirt_work = crate::flirt::has_script_work();
+    if !undress_work && !escort_t0 && !flirt_work {
         return;
     }
     with_natives_lock(|| {
@@ -2541,6 +2540,9 @@ pub(crate) fn pump_under_natives_lock() {
         }
         if escort_t0 || crate::escort::has_tid0_work() {
             unsafe { crate::escort::pump_tid0_locked(now) };
+        }
+        if flirt_work {
+            unsafe { crate::flirt::pump_script_thread_locked(now) };
         }
     });
 }
@@ -2876,7 +2878,6 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
         let fappages_prompt_work = crate::fappages::has_prompt_work();
         let pester_prompt_work = crate::pester::has_prompt_work();
         let escort_work = crate::escort::has_script_work();
-        let flirt_work = crate::flirt::has_script_work();
         let strip_club_work = crate::strip_club::has_script_work();
         let strangers_work = crate::strangers::has_script_work();
         if undress_work
@@ -2884,7 +2885,6 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
             || fappages_prompt_work
             || pester_prompt_work
             || escort_work
-            || flirt_work
             || strip_club_work
             || strangers_work
         {
@@ -2911,9 +2911,6 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
                 }
                 if escort_work {
                     unsafe { crate::escort::pump_script_thread_locked(crate::now_ms()) };
-                }
-                if flirt_work {
-                    unsafe { crate::flirt::pump_script_thread_locked(crate::now_ms()) };
                 }
                 if strip_club_work {
                     unsafe { crate::strip_club::pump_script_thread_locked(crate::now_ms()) };

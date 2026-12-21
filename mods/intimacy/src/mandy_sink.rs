@@ -935,7 +935,7 @@ pub extern "system" fn hook_scr_update_all(ins_count: u32) {
 
     // Always drain pending clothing restoration, toasts, and safe `tid == 0` dance task/transform
     // operations at the main-thread `scrThread::UpdateAll` barrier (zero parallel ped-task workers).
-    if crate::undress::has_work() || crate::escort::has_tid0_work() {
+    if crate::undress::has_work() || crate::escort::has_tid0_work() || crate::flirt::has_script_work() {
         crate::undress::pump_under_natives_lock();
     }
     if crate::audio::has_work() {

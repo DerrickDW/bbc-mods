@@ -30,6 +30,7 @@ mod face;
 mod fappages;
 mod female_skin_table;
 mod flirt;
+mod flirt_focus;
 mod furniture;
 mod furniture_catalog;
 mod gamepad;
@@ -1761,7 +1762,8 @@ fn tick_frame() {
     };
     strip_club::tick_frame(foreground, game_paused, active, vip_input);
     escort::tick_frame(true, game_paused, active, kb_twerk_toggle || pad_twerk_toggle);
-    flirt::tick_frame(true, game_paused, active);
+    flirt_focus::poll(foreground && !game_paused && !active, pad.held(gamepad::BTN_LT), &keys);
+    flirt::tick_frame(foreground, game_paused, active);
 
     if !active {
         let post_diag = POST_EXIT_DIAG_AT_MS.load(Ordering::Acquire);
@@ -3461,6 +3463,7 @@ pub fn install(base: usize) {
         ),
     }
 
+    flirt_focus::init(base);
     native_ui::register_labels();
     phone::register_labels();
     fappages::register_labels();
