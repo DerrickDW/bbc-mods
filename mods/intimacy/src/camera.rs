@@ -704,6 +704,9 @@ unsafe fn write_cam_frame(frame: usize, pos: Vec3, target: Vec3, fov: f32, near:
 /// Detour of `camManager::PropagateFrame(camFrame*)`.
 pub extern "C" fn hook_propagate_frame(frame: usize) {
     if is_valid_ptr(frame) {
+        if let Some((pos, at, fov)) = crate::strangers_photo::camera(ACTIVE.load(Ordering::Acquire)) {
+            unsafe { write_cam_frame(frame, pos, at, fov, 0.06) };
+        }
         let active = ACTIVE.load(Ordering::Acquire);
         let m = mode();
         if !active || !ENABLED.load(Ordering::Relaxed) || m == CamMode::Game {

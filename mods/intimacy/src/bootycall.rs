@@ -2140,6 +2140,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         let profile = crate::undress::detect_female_profile_for_ped(ped);
         crate::undress::register_ped_nude_profile(ped, profile);
         crate::undress::set_protected_companion_ped(ped);
+        let display_name = crate::strangers::remember(ped, model_key, mpos, is_club).unwrap_or(display_name);
 
         let spec = CompanionSpec {
             display_name,
@@ -2826,6 +2827,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 crate::undress::request_preload_mandy_files(mandy);
             }
             crate::undress::log_worn_summary("companion spawn", mandy);
+            crate::strangers::on_companion_spawned(mandy, &spec);
             let (rel_before, rel_after, block_ok) = unsafe { configure_companion_ped_locked(mandy, true) };
 
             ACTIVE_MANDY_PED.store(mandy, Ordering::Release);

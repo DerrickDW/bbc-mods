@@ -78,7 +78,7 @@ pub(crate) unsafe fn read_slot(addr: usize) -> usize {
 ///
 /// # Safety
 /// `addr` must be a pointer slot inside the mapped executable, written before other threads use it.
-pub(crate) unsafe fn write_slot(addr: usize, value: usize) -> Result<(), String> {
+pub unsafe fn write_slot(addr: usize, value: usize) -> Result<(), String> {
     use windows_sys::Win32::System::Memory::{PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualProtect};
     let mut old: PAGE_PROTECTION_FLAGS = 0;
     let size = std::mem::size_of::<usize>();

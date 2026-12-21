@@ -1005,7 +1005,7 @@ impl KbmIconMap {
 }
 
 /// Extracts a JSON string value for `"key": "value"` from `launcher-config.json` without a JSON crate.
-fn extract_json_str_field(json: &str, key: &str) -> Option<String> {
+pub(super) fn extract_json_str_field(json: &str, key: &str) -> Option<String> {
     let needle = format!("\"{key}\"");
     let mut rest = json;
     while let Some(pos) = rest.find(&needle) {

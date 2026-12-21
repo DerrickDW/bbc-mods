@@ -40,6 +40,10 @@ mod phone;
 mod prompt;
 mod rva;
 mod skeleton;
+mod strangers;
+mod strangers_frame;
+mod strangers_photo;
+mod strangers_textures;
 mod strip_club;
 mod undress;
 
@@ -1448,6 +1452,11 @@ fn tick_frame() {
         || pole_cam_orbit;
     mouse::set_capture(want_mouse);
 
+    if foreground && !active && !game_paused && pester::is_strangers_deck_open()
+        && (pad.pressed(gamepad::BTN_Y) || keys.pressed(0x2E)) {
+        pester::on_remove_pressed(now);
+    }
+
     let fappages_book_visible = !active && !game_paused && fappages::wants_book_prompt();
     let pester_match_visible = !active && !game_paused && pester::wants_match_message_prompt();
     if fappages_book_visible || pester_match_visible {
@@ -2386,6 +2395,14 @@ fn register_switches() {
         get: || flirt::is_enabled(),
         set: |on| flirt::set_enabled(on),
     });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.strangers",
+        label: "Strangers (Jason's Phone)",
+        help: "Save contacts after Jason flirts. Takes one portrait from the game window only. Stored on this PC. Turn off to hide the app and stop saving.",
+        get: strangers::enabled,
+        set: strangers::set_enabled,
+    });
     register_choice(Choice {
         group: "Intimacy",
         key: "intimacy.flirt_difficulty",
@@ -3166,6 +3183,7 @@ pub fn install(base: usize) {
     let pack_count = packs().lock().map(|g| g.len()).unwrap_or(0);
     mouse::start();
     let (pad_ok, ds_trig_ok) = dualsense::install_pad_hooks(base);
+    strangers_textures::install(base);
     register_switches();
     apply_haptics_setting();
     let _ = Duration::from_millis(0);

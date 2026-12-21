@@ -2614,7 +2614,7 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
                 // or hide `_showAppName` for our injected custom tiles.
                 return true;
             } else if TILE_FOCUSED.swap(false, Ordering::AcqRel) {
-                if hash_param != crate::pester::PESTER_APP_ID {
+                if !crate::pester::is_own_app(hash_param) {
                     set_custom_home_banner(None);
                 }
             }

@@ -166,11 +166,17 @@ pub struct PesterProfile {
 }
 
 impl PesterProfile {
-    pub const fn name_label_hash(&self, idx: usize) -> u32 {
-        TXT_PESTER_NAME_BASE + idx as u32
+    /// Row in the label tables. Saved strangers have rows of their own, by photo slot, so a name on
+    /// screen never changes when the app list does.
+    fn label_row(&self, idx: usize) -> u32 {
+        crate::strangers::slot_of_tex(self.portrait_tex_id).map_or(idx as u32, |s| STRANGER_LABEL_ROW + s as u32)
     }
 
-    pub const fn to_companion_spec(&self, idx: usize) -> CompanionSpec {
+    pub fn name_label_hash(&self, idx: usize) -> u32 {
+        TXT_PESTER_NAME_BASE + self.label_row(idx)
+    }
+
+    pub fn to_companion_spec(&self, idx: usize) -> CompanionSpec {
         CompanionSpec {
             display_name: self.display_name,
             model_key: self.model_key,
@@ -1409,6 +1415,11 @@ const PESTER_MALE_NUDE_PROFILES: [MaleNudeProfile; MALE_PROFILE_COUNT] = [
 ];
 
 static LUCIA_MODE: AtomicBool = AtomicBool::new(false);
+/// The app was last opened from the Strangers tile: cards and chats come from the saved strangers.
+static STRANGERS_MODE: AtomicBool = AtomicBool::new(false);
+static STRANGERS_TILE_FOCUSED: AtomicBool = AtomicBool::new(false);
+static REMOVE_ARMED_CARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+static REMOVE_ARMED_MS: AtomicU64 = AtomicU64::new(0);
 
 #[inline]
 pub fn is_lucia_mode() -> bool {
@@ -1416,17 +1427,27 @@ pub fn is_lucia_mode() -> bool {
 }
 
 #[inline]
-pub fn active_profiles() -> &'static [PesterProfile] {
+pub fn active_profiles() -> std::sync::Arc<[PesterProfile]> {
+    if !is_lucia_mode() && STRANGERS_MODE.load(Ordering::Acquire) {
+        return crate::strangers::roster();
+    }
+    standard_profiles()
+}
+
+pub fn standard_profiles() -> std::sync::Arc<[PesterProfile]> {
+    use std::sync::{Arc, OnceLock};
+    static MEN: OnceLock<Arc<[PesterProfile]>> = OnceLock::new();
+    static WOMEN: OnceLock<Arc<[PesterProfile]>> = OnceLock::new();
     if is_lucia_mode() {
-        &PESTER_MALE_PROFILES
+        MEN.get_or_init(|| Arc::from(PESTER_MALE_PROFILES)).clone()
     } else {
-        &PESTER_PROFILES
+        WOMEN.get_or_init(|| Arc::from(PESTER_PROFILES)).clone()
     }
 }
 
 pub fn active_profile_to_companion_spec(idx: usize) -> CompanionSpec {
     let lucia = is_lucia_mode();
-    let list = active_profiles();
+    let list = standard_profiles();
     let i = idx.min(list.len() - 1);
     let mut spec = list[i].to_companion_spec(i);
     if lucia {
@@ -1467,6 +1488,13 @@ const HASH_FIELD_DATING: u32 = 0x1AA6_B381; // CS_JOAAT("_dating")
 /// Unique app ID for Pester's home screen tile (`CI_JOAAT("PESTER") = 0xD6DF_6B4A`), disjoint from
 /// Fappages (`0x8E8B_4A97`) and all stock home screen apps.
 pub const PESTER_APP_ID: u32 = 0xD6DF_6B4A;
+/// Home screen id of the Strangers tile: CI_JOAAT("STRANGERS").
+const STRANGERS_APP_ID: u32 = 0xC36F_58B5;
+const HASH_FIELD_STRANGERS_TILE: u32 = 0xF69B_A673; // CS_JOAAT("_strangersTile")
+/// The mod supplies the Strangers artwork for this unused app icon in memory.
+const TEX_APP_ICON_STRANGERS: u64 = 0x7F76_BAFA_77B6_7264;
+const TXT_STRANGERS_APP_NAME: u32 = 0xBEBE_5402;
+const STRANGER_LABEL_ROW: u32 = 128;
 
 // Cellphone `UIScriptEvent` & transition hashes (verified in `d24831fcada6f813.zmt` & `3e82adb79cb1e9d6.zmt`)
 const EV_TYPE_ITEM_FOCUSED: u32 = 0x9847_50E7;
@@ -1742,6 +1770,7 @@ struct DatingAppData {
 struct PesterRootData {
     home_tile: HomeTileData,
     dating: DatingAppData,
+    strangers_tile: HomeTileData,
 }
 
 // --- Packed `parStructure` member blobs ---
@@ -1825,22 +1854,25 @@ impl DatingAppBlob {
 struct PesterRootBlob {
     blob_flags: u8,
     member_count: u16,
-    rel_offsets: [u16; 2],
+    rel_offsets: [u16; 3],
     m_home_tile: ParMemberStructData,
     m_dating: ParMemberStructData,
+    m_strangers_tile: ParMemberStructData,
 }
 
 impl PesterRootBlob {
     const fn new() -> Self {
         Self {
             blob_flags: 0,
-            member_count: 2,
+            member_count: 3,
             rel_offsets: [
                 core::mem::offset_of!(Self, m_home_tile) as u16,
                 core::mem::offset_of!(Self, m_dating) as u16,
+                core::mem::offset_of!(Self, m_strangers_tile) as u16,
             ],
             m_home_tile: ParMemberStructData::new_embedded(HASH_FIELD_PESTER_TILE),
             m_dating: ParMemberStructData::new_embedded(HASH_FIELD_DATING),
+            m_strangers_tile: ParMemberStructData::new_embedded(HASH_FIELD_STRANGERS_TILE),
         }
     }
 }
@@ -1877,6 +1909,14 @@ static ROOT_DATA: SyncCell<PesterRootData> = SyncCell::new(PesterRootData {
         profile_tiled_tex_id: PHOTO_VALERIA,
         front_profile_tiled_tex_id: PHOTO_VALERIA,
         rear_profile_tiled_tex_id: TEX_CONTACT_JASON,
+    },
+    strangers_tile: HomeTileData {
+        cellphone_app_id: STRANGERS_APP_ID,
+        is_app_enabled: 1,
+        app_tiled_tex_id: TEX_APP_ICON_STRANGERS,
+        notification_visible: 0,
+        trigger_pulse_anim: 0,
+        _pad: [0; 6],
     },
 });
 
@@ -1917,7 +1957,7 @@ static DATING_APP_STATIC: SyncCell<ParStructureStaticData<8>> = SyncCell::new(Pa
     ],
 });
 
-static ROOT_STATIC: SyncCell<ParStructureStaticData<2>> = SyncCell::new(ParStructureStaticData {
+static ROOT_STATIC: SyncCell<ParStructureStaticData<3>> = SyncCell::new(ParStructureStaticData {
     par_struct: 0,
     blob_ptr: 0,
     struct_name_hash: HASH_ROOT_PESTER,
@@ -1926,6 +1966,7 @@ static ROOT_STATIC: SyncCell<ParStructureStaticData<2>> = SyncCell::new(ParStruc
     member_offsets: [
         core::mem::offset_of!(PesterRootData, home_tile) as u32,
         core::mem::offset_of!(PesterRootData, dating) as u32,
+        core::mem::offset_of!(PesterRootData, strangers_tile) as u32,
     ],
 });
 
@@ -1982,6 +2023,37 @@ pub fn active_match_prompt_label() -> Option<String> {
     Some(format!("Message {} on WhatUp!", p.display_name))
 }
 
+pub fn is_strangers_deck_open() -> bool {
+    crate::strangers::enabled() && !is_lucia_mode() && STRANGERS_MODE.load(Ordering::Acquire)
+        && VIEW_STATE.load(Ordering::Acquire) == PesterView::Swiping as u8
+        && is_cellphone_active()
+}
+
+/// Y / Delete on a stranger's card: the first press asks, the second one removes her.
+pub fn on_remove_pressed(now_ms: u64) {
+    let list = active_profiles();
+    let idx = ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize;
+    if list[idx].model_key == 0 {
+        return;
+    }
+    // Second press within 4 s on the same card removes her; then it starts over, so one
+    // confirmation never removes more than one person.
+    let armed = REMOVE_ARMED_MS.swap(now_ms, Ordering::AcqRel);
+    let armed_card = REMOVE_ARMED_CARD.swap(idx, Ordering::AcqRel);
+    if armed == 0 || now_ms.saturating_sub(armed) > 4_000 || armed_card != idx || now_ms.saturating_sub(armed) < 250 {
+        if armed != 0 && now_ms.saturating_sub(armed) < 250 && armed_card == idx {
+            REMOVE_ARMED_MS.store(armed, Ordering::Release); // key repeat: ignore
+            return;
+        }
+        let text = format!("Press it again to remove {}.", list[idx].display_name);
+        crate::undress::request_toast("STRANGERS", &text, 3.5);
+        return;
+    }
+    REMOVE_ARMED_MS.store(0, Ordering::Release);
+    crate::strangers::forget(list[idx].portrait_tex_id);
+    load_profile_into_card(idx.min(active_profiles().len() - 1));
+}
+
 /// Runs safely on the game's script thread under `RVA_NATIVES_LOCK` (`undress.rs::hook_unlock`) to
 /// show/hide the native `"Message <Name> on WhatUp!"` `CUiPrompt` on `SCRN_App_Dating_Match`.
 pub fn pump_prompt_script_thread_locked() {
@@ -2020,27 +2092,33 @@ pub fn step_match_message_input(now_ms: u64, any_held: bool, any_pressed: bool, 
 
 fn sync_roster_for_protagonist(is_lucia: bool) {
     LUCIA_MODE.store(is_lucia, Ordering::Release);
+    STRANGERS_MODE.store(false, Ordering::Release);
     ACTIVE_PROFILE_IDX.store(0, Ordering::Release);
-    let list = if is_lucia { &PESTER_MALE_PROFILES[..] } else { &PESTER_PROFILES[..] };
+    register_profile_labels(if is_lucia { &PESTER_MALE_PROFILES[..] } else { &PESTER_PROFILES[..] });
+    load_profile_into_card(0);
+}
+
+pub fn register_profile_labels(list: &[PesterProfile]) {
     for (i, p) in list.iter().enumerate() {
-        let idx = i as u32;
+        let idx = p.label_row(i);
         bbc_mods::pause_entries::set_label(TXT_PESTER_NAME_BASE + idx, Some(p.display_name_cstr));
         bbc_mods::pause_entries::set_label(TXT_PESTER_CARD_NAME_BASE + idx, Some(p.card_name_cstr));
         bbc_mods::pause_entries::set_label(TXT_PESTER_OCC_BASE + idx, Some(p.occupation_cstr));
         bbc_mods::pause_entries::set_label(TXT_PESTER_BIO_BASE + idx, Some(p.bio_cstr));
         bbc_mods::pause_entries::set_label(TXT_PESTER_MATCHED_BASE + idx, Some(p.matched_cstr));
     }
-    load_profile_into_card(0);
 }
 
 /// Registers all static Pester profile labels via `bbc_mods::pause_entries`.
 pub fn register_labels() {
     bbc_mods::pause_entries::set_label(TXT_PESTER_APP_NAME, Some(c"Pester"));
+    bbc_mods::pause_entries::set_label(TXT_STRANGERS_APP_NAME, Some(c"Strangers"));
     bbc_mods::pause_entries::set_label(TXT_PESTER_BACK, Some(c"Back"));
     sync_roster_for_protagonist(is_lucia_mode());
 }
 
 fn close_pester_state() {
+    REMOVE_ARMED_MS.store(0, Ordering::Release);
     let was_open = VIEW_STATE.swap(PesterView::Closed as u8, Ordering::AcqRel) != PesterView::Closed as u8;
     PENDING_CARD_NOTIFY.store(false, Ordering::Release);
     PENDING_MATCH_NOTIFY.store(false, Ordering::Release);
@@ -2171,6 +2249,7 @@ pub fn ensure_registered_ui_thread() -> bool {
         let rb = ROOT_BLOB.get();
         core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_home_tile.structure_ptr), tile_ps as u64);
         core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_dating.structure_ptr), dating_ps as u64);
+        core::ptr::write_unaligned(core::ptr::addr_of_mut!((*rb).m_strangers_tile.structure_ptr), tile_ps as u64);
 
         let Some(root_ps) = register_par_structure(b, ROOT_STATIC.get(), rb as *mut u8, rw_attr_ptr) else {
             REGISTERING.store(false, Ordering::Release);
@@ -2226,12 +2305,19 @@ pub unsafe fn inject_homescreen_tile(b: usize, creator: usize, container: usize)
     if !should_expose_pester() || !ensure_registered_ui_thread() {
         return;
     }
+    unsafe { inject_tile(b, creator, container, HASH_FIELD_PESTER_TILE) };
+    if !is_lucia_mode() && crate::strangers::enabled() {
+        unsafe { inject_tile(b, creator, container, HASH_FIELD_STRANGERS_TILE) };
+    }
+}
+
+unsafe fn inject_tile(b: usize, creator: usize, container: usize, field: u32) {
     let count_before = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
     let mut ctx = PathDataContext {
         vtable: b + RVA_UI_PATH_DATA_CONTEXT_VTABLE,
         refcount: 1,
         _pad: 0,
-        path: UiDataModelPathBuf::pair(HASH_ROOT_PESTER, HASH_FIELD_PESTER_TILE),
+        path: UiDataModelPathBuf::pair(HASH_ROOT_PESTER, field),
     };
     ctx.path.fix_span_ptr();
     let desc = UiItemDesc {
@@ -2246,7 +2332,7 @@ pub unsafe fn inject_homescreen_tile(b: usize, creator: usize, container: usize)
         unsafe { core::mem::transmute(b + RVA_UI_ITEM_CREATOR_CREATE_ITEM) };
     unsafe { create_item(creator, container, &desc, count_before) };
     let count_after = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
-    tracing::info!("intimacy/pester: injected native Pester home screen tile (count {count_before} -> {count_after})");
+    tracing::info!("intimacy/pester: injected native home screen tile {field:#010x} (count {count_before} -> {count_after})");
 }
 
 #[inline]
@@ -2315,18 +2401,25 @@ fn load_profile_into_card(idx: usize) {
     let idx = idx % list.len();
     let p = &list[idx];
     let rear_tex = if is_lucia_mode() { TEX_CONTACT_LUCIA } else { TEX_CONTACT_JASON };
+    if let Some(slot) = crate::strangers::slot_of_tex(p.portrait_tex_id) {
+        if let Some(detail) = crate::strangers::details(slot) {
+            bbc_mods::pause_entries::set_dynamic_label(TXT_PESTER_BIO_BASE + p.label_row(idx), Some(&detail));
+        }
+    }
     ACTIVE_PROFILE_IDX.store(idx as i32, Ordering::Release);
     unsafe {
         let root = &mut *ROOT_DATA.get();
         root.dating.back_prompt_text_label = TXT_PESTER_BACK;
-        root.dating.profile_name_text = TXT_PESTER_CARD_NAME_BASE + idx as u32;
-        root.dating.occupation_text = TXT_PESTER_OCC_BASE + idx as u32;
-        root.dating.bio_text = TXT_PESTER_BIO_BASE + idx as u32;
-        root.dating.matched_text = TXT_PESTER_MATCHED_BASE + idx as u32;
+        let row = p.label_row(idx);
+        root.dating.profile_name_text = TXT_PESTER_CARD_NAME_BASE + row;
+        root.dating.occupation_text = TXT_PESTER_OCC_BASE + row;
+        root.dating.bio_text = TXT_PESTER_BIO_BASE + row;
+        root.dating.matched_text = TXT_PESTER_MATCHED_BASE + row;
         root.dating.profile_tiled_tex_id = p.portrait_tex_id;
         root.dating.front_profile_tiled_tex_id = p.portrait_tex_id;
         root.dating.rear_profile_tiled_tex_id = rear_tex;
     }
+    REMOVE_ARMED_MS.store(0, Ordering::Release);
     PENDING_CARD_NOTIFY.store(true, Ordering::Release);
 }
 
@@ -2351,6 +2444,17 @@ enum SwipeAction {
     Like,
     Dislike,
     Exit,
+}
+
+#[inline]
+pub fn is_own_app(app_id: u32) -> bool {
+    app_id == PESTER_APP_ID || (app_id == STRANGERS_APP_ID && !is_lucia_mode() && crate::strangers::enabled())
+}
+
+/// Pester goes down its list; Strangers goes from the newest person back to the oldest.
+fn next_card(cur: usize, len: usize) -> usize {
+    let step = if STRANGERS_MODE.load(Ordering::Acquire) { len - 1 } else { 1 };
+    (cur + step) % len
 }
 
 /// Pure classifier for `app_dating_main` (`PesterView::Swiping`) events (unit-tested offline).
@@ -2379,10 +2483,16 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
     // 1. Home screen focus & launch for our Pester tile (`PESTER_APP_ID`)
     if view == PesterView::Closed as u8 {
         if event_hash == EV_TYPE_ITEM_FOCUSED {
-            if hash_param == PESTER_APP_ID {
+            if is_own_app(hash_param) {
+                let strangers = hash_param == STRANGERS_APP_ID;
                 crate::fappages::clear_tile_focus();
+                STRANGERS_TILE_FOCUSED.store(strangers, Ordering::Release);
                 TILE_FOCUSED.store(true, Ordering::Release);
-                crate::fappages::set_custom_home_banner(Some(TXT_PESTER_APP_NAME));
+                crate::fappages::set_custom_home_banner(Some(if strangers {
+                    TXT_STRANGERS_APP_NAME
+                } else {
+                    TXT_PESTER_APP_NAME
+                }));
                 tracing::info!("intimacy/pester: home screen tile focused (Pester) -> refreshing native app name banner");
                 return true;
             } else if TILE_FOCUSED.swap(false, Ordering::AcqRel) {
@@ -2397,13 +2507,26 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
             || hash_param == EV_LAUNCH_FOCUSED_CS
             || event_hash == EV_LAUNCH_FOCUSED_CI
             || event_hash == EV_LAUNCH_FOCUSED_CS;
-        let is_direct_click = event_hash == EV_TYPE_ITEM_SELECTED && hash_param == PESTER_APP_ID;
+        let is_direct_click = event_hash == EV_TYPE_ITEM_SELECTED && is_own_app(hash_param);
         if (is_launch && TILE_FOCUSED.load(Ordering::Acquire)) || is_direct_click {
             if ensure_registered_ui_thread() {
                 TILE_FOCUSED.store(false, Ordering::Release);
                 crate::fappages::set_custom_home_banner(None);
+                let strangers = !is_lucia_mode()
+                    && if is_direct_click {
+                        hash_param == STRANGERS_APP_ID
+                    } else {
+                        STRANGERS_TILE_FOCUSED.load(Ordering::Acquire)
+                    };
+                let switched = STRANGERS_MODE.swap(strangers, Ordering::AcqRel) != strangers;
                 let list = active_profiles();
-                let cur = ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize;
+                let cur = if strangers {
+                    list.len() - 1 // newest first
+                } else if switched {
+                    0
+                } else {
+                    ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize
+                };
                 load_profile_into_card(cur);
                 VIEW_STATE.store(PesterView::Swiping as u8, Ordering::Release);
                 let ok = request_cellphone_transition(TRANS_TO_APP_DATING);
@@ -2423,7 +2546,7 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
         let cur = ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize;
         match classify_swipe_event(event_hash, hash_param) {
             SwipeAction::Dislike => {
-                let next = (cur + 1) % list.len();
+                let next = next_card(cur, list.len());
                 load_profile_into_card(next);
                 tracing::info!(
                     "intimacy/pester: DISLIKE '{}' -> showing profile #{next} '{}'",
@@ -2436,6 +2559,9 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
                 let now = crate::now_ms();
                 if now.saturating_sub(SWIPE_RETURNED_AT_MS.load(Ordering::Acquire)) < 250 {
                     return true;
+                }
+                if list[cur].model_key == 0 {
+                    return true; // "nobody yet" card
                 }
                 load_profile_into_card(cur);
                 PENDING_MATCH_NOTIFY.store(true, Ordering::Release);
@@ -2473,7 +2599,7 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
             SWIPE_RETURNED_AT_MS.store(crate::now_ms(), Ordering::Release);
             let list = active_profiles();
             let cur = ACTIVE_PROFILE_IDX.load(Ordering::Acquire).clamp(0, (list.len() - 1) as i32) as usize;
-            let next = (cur + 1) % list.len();
+            let next = next_card(cur, list.len());
             load_profile_into_card(next);
             VIEW_STATE.store(PesterView::Swiping as u8, Ordering::Release);
             // Verified in `d24831fcada6f813.zmt`: `app_dating_match`'s LinkMap maps `to_dating_app_match` -> `^` (`app_dating_main`).
@@ -2599,6 +2725,8 @@ mod tests {
         assert_eq!(HASH_FIELD_PESTER_TILE, joaat_cs("_pesterTile"));
         assert_eq!(HASH_FIELD_DATING, joaat_cs("_dating"));
         assert_eq!(PESTER_APP_ID, joaat_ci("PESTER"));
+        assert_eq!(STRANGERS_APP_ID, joaat_ci("STRANGERS"));
+        assert_eq!(HASH_FIELD_STRANGERS_TILE, joaat_cs("_strangersTile"));
         assert_eq!(TRANS_TO_APP_DATING, joaat_ci("to_app_dating"));
         assert_eq!(TRANS_TO_DATING_APP_MATCH, joaat_ci("to_dating_app_match"));
         assert_eq!(TRANS_EXIT_APP, joaat_ci("exit_app"));

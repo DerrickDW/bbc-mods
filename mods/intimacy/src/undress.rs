@@ -858,6 +858,28 @@ pub fn worn_pieces(ped: usize) -> Vec<Piece> {
     out
 }
 
+/// Variant as clothing requests want it (`0` means the base variant).
+pub fn wear_variant(variant: u32) -> u32 {
+    if variant == 0 { BASE_VARIANT } else { variant }
+}
+
+/// True while a scene is changing this ped's clothes.
+pub fn is_outfit_in_use(ped: usize) -> bool {
+    STATE.lock().is_ok_and(|st| {
+        st.saved.iter().any(|(p, _)| *p == ped)
+            || st.added_nude.iter().any(|(p, _)| *p == ped)
+            || st.targets.iter().any(|t| t.ped == ped)
+    })
+}
+
+/// Called under the natives lock immediately after validating the companion handle.
+/// The contact job owns retries so each attempt can revalidate the entity.
+pub unsafe fn apply_contact_outfit_locked(ped: usize, off: &[Piece], on: &[Piece]) -> Result<(), u8> {
+    let mut steps: Vec<(u32, u32, bool)> = off.iter().map(|p| (p.item, p.variant, false)).collect();
+    steps.extend(on.iter().map(|p| (p.item, wear_variant(p.variant), true)));
+    unsafe { put_pieces_atomic_locked(ped, &steps) }
+}
+
 fn piece_should_strip_for(p: Piece, level: StripLevel, is_mandy: bool) -> bool {
     match level {
         StripLevel::None => false,
@@ -2738,6 +2760,7 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
         let escort_work = crate::escort::has_script_work();
         let flirt_work = crate::flirt::has_script_work();
         let strip_club_work = crate::strip_club::has_script_work();
+        let strangers_work = crate::strangers::has_script_work();
         if undress_work
             || bootycall_work
             || fappages_prompt_work
@@ -2745,6 +2768,7 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
             || escort_work
             || flirt_work
             || strip_club_work
+            || strangers_work
         {
             let entered = IN_HOOK.with(|f| {
                 if f.get() {
@@ -2775,6 +2799,9 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
                 }
                 if strip_club_work {
                     unsafe { crate::strip_club::pump_script_thread_locked(crate::now_ms()) };
+                }
+                if strangers_work {
+                    crate::strangers::pump_script_thread_locked(crate::now_ms());
                 }
                 IN_HOOK.with(|f| f.set(false));
             }

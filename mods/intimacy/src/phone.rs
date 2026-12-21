@@ -396,6 +396,10 @@ const RAW_ESCORT_RESP_AGAIN: &CStr = c"Book again / head over?";
 const RAW_PESTER_JASON_MSG: &CStr = c"Hey! Saw we matched on Pester — let's link up!";
 const RAW_PESTER_RESP_AGAIN: &CStr = c"Still down to hang out?";
 const PESTER_CHAT_OFFSET: i32 = 1000;
+// Keep the contact identity through the typing delay even after the phone closes
+// or the player switches from Strangers back to Pester.
+const STRANGERS_CHAT_OFFSET: i32 = 1500;
+const RAW_STRANGERS_JASON_MSG: &CStr = c"Hey, good meeting you! Want to hang out again?";
 const STORY_MALE_CHAT_OFFSET: i32 = 2000;
 const JASON_LUCIA_CHAT_IDX: i32 = 3000;
 
@@ -496,21 +500,26 @@ fn active_partner_info(slot_idx: i32) -> Option<ActivePartnerInfo> {
             companion_spec: crate::fappages::active_ad_to_companion_spec(idx),
         });
     }
-    let pester_list = crate::pester::active_profiles();
-    if slot_idx >= PESTER_CHAT_OFFSET && ((slot_idx - PESTER_CHAT_OFFSET) as usize) < pester_list.len() {
-        let idx = (slot_idx - PESTER_CHAT_OFFSET) as usize;
-        let p = &pester_list[idx];
+    if (PESTER_CHAT_OFFSET..STORY_MALE_CHAT_OFFSET).contains(&slot_idx) {
+        let stranger = slot_idx >= STRANGERS_CHAT_OFFSET;
+        let (p, idx) = if stranger {
+            let slot = (slot_idx - STRANGERS_CHAT_OFFSET) as usize;
+            (crate::strangers::chat_profile(&crate::strangers::roster(), slot)?, slot)
+        } else {
+            let idx = (slot_idx - PESTER_CHAT_OFFSET) as usize;
+            (*crate::pester::standard_profiles().get(idx)?, idx)
+        };
         return Some(ActivePartnerInfo {
             display_name: p.display_name,
             name_label_hash: p.name_label_hash(idx),
             portrait_tex_id: p.portrait_tex_id,
             chat_opening_cstr: p.chat_opening_cstr,
             chat_resp_cstr: p.chat_resp_cstr,
-            chat_jason_cstr: RAW_PESTER_JASON_MSG,
+            chat_jason_cstr: if stranger { RAW_STRANGERS_JASON_MSG } else { RAW_PESTER_JASON_MSG },
             chat_reply_crib_cstr: p.chat_reply_crib_cstr,
             chat_reply_spot_cstr: p.chat_reply_spot_cstr,
             chat_resp_again_cstr: RAW_PESTER_RESP_AGAIN,
-            companion_spec: crate::pester::active_profile_to_companion_spec(idx),
+            companion_spec: if stranger { p.to_companion_spec(idx) } else { crate::pester::active_profile_to_companion_spec(idx) },
         });
     }
     None
@@ -654,8 +663,11 @@ fn is_escort_chat_active() -> bool {
         should_expose_jason_lucia()
     } else if idx >= STORY_MALE_CHAT_OFFSET {
         ((idx - STORY_MALE_CHAT_OFFSET) as usize) < STORY_MALE_COUNT && should_expose_lucia_contacts()
+    } else if idx >= STRANGERS_CHAT_OFFSET {
+        crate::strangers::enabled() && crate::pester::should_expose_pester()
+            && !crate::pester::is_lucia_mode() && active_partner_info(idx).is_some()
     } else if idx >= PESTER_CHAT_OFFSET {
-        ((idx - PESTER_CHAT_OFFSET) as usize) < crate::pester::active_profiles().len()
+        ((idx - PESTER_CHAT_OFFSET) as usize) < crate::pester::standard_profiles().len()
             && crate::pester::should_expose_pester()
     } else if idx >= 0 {
         (idx as usize) < crate::fappages::AD_COUNT && crate::fappages::should_expose_fappages()
@@ -836,6 +848,8 @@ pub fn open_pester_match_chat(profile_idx: usize) {
     let list = crate::pester::active_profiles();
     let idx = profile_idx.min(list.len() - 1);
     let p = &list[idx];
+    if p.model_key == 0 { return; }
+    let slot = crate::strangers::slot_of_tex(p.portrait_tex_id);
     let name_hash = p.name_label_hash(idx);
     let near_crib = local_player_ped()
         .and_then(crate::rva::entity_world_pos)
@@ -844,11 +858,12 @@ pub fn open_pester_match_chat(profile_idx: usize) {
 
     bbc_mods::pause_entries::set_label(TXT_ESCORT_OPENING, Some(p.chat_opening_cstr));
     bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP, Some(p.chat_resp_cstr));
-    bbc_mods::pause_entries::set_label(TXT_ESCORT_JASON_MSG, Some(RAW_PESTER_JASON_MSG));
+    bbc_mods::pause_entries::set_label(TXT_ESCORT_JASON_MSG, Some(if slot.is_some() { RAW_STRANGERS_JASON_MSG } else { RAW_PESTER_JASON_MSG }));
     bbc_mods::pause_entries::set_label(TXT_ESCORT_REPLY, Some(reply_cstr));
     bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP_AGAIN, Some(RAW_PESTER_RESP_AGAIN));
 
-    ACTIVE_ESCORT_IDX.store(PESTER_CHAT_OFFSET + idx as i32, Ordering::Release);
+    let chat = slot.map_or(PESTER_CHAT_OFFSET + idx as i32, |s| STRANGERS_CHAT_OFFSET + s as i32);
+    ACTIVE_ESCORT_IDX.store(chat, Ordering::Release);
     CHAT_STATE.store(ChatState::ReadyToInvite as u8, Ordering::Release);
     TYPING_DONE_AT_MS.store(0, Ordering::Release);
     ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
@@ -3403,7 +3418,15 @@ pub fn tick() {
             } else {
                 ACTIVE_ESCORT_IDX.load(Ordering::Acquire)
             };
-            if let Some(partner) = active_partner_info(escort_idx) {
+            // Resolve once. A disappearing card must never fall through to Mandy's invite.
+            let partner = active_partner_info(escort_idx);
+            if (STRANGERS_CHAT_OFFSET..STORY_MALE_CHAT_OFFSET).contains(&escort_idx)
+                && (!crate::strangers::enabled() || crate::pester::is_lucia_mode() || partner.is_none())
+            {
+                CHAT_STATE.store(ChatState::ReadyToInvite as u8, Ordering::Release);
+                return;
+            }
+            if let Some(partner) = partner {
                 if let Ok(mut slot) = PENDING_COMPANION_INVITE.lock() {
                     *slot = Some(partner.companion_spec);
                 }

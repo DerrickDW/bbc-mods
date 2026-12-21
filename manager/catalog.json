@@ -315,6 +315,13 @@
           "default_on": true
         },
         {
+          "key": "intimacy.strangers",
+          "label": "Strangers (Jason's Phone)",
+          "help": "Save contacts after Jason flirts. Takes one portrait from the game window only. Stored on this PC. Turn off to hide the app and stop saving.",
+          "needs": "intimacy.enabled",
+          "default_on": false
+        },
+        {
           "key": "intimacy.auto_undress",
           "label": "Auto Undress Actors (Mandy Skin-Tone Body)",
           "help": "Automatically strips actors for scenes, equips Mandy's skin-tone-matched vagina & nipples, and restores original outfits on exit.",
