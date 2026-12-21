@@ -84,7 +84,8 @@ jobs:
       - name: Test & build VI CBBE plugin & Preset Installer (vi_body.dll + VI-Body-Preset-Installer.exe)
         shell: pwsh
         run: |
-          cargo test --manifest-path mods/vi-body/Cargo.toml -p body-core -p preset-installer
+          cargo test --manifest-path mods/vi-body/Cargo.toml -p body-core -p preset-installer -p vi-body
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --release --manifest-path mods/vi-body/Cargo.toml -p vi-body -p preset-installer
 
       - name: Test & build Mandy Skin/Areola Texture Patcher (Mandy-Areola-Patcher.exe)
