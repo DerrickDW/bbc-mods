@@ -871,7 +871,7 @@ pub extern "system" fn hook_scr_update_all(ins_count: u32) {
                 "intimacy: paused full mission engine (sm_Threads active={active}, active_convs={active_convs}, froze block vehs={frozen_vehs} npcs={frozen_npcs})"
             );
         }
-        crate::undress::pump_under_natives_lock();
+        crate::script_update::pump();
         crate::audio::tick_on_main_thread(crate::now_ms());
         return;
     }
@@ -916,7 +916,7 @@ pub extern "system" fn hook_scr_update_all(ins_count: u32) {
         //    CConversationDirector, audio, or scrThread tick again!
         let (unfroze_vehs, unfroze_npcs) = unfreeze_mandy_block_entities();
         crate::audio::tick_on_main_thread(crate::now_ms());
-        crate::undress::pump_under_natives_lock();
+        crate::script_update::pump();
         clear_all_frozen_task_peds();
         crate::undress::clear_all_locked_pos_peds();
         WAS_PAUSED.store(false, Ordering::Release);
@@ -933,11 +933,7 @@ pub extern "system" fn hook_scr_update_all(ins_count: u32) {
         orig(ins_count);
     }
 
-    // Always drain pending clothing restoration, toasts, and safe `tid == 0` dance task/transform
-    // operations at the main-thread `scrThread::UpdateAll` barrier (zero parallel ped-task workers).
-    if crate::undress::has_work() || crate::escort::has_tid0_work() || crate::flirt::has_script_work() {
-        crate::undress::pump_under_natives_lock();
-    }
+    crate::script_update::pump();
     if crate::audio::has_work() {
         crate::audio::tick_on_main_thread(crate::now_ms());
     }

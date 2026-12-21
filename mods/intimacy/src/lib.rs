@@ -30,7 +30,7 @@ mod face;
 mod fappages;
 mod female_skin_table;
 mod flirt;
-mod flirt_focus;
+mod focus;
 mod furniture;
 mod furniture_catalog;
 mod gamepad;
@@ -46,6 +46,7 @@ mod pester;
 mod phone;
 mod prompt;
 mod rva;
+mod script_update;
 mod skeleton;
 mod strangers;
 mod strangers_frame;
@@ -1497,6 +1498,7 @@ fn tick_frame() {
     let dt = if prev == 0 { 0.016 } else { ((now.saturating_sub(prev)) as f32 / 1000.0).clamp(0.001, 0.1) };
 
     if !ENABLED.load(Ordering::Relaxed) {
+        focus::clear();
         stop_scene("mod disabled");
         bootycall::request_abort();
         escort::request_abort("mod disabled");
@@ -1603,6 +1605,7 @@ fn tick_frame() {
         LAST_KB_KEY_MS.load(Ordering::Relaxed),
     );
     pad.poll(suppress_iopad, foreground);
+    focus::poll(foreground && !game_paused && !active, &pad, &keys);
 
     let pad_any = pad.any_input_active();
     if kb_any || mouse_active {
@@ -1762,7 +1765,6 @@ fn tick_frame() {
     };
     strip_club::tick_frame(foreground, game_paused, active, vip_input);
     escort::tick_frame(true, game_paused, active, kb_twerk_toggle || pad_twerk_toggle);
-    flirt_focus::poll(foreground && !game_paused && !active, pad.held(gamepad::BTN_LT), &keys);
     flirt::tick_frame(foreground, game_paused, active);
 
     if !active {
@@ -2462,6 +2464,7 @@ fn register_switches() {
         set: |on| {
             ENABLED.store(on, Ordering::Relaxed);
             if !on {
+                focus::clear();
                 stop_scene("switch off");
                 bootycall::request_abort();
                 escort::request_abort("switch off");
@@ -3463,7 +3466,7 @@ pub fn install(base: usize) {
         ),
     }
 
-    flirt_focus::init(base);
+    focus::init(base);
     native_ui::register_labels();
     phone::register_labels();
     fappages::register_labels();

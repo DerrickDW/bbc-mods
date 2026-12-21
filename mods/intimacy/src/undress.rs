@@ -2525,26 +2525,8 @@ pub(crate) fn with_natives_lock(f: impl FnOnce()) {
     IN_HOOK.with(|flag| flag.set(false));
 }
 
-/// Run at scrThread::UpdateAll while parallel ped task workers are idle.
-pub(crate) fn pump_under_natives_lock() {
-    let undress_work = HAS_WORK.load(Ordering::Acquire);
-    let escort_t0 = crate::escort::has_tid0_work();
-    let flirt_work = crate::flirt::has_script_work();
-    if !undress_work && !escort_t0 && !flirt_work {
-        return;
-    }
-    with_natives_lock(|| {
-        let now = crate::now_ms();
-        if undress_work {
-            pump_one_locked(now, true);
-        }
-        if escort_t0 || crate::escort::has_tid0_work() {
-            unsafe { crate::escort::pump_tid0_locked(now) };
-        }
-        if flirt_work {
-            unsafe { crate::flirt::pump_script_thread_locked(now) };
-        }
-    });
+pub(crate) fn pump_tid0_locked(now_ms: u64) {
+    pump_one_locked(now_ms, true);
 }
 
 /// Detour of the every-frame main-thread streaming-safe tick (`0x140C4CE10`, same frame site

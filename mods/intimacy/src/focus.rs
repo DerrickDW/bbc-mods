@@ -1,4 +1,7 @@
-//! Native social focus, resolved on the script thread before the camera finishes turning.
+//! Native NPC focus. The camera hook publishes input only. Script consumers receive a
+//! borrowed target for one update, or None on release, lost focus or an invalid handle.
+//! Add consumers to FOCUS_HOOKS in script_update.rs. Request updates while interested,
+//! including any ticks needed to clear UI after input ends. Keep only handles across ticks.
 use crate::rva;
 use std::sync::{
     OnceLock,
@@ -54,9 +57,7 @@ fn runner_dir() -> std::io::Result<std::path::PathBuf> {
 pub(super) fn init(base: usize) {
     for &(offset, bytes) in FOCUS_SIGNATURES {
         if !rva::check_bytes(base + offset, bytes) {
-            tracing::warn!(
-                "intimacy/flirt: unsupported focus layout at {offset:x}, disabling prompt"
-            );
+            tracing::warn!("intimacy/focus: unsupported layout at {offset:x}, disabling NPC focus");
             return;
         }
     }
@@ -67,12 +68,16 @@ pub(super) fn init(base: usize) {
     let _ = AIM_KEYS.set(aim_keys(&ini));
 }
 
-pub(super) fn poll(active: bool, lt: bool, keys: &crate::KeyLatch) {
+pub(super) fn clear() {
+    HELD.store(false, Ordering::Release);
+}
+
+pub(super) fn poll(active: bool, pad: &crate::gamepad::PadState, keys: &crate::KeyLatch) {
     // The emulated pad can be suppressed while a keyboard or mouse button is down.
     let held = active
-        && AIM_KEYS
-            .get()
-            .is_some_and(|aim| lt || aim.iter().any(|&key| keys.held(key)));
+        && AIM_KEYS.get().is_some_and(|aim| {
+            pad.held(crate::gamepad::BTN_LT) || aim.iter().any(|&key| keys.held(key))
+        });
     HELD.store(held, Ordering::Release);
 }
 
@@ -155,16 +160,36 @@ fn resolve_ped(pool: usize, handle: u32) -> Option<usize> {
     (word(ped + rva::ENT_HANDLE_OFF)? == handle).then_some(ped)
 }
 
-pub(super) fn focused_ped(player: usize) -> Option<(usize, u32)> {
-    if !held() {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Target {
+    pub player: usize,
+    pub ped: usize,
+    pub handle: u32,
+}
+
+impl Target {
+    /// Recheck before committing an action after UI polling or another consumer's work.
+    pub fn is_current(&self) -> bool {
+        current_locked().as_ref() == Some(self)
+    }
+}
+
+pub(super) fn current_locked() -> Option<Target> {
+    if !held() || !crate::is_enabled() {
         return None;
     }
+    let player = rva::local_player_ped().filter(|&p| rva::is_ped_live(p))?;
     let base = rva::base();
     let info = player_info(base, rva::entity_handle(player)?)?;
     let handle = selected_handle(info)?;
     let ped = resolve_ped(ptr(base + rva::RVA_PED_POOL)?, handle)?;
-    (ped != player && rva::is_ped_live(ped) && rva::entity_handle(ped) == Some(handle))
-        .then_some((ped, handle))
+    (ped != player && rva::is_ped_live(ped) && rva::entity_handle(ped) == Some(handle)).then_some(
+        Target {
+            player,
+            ped,
+            handle,
+        },
+    )
 }
 
 const FOCUS_SIGNATURES: &[(usize, &[u8])] = &[

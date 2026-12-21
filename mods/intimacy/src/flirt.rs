@@ -28,6 +28,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use crate::audio::{CTX_GENERIC_CURSE_HIGH, CTX_GENERIC_SHOCKED, CTX_GET_LOST, CTX_GREET_FRIENDLY};
+use crate::focus;
 use crate::math::{Vec3, joaat32};
 use crate::native_ui::FlirtApproach;
 use crate::rva::{
@@ -355,16 +356,13 @@ fn in_flirt_range(player: Vec3, target: Vec3) -> bool {
         && (0.3..=FLIRT_MAX_DIST_M).contains(&player.dist_2d(target))
 }
 
-fn focused_candidate(player: usize, cooldowns: &mut CooldownList, now: u64) -> Option<(usize, u32)> {
-    let (ped, handle) = crate::flirt_focus::focused_ped(player)?;
-    if !in_flirt_range(entity_world_pos(player)?, entity_world_pos(ped)?)
-        || is_ped_dead_or_dying(ped) || ped_current_vehicle(ped).is_some()
-        || !is_ped_female_human(ped) || is_lucia_ped(ped) || is_mandy_ped(ped)
-        || cooldowns.is_cooled_down(handle, now) || crate::bootycall::is_dismissing_ped(ped, handle)
-    {
-        return None;
-    }
-    Some((ped, handle))
+fn eligible_target(target: &focus::Target, cooldowns: &mut CooldownList, now: u64) -> bool {
+    let focus::Target { player, ped, handle } = *target;
+    let (Some(from), Some(to)) = (entity_world_pos(player), entity_world_pos(ped)) else { return false };
+    is_jason_ped(player) && in_flirt_range(from, to)
+        && !is_ped_dead_or_dying(ped) && ped_current_vehicle(ped).is_none()
+        && is_ped_female_human(ped) && !is_lucia_ped(ped) && !is_mandy_ped(ped)
+        && !cooldowns.is_cooled_down(handle, now) && !crate::bootycall::is_dismissing_ped(ped, handle)
 }
 
 // ============================================================================
@@ -618,7 +616,7 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
         return;
     }
 
-    st.focus_requested = !crate::native_ui::is_modal_open() && crate::flirt_focus::held();
+    st.focus_requested = !crate::native_ui::is_modal_open() && focus::held();
     HAS_SCRIPT_WORK.store(st.pending_abort || st.focus_requested || st.prompt_handle.is_some(), Ordering::Release);
 }
 
@@ -694,7 +692,7 @@ fn finish_cleanup_locked(st: &mut FlirtState, clear_protection: bool) {
 }
 
 /// Called at the main script update barrier under `RVA_NATIVES_LOCK`.
-pub unsafe fn pump_script_thread_locked(now_ms: u64) {
+pub unsafe fn pump_script_thread_locked(now_ms: u64, focused: Option<&focus::Target>) {
     let Ok(mut st) = STATE.try_lock() else { return };
 
     // Atomically pull any native modal choice directly on the script thread too so a choice
@@ -733,18 +731,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         return;
     }
 
-    // Resolve, poll and commit under the same script barrier. No render-frame ped pointer
-    // or pressed edge can survive a change of focus.
     if st.phase == FlirtPhase::Idle {
-        let focused = (st.focus_requested && !crate::native_ui::is_modal_open())
-            .then(local_player_ped)
-            .flatten()
-            .filter(|&p| is_ped_live(p) && is_jason_ped(p))
-            .and_then(|player| {
-                let (ped, handle) = focused_candidate(player, &mut st.cooldowns, now_ms)?;
-                Some((player, ped, handle))
-            });
-        let Some((player, target, handle)) = focused else {
+        let Some(candidate) = focused.filter(|target| {
+            st.focus_requested && !crate::native_ui::is_modal_open()
+                && eligible_target(target, &mut st.cooldowns, now_ms)
+        }) else {
             if st.prompt_handle.is_some() && !crate::prompt::hide_flirt_prompt() {
                 return;
             }
@@ -752,6 +743,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             HAS_SCRIPT_WORK.store(st.focus_requested, Ordering::Release);
             return;
         };
+        let focus::Target { player, ped: target, handle } = *candidate;
         let changed = st.prompt_handle != Some(handle);
         if changed {
             st.target_club = entity_world_pos(player).and_then(detect_club_context);
@@ -764,7 +756,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             return;
         }
         st.prompt_handle = None;
-        if crate::flirt_focus::focused_ped(player) != Some((target, handle)) {
+        if !candidate.is_current() {
             return;
         }
         st.focus_requested = false;
