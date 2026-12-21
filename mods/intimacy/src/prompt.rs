@@ -1156,59 +1156,71 @@ pub(super) fn set_vip_prompt(label: Option<&str>) -> bool {
     slot.visible == label.is_some()
 }
 
-/// Shows or hides Jason's native Club / Street Flirt `CUiPrompt` (`slot[9]`, bound to `INPUT_CONTEXT_Y`).
-/// Must be called on the script thread under `RVA_NATIVES_LOCK`.
-pub fn set_flirt_prompt(label: Option<&str>) {
+/// Run under the script barrier. A failed try_lock leaves the previous prompt
+/// intact, so the caller retries before accepting any input.
+pub fn hide_flirt_prompt() -> bool {
+    let Ok(mut mgr) = PROMPTS.try_lock() else { return false };
+    if mgr.init_attempted {
+        apply_slot(BASE.load(Ordering::Acquire), &mut mgr.slots[9], None);
+    }
+    true
+}
+
+pub fn update_flirt_prompt(club: Option<&str>, changed: bool) -> Option<bool> {
     let base = BASE.load(Ordering::Acquire);
-    if base == 0 {
-        return;
-    }
-    let Ok(mut mgr) = PROMPTS.try_lock() else {
-        return;
-    };
-    if label.is_none() {
-        if !mgr.init_attempted {
-            return;
-        }
-        apply_slot(base, &mut mgr.slots[9], None);
-        return;
-    }
-    if !ensure_initialized(&mut mgr, base) {
-        return;
+    let mut mgr = PROMPTS.try_lock().ok()?;
+    if base == 0 || !ensure_initialized(&mut mgr, base) {
+        return None;
     }
     let slot = &mut mgr.slots[9];
-    let was_visible = slot.visible;
-    apply_slot(base, slot, label);
-    if !was_visible && slot.visible {
-        tracing::info!("intimacy/flirt: enabled native prompt {label:?}");
+    if changed || !slot.visible {
+        let label = club.map(|name| format!("Flirt ({name})"));
+        apply_slot(base, slot, Some(label.as_deref().unwrap_or("Flirt")));
+        if !slot.visible {
+            return None;
+        }
+        tracing::info!("intimacy/flirt: focused native prompt {:?}", slot.last_text);
     }
+    let pressed = poll_flirt_slot(slot, changed);
+    if pressed {
+        apply_slot(base, slot, None);
+    }
+    Some(pressed)
 }
 
-/// Polls the game's native `CStandardPromptMode` for Jason's Club / Street Flirt prompt (`slot[9]`).
-pub fn poll_flirt_triggered() -> bool {
-    if !READY.load(Ordering::Acquire) {
-        return false;
+fn poll_flirt_slot(slot: &mut PromptSlot, target_changed: bool) -> bool {
+    if target_changed {
+        slot.prev_pressed = false;
+        slot.armed_release = false;
     }
-    let Ok(mut mgr) = PROMPTS.try_lock() else {
-        return false;
-    };
-    poll_slot_triggered(&mut mgr.slots[9], "Flirt", false)
-}
-
-/// Clears trigger latch on Jason's Flirt prompt (`slot[9]`).
-pub fn reset_flirt_latch() {
-    if !READY.load(Ordering::Acquire) {
-        return;
-    }
-    if let Ok(mut mgr) = PROMPTS.try_lock() {
-        mgr.slots[9].prev_pressed = false;
-        mgr.slots[9].armed_release = false;
-    }
+    poll_slot_triggered(slot, "Flirt", false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_focus_requires_a_fresh_press_even_if_the_label_is_unchanged() {
+        let mut mode = [0u8; STD_MODE_PROGRESS_OFF + 4];
+        let mut prompt = [0usize; UIPROMPT_MODE_OFF / 8 + 1];
+        prompt[UIPROMPT_MODE_OFF / 8] = mode.as_mut_ptr() as usize;
+        let mut manager = PromptManager::new();
+        let slot = &mut manager.slots[9];
+        slot.ptr = prompt.as_ptr() as usize;
+        slot.visible = true;
+        assert!(!poll_flirt_slot(slot, true));
+        assert!(slot.armed_release);
+        mode[STD_MODE_PRESSED_BITS_OFF] = 1;
+        assert!(!poll_flirt_slot(slot, true));
+        assert!(!poll_flirt_slot(slot, false));
+        mode[STD_MODE_PRESSED_BITS_OFF] = 0;
+        assert!(!poll_flirt_slot(slot, false));
+        mode[STD_MODE_PRESSED_BITS_OFF] = 1;
+        assert!(poll_flirt_slot(slot, false));
+        assert!(!poll_flirt_slot(slot, false));
+        std::hint::black_box((&mode, &prompt));
+    }
 
     #[test]
     fn prompt_params_is_16_byte_aligned() {

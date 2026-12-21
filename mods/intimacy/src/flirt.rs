@@ -1,7 +1,7 @@
 //! Native in-game Club & Street Flirting ("Rizz") System for Jason.
 //!
 //! 100% native in-game integration (Keyboard+Mouse & Controller):
-//! - Detects nearby live adult female `CPed`s (`is_ped_female_human`) in Vice City clubs
+//! - Uses native interaction focus for live adult female `CPed`s (`is_ped_female_human`) in Vice City clubs
 //!   (`CInteriorProxy` archetype keys for Jack of Hearts, Delights Cabaret, NINE1NINE, The Vault,
 //!   Doigt d'Or / VYB, Malibu Club, SS07 Strip Club, Shore Club & bars) and outdoors on the streets.
 //! - Displays the game's native bottom-right `CUiPrompt` (`"Flirt"` / `"Flirt (Club)"`) via `prompt.rs`.
@@ -28,11 +28,12 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use crate::audio::{CTX_GENERIC_CURSE_HIGH, CTX_GENERIC_SHOCKED, CTX_GET_LOST, CTX_GREET_FRIENDLY};
+use crate::focus;
 use crate::math::{Vec3, joaat32};
 use crate::native_ui::FlirtApproach;
 use crate::rva::{
     DEFAULT_NAVMESH_FINAL_HEADING, clear_ped_tasks_real_locked, does_anim_dict_exist_locked, entity_handle,
-    entity_world_pos, entity_yaw, for_each_live_ped, get_anim_clip_locked, get_interior_at_coords,
+    entity_world_pos, get_anim_clip_locked, get_interior_at_coords,
     has_anim_dict_loaded_locked, interior_proxy_info, is_cellphone_active, is_jason_ped, is_lucia_ped, is_mandy_ped,
     is_on_mission, is_ped_dead_or_dying, is_ped_female_human, is_ped_live, local_player_ped, ped_current_vehicle,
     request_anim_dict_locked, task_scripted_anim_locked, task_turn_ped_to_face_entity_locked,
@@ -214,12 +215,10 @@ const CHAT_INTEREST_GOAL: u8 = 4;
 
 const FLIRT_MAX_DIST_M: f32 = 3.2;
 const FLIRT_MAX_DZ_M: f32 = 1.8;
-const FLIRT_MIN_FACING_DOT: f32 = 0.25;
 const FLIRT_ABORT_DIST_M: f32 = 6.5;
 const REJECT_COOLDOWN_MS: u64 = 180_000; // 3 minutes per rejected ped handle
 const REACTION_ACCEPT_DURATION_MS: u64 = 1_800;
 const REACTION_REJECT_DURATION_MS: u64 = 2_400;
-const SCAN_INTERVAL_MS: u64 = 180;
 
 // ============================================================================
 // Settings & Difficulty Presets (Pause Menu)
@@ -352,30 +351,18 @@ fn roll_0_99(now_ms: u64, handle: u32, salt: u64) -> u32 {
     (x % 100) as u32
 }
 
-/// Pure forward-cone target scorer: returns `Some(score)` (lower = better) iff `target_pos` is
-/// within `FLIRT_MAX_DIST_M`, `FLIRT_MAX_DZ_M`, and Jason's forward facing cone.
-pub fn score_flirt_candidate(player_pos: Vec3, player_yaw: f32, target_pos: Vec3) -> Option<f32> {
-    let dz = (target_pos.z - player_pos.z).abs();
-    if dz > FLIRT_MAX_DZ_M {
-        return None;
-    }
-    let dx = target_pos.x - player_pos.x;
-    let dy = target_pos.y - player_pos.y;
-    let dist_sq = dx * dx + dy * dy;
-    if dist_sq < 0.09 || dist_sq > FLIRT_MAX_DIST_M * FLIRT_MAX_DIST_M {
-        return None;
-    }
-    let dist = dist_sq.sqrt();
-    // the Xbox title / RAGE yaw convention: fwd = (-sin(yaw), cos(yaw))
-    let (sy, cy) = player_yaw.sin_cos();
-    let fx = -sy;
-    let fy = cy;
-    let dot = (dx * fx + dy * fy) / dist;
-    if dot < FLIRT_MIN_FACING_DOT {
-        return None;
-    }
-    // Prefer closest woman directly in front of Jason.
-    Some(dist - dot * 0.65)
+fn in_flirt_range(player: Vec3, target: Vec3) -> bool {
+    (target.z - player.z).abs() <= FLIRT_MAX_DZ_M
+        && (0.3..=FLIRT_MAX_DIST_M).contains(&player.dist_2d(target))
+}
+
+fn eligible_target(target: &focus::Target, cooldowns: &mut CooldownList, now: u64) -> bool {
+    let focus::Target { player, ped, handle } = *target;
+    let (Some(from), Some(to)) = (entity_world_pos(player), entity_world_pos(ped)) else { return false };
+    is_jason_ped(player) && in_flirt_range(from, to)
+        && !is_ped_dead_or_dying(ped) && ped_current_vehicle(ped).is_none()
+        && is_ped_female_human(ped) && !is_lucia_ped(ped) && !is_mandy_ped(ped)
+        && !cooldowns.is_cooled_down(handle, now) && !crate::bootycall::is_dismissing_ped(ped, handle)
 }
 
 // ============================================================================
@@ -510,17 +497,13 @@ impl CooldownList {
 
 struct FlirtState {
     phase: FlirtPhase,
-    candidate_ped: usize,
-    candidate_handle: u32,
-    candidate_club: Option<&'static str>,
+    focus_requested: bool,
+    prompt_handle: Option<u32>,
     target_ped: usize,
     target_handle: u32,
     target_club: Option<&'static str>,
-    prompt_visible: bool,
-    pending_start_flirt: bool,
     pending_approach: Option<FlirtApproach>,
     pending_abort: bool,
-    last_scan_ms: u64,
     roll_counter: u64,
     jason_anim: Option<PendingAnim>,
     target_anim: Option<PendingAnim>,
@@ -532,17 +515,13 @@ impl FlirtState {
     const fn new() -> Self {
         Self {
             phase: FlirtPhase::Idle,
-            candidate_ped: 0,
-            candidate_handle: 0,
-            candidate_club: None,
+            focus_requested: false,
+            prompt_handle: None,
             target_ped: 0,
             target_handle: 0,
             target_club: None,
-            prompt_visible: false,
-            pending_start_flirt: false,
             pending_approach: None,
             pending_abort: false,
-            last_scan_ms: 0,
             roll_counter: 0,
             jason_anim: None,
             target_anim: None,
@@ -556,10 +535,10 @@ static STATE: Mutex<FlirtState> = Mutex::new(FlirtState::new());
 
 pub fn request_abort(reason: &str) {
     if let Ok(mut st) = STATE.lock() {
-        let busy = st.phase != FlirtPhase::Idle || st.prompt_visible || st.pending_start_flirt;
+        let busy = st.phase != FlirtPhase::Idle || st.prompt_handle.is_some() || st.focus_requested;
         if busy {
             st.pending_abort = true;
-            st.pending_start_flirt = false;
+            st.focus_requested = false;
             st.pending_approach = None;
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
             tracing::info!("intimacy/flirt: abort requested ({reason})");
@@ -568,10 +547,8 @@ pub fn request_abort(reason: &str) {
 }
 
 /// Frame-tick entry (called from `lib.rs::tick_frame` on every camera frame).
-/// Scans for nearby eligible women in clubs/streets, polls the native `CUiPrompt`, and consumes
-/// the player's choice from the game's native `ModalDialogFeed`.
+/// Publish focus eligibility without retaining a target across frames.
 pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
-    let now = crate::now_ms();
     if !crate::is_enabled() || !is_enabled() {
         if HAS_SCRIPT_WORK.load(Ordering::Acquire) {
             request_abort("mod or flirt disabled");
@@ -591,18 +568,16 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
         }
     }
 
+    st.focus_requested = false;
     if !foreground || game_paused || scene_active {
-        if st.prompt_visible {
-            st.candidate_ped = 0;
-            st.candidate_handle = 0;
+        if st.prompt_handle.is_some() {
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
         }
-        crate::prompt::reset_flirt_latch();
         return;
     }
 
     let Some(player) = local_player_ped().filter(|&p| is_ped_live(p)) else {
-        if st.phase != FlirtPhase::Idle || st.prompt_visible {
+        if st.phase != FlirtPhase::Idle || st.prompt_handle.is_some() {
             st.pending_abort = true;
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
         }
@@ -620,11 +595,10 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
         && !patron_busy;
 
     if !eligible_now {
-        if st.phase != FlirtPhase::Idle || st.prompt_visible {
+        if st.phase != FlirtPhase::Idle || st.prompt_handle.is_some() {
             st.pending_abort = true;
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
         }
-        crate::prompt::reset_flirt_latch();
         return;
     }
 
@@ -642,62 +616,8 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
         return;
     }
 
-    // Idle: poll native `CUiPrompt` trigger if prompt is visible.
-    if st.prompt_visible && !crate::native_ui::is_modal_open() && crate::prompt::poll_flirt_triggered() {
-        if st.candidate_ped != 0 && is_ped_live(st.candidate_ped) {
-            st.target_ped = st.candidate_ped;
-            st.target_handle = st.candidate_handle;
-            st.target_club = st.candidate_club;
-            st.pending_start_flirt = true;
-            HAS_SCRIPT_WORK.store(true, Ordering::Release);
-            return;
-        }
-    }
-
-    // Throttle live `CPedPool` scan to ~5.5 Hz.
-    if now.saturating_sub(st.last_scan_ms) < SCAN_INTERVAL_MS {
-        return;
-    }
-    st.last_scan_ms = now;
-
-    if crate::native_ui::is_modal_open() {
-        if st.prompt_visible {
-            st.candidate_ped = 0;
-            st.candidate_handle = 0;
-            HAS_SCRIPT_WORK.store(true, Ordering::Release);
-        }
-        return;
-    }
-
-    let Some(ppos) = entity_world_pos(player) else { return };
-    let pyaw = entity_yaw(player);
-    let club = detect_club_context(ppos);
-
-    let mut best: Option<(f32, usize, u32)> = None;
-    for_each_live_ped(player, |ped, tpos, _| {
-        if is_ped_dead_or_dying(ped) || ped_current_vehicle(ped).is_some() {
-            return;
-        }
-        if !is_ped_female_human(ped) || is_lucia_ped(ped) || is_mandy_ped(ped) {
-            return;
-        }
-        let Some(handle) = entity_handle(ped) else { return };
-        if st.cooldowns.is_cooled_down(handle, now) || crate::bootycall::is_dismissing_ped(ped, handle) {
-            return;
-        }
-        let Some(score) = score_flirt_candidate(ppos, pyaw, tpos) else { return };
-        if best.map_or(true, |(bs, _, _)| score < bs) {
-            best = Some((score, ped, handle));
-        }
-    });
-
-    let (new_ped, new_handle) = best.map_or((0, 0), |(_, p, h)| (p, h));
-    if new_ped != st.candidate_ped || new_handle != st.candidate_handle || club != st.candidate_club {
-        st.candidate_ped = new_ped;
-        st.candidate_handle = new_handle;
-        st.candidate_club = club;
-        HAS_SCRIPT_WORK.store(true, Ordering::Release);
-    }
+    st.focus_requested = !crate::native_ui::is_modal_open() && focus::held();
+    HAS_SCRIPT_WORK.store(st.pending_abort || st.focus_requested || st.prompt_handle.is_some(), Ordering::Release);
 }
 
 unsafe fn pump_anim_req_locked(req_opt: &mut Option<PendingAnim>) {
@@ -748,8 +668,8 @@ unsafe fn pump_anim_req_locked(req_opt: &mut Option<PendingAnim>) {
 }
 
 fn finish_cleanup_locked(st: &mut FlirtState, clear_protection: bool) {
-    crate::prompt::set_flirt_prompt(None);
-    st.prompt_visible = false;
+    st.focus_requested = false;
+    st.prompt_handle = None;
     if clear_protection {
         crate::undress::set_protected_companion_ped(0);
     }
@@ -765,15 +685,14 @@ fn finish_cleanup_locked(st: &mut FlirtState, clear_protection: bool) {
     st.target_ped = 0;
     st.target_handle = 0;
     st.target_club = None;
-    st.pending_start_flirt = false;
     st.pending_approach = None;
     st.pending_abort = false;
     st.jason_anim = None;
     st.target_anim = None;
 }
 
-/// Script-thread pump called from `undress::hook_unlock` under `RVA_NATIVES_LOCK`.
-pub unsafe fn pump_script_thread_locked(now_ms: u64) {
+/// Called at the main script update barrier under `RVA_NATIVES_LOCK`.
+pub unsafe fn pump_script_thread_locked(now_ms: u64, focused: Option<&focus::Target>) {
     let Ok(mut st) = STATE.try_lock() else { return };
 
     // Atomically pull any native modal choice directly on the script thread too so a choice
@@ -785,7 +704,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
     }
 
-    let immediate = st.pending_abort || st.pending_start_flirt || st.pending_approach.is_some();
+    let immediate = st.phase == FlirtPhase::Idle || st.pending_abort || st.pending_approach.is_some();
     if !immediate && now_ms.saturating_sub(LAST_PUMP_MS.load(Ordering::Relaxed)) < 80 {
         return;
     }
@@ -793,10 +712,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
     // 0. Abort / disable cleanup
     if st.pending_abort || !crate::is_enabled() || !is_enabled() {
+        if st.prompt_handle.is_some() && !crate::prompt::hide_flirt_prompt() {
+            return;
+        }
         let should_clear_prot = crate::bootycall::active_companion_ped().is_none();
         finish_cleanup_locked(&mut st, should_clear_prot);
-        st.candidate_ped = 0;
-        st.candidate_handle = 0;
         HAS_SCRIPT_WORK.store(false, Ordering::Release);
         return;
     }
@@ -811,25 +731,37 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         return;
     }
 
-    // 1. Start Flirt -> turn face-to-face, protect target ped, open native 3-choice modal
-    if st.pending_start_flirt {
-        st.pending_start_flirt = false;
-        let player = match local_player_ped().filter(|&p| is_ped_live(p)) {
-            Some(p) => p,
-            None => {
-                finish_cleanup_locked(&mut st, true);
-                HAS_SCRIPT_WORK.store(false, Ordering::Release);
+    if st.phase == FlirtPhase::Idle {
+        let Some(candidate) = focused.filter(|target| {
+            st.focus_requested && !crate::native_ui::is_modal_open()
+                && eligible_target(target, &mut st.cooldowns, now_ms)
+        }) else {
+            if st.prompt_handle.is_some() && !crate::prompt::hide_flirt_prompt() {
                 return;
             }
+            st.prompt_handle = None;
+            HAS_SCRIPT_WORK.store(st.focus_requested, Ordering::Release);
+            return;
         };
-        let target = st.target_ped;
-        if !is_ped_live(target) || is_ped_dead_or_dying(target) || entity_handle(target) != Some(st.target_handle) {
-            finish_cleanup_locked(&mut st, true);
-            HAS_SCRIPT_WORK.store(false, Ordering::Release);
+        let focus::Target { player, ped: target, handle } = *candidate;
+        let changed = st.prompt_handle != Some(handle);
+        if changed {
+            st.target_club = entity_world_pos(player).and_then(detect_club_context);
+        }
+        let Some(pressed) = crate::prompt::update_flirt_prompt(st.target_club, changed) else {
+            return;
+        };
+        st.prompt_handle = Some(handle);
+        if !pressed {
             return;
         }
-        crate::prompt::set_flirt_prompt(None);
-        st.prompt_visible = false;
+        st.prompt_handle = None;
+        if !candidate.is_current() {
+            return;
+        }
+        st.focus_requested = false;
+        st.target_ped = target;
+        st.target_handle = handle;
         crate::undress::set_protected_companion_ped(target);
         unsafe {
             clear_ped_tasks_real_locked(target);
@@ -965,22 +897,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
     // 3. Advance active phase
     match st.phase {
-        FlirtPhase::Idle => {
-            if st.candidate_ped != 0 && is_ped_live(st.candidate_ped) {
-                let lbl = match st.candidate_club {
-                    Some(club) => format!("Flirt ({club})"),
-                    None => "Flirt".to_string(),
-                };
-                crate::prompt::set_flirt_prompt(Some(&lbl));
-                st.prompt_visible = true;
-            } else if st.prompt_visible {
-                crate::prompt::set_flirt_prompt(None);
-                st.prompt_visible = false;
-            }
-            if !st.prompt_visible {
-                HAS_SCRIPT_WORK.store(false, Ordering::Release);
-            }
-        }
+        FlirtPhase::Idle => return,
         FlirtPhase::Choosing { started_ms } => {
             // Allow 600 ms grace for `post_modal_dialog_locked` to open before checking external dismiss.
             if now_ms.saturating_sub(started_ms) >= 600
@@ -1139,12 +1056,13 @@ mod tests {
     }
 
     #[test]
-    fn forward_cone_filters_behind_and_distant_peds() {
-        // Yaw = 0 => forward is +Y (0, 1)
+    fn focus_range_is_independent_of_camera_and_player_heading() {
         let p = Vec3::new(0.0, 0.0, 5.0);
-        assert!(score_flirt_candidate(p, 0.0, Vec3::new(0.0, 2.0, 5.0)).is_some());
-        assert!(score_flirt_candidate(p, 0.0, Vec3::new(0.0, -2.0, 5.0)).is_none()); // behind
-        assert!(score_flirt_candidate(p, 0.0, Vec3::new(0.0, 4.5, 5.0)).is_none()); // too far
-        assert!(score_flirt_candidate(p, 0.0, Vec3::new(0.0, 2.0, 8.0)).is_none()); // wrong floor
+        for (x, y) in [(0., 2.), (0., -2.), (2., 0.), (-2., 0.)] {
+            assert!(in_flirt_range(p, Vec3::new(x, y, 5.0)));
+        }
+        assert!(!in_flirt_range(p, Vec3::new(0., 4.5, 5.)));
+        assert!(!in_flirt_range(p, Vec3::new(0., 2., 8.)));
+        assert!(!in_flirt_range(p, Vec3::new(f32::NAN, 1., 5.)));
     }
 }
