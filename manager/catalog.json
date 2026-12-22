@@ -1,5 +1,5 @@
 {
-  "version": "0.7.76",
+  "version": "0.7.77",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -260,7 +260,7 @@
     {
       "id": "vi-body",
       "name": "VI CBBE — Body Studio, OBody NPC Switcher & Naked Wardrobe",
-      "version": "1.5.3",
+      "version": "1.5.4",
       "tag": "BODY",
       "always_on": false,
       "description": "Turn off Jason Body Presets to keep his in-game muscle level while Lucia uses a custom preset. Body Studio groups the controls into nine categories, including Character Swap. Mix compatible faces, hair, and body options with live previews. Includes separate face and body presets, makeup, piercings and grills, tattoos, body details, VI OBody, grooming and accessory persistence, starter presets, and VI-Body-Preset-Installer.exe. Use the Mandy Areola Patch below for the matching Mandy textures. Standalone project at github.com/fxceless/VICBBE.",

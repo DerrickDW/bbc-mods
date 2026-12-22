@@ -1,3 +1,17 @@
+## BBC Mods v0.7.77 + BBC Mod Manager v0.3.77
+
+### Find your BBCVIHook mod folders
+
+Open **Mods → BBCVIHook** in the manager to see where Luau scripts, ViceHook scripts, VISE-style plugins and BBCVIHook SDK plugins go. **Open launcher folder** takes you to the folder containing `mods.ini` for VODKA or LARP. The [folder guide](https://github.com/fxceless/BBCVIHook#where-to-put-your-mods) is available in English and Simplified Chinese in the manager.
+
+### Body Studio v1.5.4
+
+Lucia’s earrings now stay off when you remove them through **Accessories** in the safehouse or car wardrobe. Switching pairs sticks, and browsing without confirming keeps the pair you were wearing. [Confirmed in #109](https://github.com/fxceless/bbc-mods/issues/109#issuecomment-7964980394).
+
+Close the game and choose **Settings → Updates → Check for updates**. Use **Update Manager** for the folder guide and **Update Mods** for the wardrobe fix if the mod pack hasn’t already updated automatically.
+
+---
+
 ## BBC Mods v0.7.76 + BBC Mod Manager v0.3.76
 
 ### BBCVIHook 0.5.9.4
