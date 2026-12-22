@@ -21,9 +21,15 @@ I’ve experienced harassment and racist abuse from some members of the GTA 6 mo
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.73**. Updating the manager app itself is a separate step.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.74**. Updating the manager app itself is a separate step.
 
-## What's new in v0.7.73
+## What's new in v0.7.74
+
+- Lucia can flirt with men on the street and in clubs. Starting a new conversation round no longer makes someone turn back after they walk out of range.
+- Jason’s timed VIP offers recognize English prompts at Delights Cabaret and NINE1NINE. An unfinished hold expires with the offer.
+- Hold **F9** or **LB + Y** for 0.4 seconds to adjust either actor’s outfit. Close the menu and tap the same control to restore both original outfits. See [Individual outfit controls](#individual-outfit-controls).
+
+## Also included from v0.7.73
 
 - Body Studio v1.5.3 fixes [OBody outfit restoration](https://github.com/fxceless/VICBBE/issues/8#issuecomment-7931464778). Mandy keeps her face and regains her original outfit, and ambient NPCs redress after repeated toggles.
 - Jason's Flirt prompt checks the focused NPC again before starting an interaction ([#96](https://github.com/fxceless/bbc-mods/pull/96)).

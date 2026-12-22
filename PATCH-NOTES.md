@@ -1,3 +1,15 @@
+## BBC Mods v0.7.74 + BBC Mod Manager v0.3.74
+
+### VISF v0.1.33
+
+- **Lucia can flirt with men** on the street and in clubs. If the other person walks out of range, the next conversation round won’t make them turn back. [#101](https://github.com/fxceless/bbc-mods/pull/101)
+- **Jason’s VIP offers** now recognize English prompts at Delights Cabaret and NINE1NINE. Hold **X** on Xbox or **B** or **G** on keyboard while Continue and Exit are visible. An expired offer or a native choice cancels an unfinished hold. [#106](https://github.com/fxceless/bbc-mods/pull/106)
+- **Change either actor’s outfit** by holding **F9** or **LB + Y** for 0.4 seconds. Use left and right to switch actors, up and down to select a clothing group, and **Enter** or **A** to toggle it. Close with **Backspace** or **B**. Your choices carry over between positions. Tap **Cycle Outfit** after editing to restore both outfits, including the original colors. Exiting immediately keeps pending restores in the queue. [#110](https://github.com/fxceless/bbc-mods/pull/110)
+
+Close the game and open BBC Mod Manager. If automatic updates are off, select **Update Mods**. Check that mod support shows **v0.7.74**.
+
+---
+
 ## BBC Mods v0.7.73 + BBC Mod Manager v0.3.73
 
 ### Body Studio v1.5.3 — OBody outfit and face restoration
