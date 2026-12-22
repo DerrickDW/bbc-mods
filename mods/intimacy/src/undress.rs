@@ -780,8 +780,11 @@ fn resolve_male_profile(ped: usize) -> MaleNudeProfile {
     MaleNudeProfile::caucasian()
 }
 
-#[derive(Clone, Copy, Debug)]
+pub(crate) mod scene;
+
+#[derive(Clone, Debug)]
 struct ActiveTarget {
+    custom: Option<scene::Wardrobe>,
     ped: usize,
     is_female: bool,
     profile: FemaleNudeProfile,
@@ -987,6 +990,7 @@ struct ToastMsg {
 }
 
 struct DressState {
+    menu: scene::Menu,
     atomic_batches: VecDeque<AtomicClothBatch>,
     saved: Vec<(usize, Vec<Piece>)>,
     added_nude: Vec<(usize, Vec<Piece>)>,
@@ -1021,20 +1025,27 @@ const POV_UPPER_HIDE_SLOTS: &[u32] = &[
     0x781E_392C, // bodyhairback
 ];
 
-static STATE: Mutex<DressState> = Mutex::new(DressState {
-    atomic_batches: VecDeque::new(),
-    saved: Vec::new(),
-    added_nude: Vec::new(),
-    targets: Vec::new(),
-    entity_cmds: VecDeque::new(),
-    locked: Vec::new(),
-    locked_vehicle: None,
-    prop_cmds: VecDeque::new(),
-    hidden_objects: Vec::new(),
-    toasts: VecDeque::new(),
-    modal_cmds: VecDeque::new(),
-    pov_hidden_upper: None,
-});
+impl DressState {
+    const fn new() -> Self {
+        Self {
+            menu: scene::Menu::new(),
+            atomic_batches: VecDeque::new(),
+            saved: Vec::new(),
+            added_nude: Vec::new(),
+            targets: Vec::new(),
+            entity_cmds: VecDeque::new(),
+            locked: Vec::new(),
+            locked_vehicle: None,
+            prop_cmds: VecDeque::new(),
+            hidden_objects: Vec::new(),
+            toasts: VecDeque::new(),
+            modal_cmds: VecDeque::new(),
+            pov_hidden_upper: None,
+        }
+    }
+}
+
+static STATE: Mutex<DressState> = Mutex::new(DressState::new());
 
 /// Reads all worn clothing/body pieces on `ped` (works for both player and NPC peds).
 pub fn worn_pieces(ped: usize) -> Vec<Piece> {
@@ -1228,21 +1239,7 @@ fn required_male_pieces(profile: MaleNudeProfile, cur_worn: &[Piece], level: Str
     need
 }
 
-/// Queues stripping `ped` down to `level`, recording every removed piece for clean exit restoration,
-/// and adding skin-tone-matched nipples/areolas + `fr1` female genitals (for female NPCs) or
-/// skin-tone-matched `mr1` male genitals (for non-Jason male NPCs) with `BASE_VARIANT`.
-pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
-    if level == StripLevel::None || !is_ped_live(ped) {
-        return;
-    }
-    let is_local_stage_shift =
-        level == StripLevel::StageLingerie && crate::rva::local_player_ped() == Some(ped);
-    if is_local_stage_shift {
-        // Never block the player's own Wardrobe or Undress Wheel `APPLY_OUTFIT` during a free-roam shift.
-        clear_outfit_locked_ped(ped);
-    } else {
-        add_outfit_locked_ped(ped);
-    }
+fn prepare_target(ped: usize, level: StripLevel, is_female: bool) -> ActiveTarget {
     let profile = if is_female {
         resolve_female_profile(ped)
     } else {
@@ -1273,6 +1270,26 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
         }
     }
 
+    ActiveTarget { ped, level, is_female, profile, male_profile, nude_retries: 0, custom: None }
+}
+
+/// Queues stripping `ped` down to `level`, recording every removed piece for clean exit restoration,
+/// and adding skin-tone-matched nipples/areolas + `fr1` female genitals (for female NPCs) or
+/// skin-tone-matched `mr1` male genitals (for non-Jason male NPCs) with `BASE_VARIANT`.
+pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
+    if level == StripLevel::None || !is_ped_live(ped) {
+        return;
+    }
+    let is_local_stage_shift =
+        level == StripLevel::StageLingerie && crate::rva::local_player_ped() == Some(ped);
+    if is_local_stage_shift {
+        // Never block the player's own Wardrobe or Undress Wheel `APPLY_OUTFIT` during a free-roam shift.
+        clear_outfit_locked_ped(ped);
+    } else {
+        add_outfit_locked_ped(ped);
+    }
+    let target = prepare_target(ped, level, is_female);
+    let (profile, male_profile) = (target.profile, target.male_profile);
     let pieces = worn_pieces(ped);
     let mut to_remove: Vec<Piece> = pieces
         .iter()
@@ -1312,15 +1329,22 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
     let st = &mut *st;
     st.atomic_batches.retain(|b| b.ped != ped || b.label == "pov_restore_upper");
     if let Some(t) = st.targets.iter_mut().find(|t| t.ped == ped) {
-        t.level = level;
-        t.is_female = is_female;
-        t.profile = profile;
-        t.male_profile = male_profile;
-        t.nude_retries = 0;
+        *t = target;
     } else {
-        st.targets.push(ActiveTarget { ped, is_female, profile, male_profile, level, nude_retries: 0 });
+        st.targets.push(target);
+    }
+    queue_changes(st, ped, to_remove, to_add, "strip");
+    if waiting_stage_defs {
+        tracing::info!(
+            "intimacy: StageLingerie waiting for stripper pack stream (ped={ped:#x}, is_mandy={})",
+            profile.is_mandy
+        );
     }
 
+    HAS_WORK.store(true, Ordering::Release);
+}
+
+fn queue_changes(st: &mut DressState, ped: usize, to_remove: Vec<Piece>, to_add: Vec<Piece>, label: &'static str) {
     let mut steps: Vec<(u32, u32, bool)> = Vec::new();
     if !to_remove.is_empty() {
         let added_snapshot: Vec<Piece> = st
@@ -1352,7 +1376,9 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
             &mut st.added_nude.last_mut().unwrap().1
         };
         for p in to_add {
-            if !entry.iter().any(|a| a.item == p.item) {
+            if !st.saved.iter().any(|(id, list)| *id == ped && list.iter().any(|s| s.item == p.item))
+                && !entry.iter().any(|a| a.item == p.item)
+            {
                 entry.push(p);
             }
             let var = if p.variant == 0 { BASE_VARIANT } else { p.variant };
@@ -1361,15 +1387,8 @@ pub fn request_strip(ped: usize, level: StripLevel, is_female: bool) {
     }
 
     if !steps.is_empty() {
-        st.atomic_batches.push_back(AtomicClothBatch { ped, steps, retries: 0, label: "strip" });
-    } else if waiting_stage_defs {
-        tracing::info!(
-            "intimacy: StageLingerie waiting for stripper pack stream (ped={ped:#x}, is_mandy={})",
-            profile.is_mandy
-        );
+        st.atomic_batches.push_back(AtomicClothBatch { ped, steps, retries: 0, label });
     }
-
-    HAS_WORK.store(true, Ordering::Release);
 }
 
 /// Preloads the native stripper lingerie pack (`packs.rpf@3c74010` / `@387e010`) onto `ped` on the
@@ -1820,7 +1839,7 @@ pub fn sync_pov_hide_upper(ped: usize, hide: bool) {
 pub fn request_restore_ped(ped: usize) {
     clear_outfit_locked_ped(ped);
     let Ok(mut st) = STATE.lock() else { return };
-    st.atomic_batches.retain(|b| b.ped != ped);
+    st.atomic_batches.retain(|b| b.ped != ped || matches!(b.label, "restore" | "pov_restore_upper"));
     st.targets.retain(|t| t.ped != ped);
     let mut steps: Vec<(u32, u32, bool)> = Vec::new();
     if let Some((hp, pieces)) = st.pov_hidden_upper.take() {
@@ -1852,18 +1871,14 @@ pub fn request_restore_ped(ped: usize) {
     }
 }
 
-/// Queues removing any injected nude pieces and putting back every clothing piece removed during the scene
-/// using ONE atomic game clothing request per ped (`put_pieces_atomic_locked`), retrying cleanly if `flags_busy`.
-pub fn request_restore_all() {
-    clear_all_outfit_locked_peds();
-    // Allow subsequent scenes to re-pin the male skin-tone genital pack in VRAM after removal.
-    LAST_PRELOADED_MALE_SIG.store(u64::MAX, Ordering::Relaxed);
-    let Ok(mut st) = STATE.lock() else { return };
-    st.atomic_batches.clear();
+fn queue_restore_all(st: &mut DressState) {
+    // A reset may still be waiting for a busy actor when the scene ends.
+    // Once saved/added are drained, the pending batch is the only copy.
+    st.atomic_batches.retain(|b| matches!(b.label, "restore" | "pov_restore_upper"));
     st.targets.clear();
+    st.menu.reset();
     let added = std::mem::take(&mut st.added_nude);
     let mut saved = std::mem::take(&mut st.saved);
-    LAST_POV_HIDE_CHECK_MS.store(0, Ordering::Relaxed);
     if let Some((hp, upper_pieces)) = st.pov_hidden_upper.take() {
         if let Some((_, list)) = saved.iter_mut().find(|(p, _)| *p == hp) {
             for up in upper_pieces {
@@ -1915,8 +1930,18 @@ pub fn request_restore_all() {
             st.atomic_batches.push_back(AtomicClothBatch { ped, steps, retries: 0, label: "restore" });
         }
     }
+}
 
+/// Queue one atomic clothing request per actor, retrying if the game is busy.
+pub fn request_restore_all() {
+    clear_all_outfit_locked_peds();
+    // Allow subsequent scenes to re-pin the male skin-tone genital pack in VRAM after removal.
+    LAST_PRELOADED_MALE_SIG.store(u64::MAX, Ordering::Relaxed);
+    let Ok(mut st) = STATE.lock() else { return };
+    LAST_POV_HIDE_CHECK_MS.store(0, Ordering::Relaxed);
+    queue_restore_all(&mut st);
     if !st.atomic_batches.is_empty()
+        || st.menu.pending()
         || !st.entity_cmds.is_empty()
         || !st.prop_cmds.is_empty()
         || !st.hidden_objects.is_empty()
@@ -2154,7 +2179,14 @@ fn enforce_keep_stripped(now_ms: u64) {
         st.targets.clone()
     };
     for t in targets {
-        if !is_ped_live(t.ped) || t.level == StripLevel::None {
+        if !is_ped_live(t.ped) {
+            continue;
+        }
+        if t.custom.is_some() {
+            scene::maintain(&t);
+            continue;
+        }
+        if t.level == StripLevel::None {
             continue;
         }
         let cur = worn_pieces(t.ped);
@@ -2208,57 +2240,15 @@ fn enforce_keep_stripped(now_ms: u64) {
         }
         if !re_strip.is_empty() || !re_add.is_empty() {
             if let Ok(mut st) = STATE.lock() {
-                let st = &mut *st;
-                let mut steps: Vec<(u32, u32, bool)> = Vec::new();
-                if !re_strip.is_empty() {
-                    let added_snapshot: Vec<Piece> = st
-                        .added_nude
-                        .iter()
-                        .find(|(p, _)| *p == t.ped)
-                        .map(|(_, l)| l.clone())
-                        .unwrap_or_default();
-                    let saved_entry = if let Some((_, list)) = st.saved.iter_mut().find(|(p, _)| *p == t.ped) {
-                        list
-                    } else {
-                        st.saved.push((t.ped, Vec::new()));
-                        &mut st.saved.last_mut().unwrap().1
-                    };
-                    for p in re_strip {
-                        if !added_snapshot.iter().any(|a| a.item == p.item)
-                            && !saved_entry.iter().any(|s| s.item == p.item)
-                        {
-                            saved_entry.push(p);
-                        }
-                        steps.push((p.item, p.variant, false));
-                    }
+                let Some(at) = st.targets.iter_mut().find(|x| x.ped == t.ped) else { continue };
+                if at.custom.is_some() || at.level != t.level {
+                    continue;
                 }
                 if !re_add.is_empty() {
-                    if let Some(at) = st.targets.iter_mut().find(|x| x.ped == t.ped) {
-                        at.nude_retries = at.nude_retries.saturating_add(1);
-                    }
-                    let added_entry = if let Some((_, list)) = st.added_nude.iter_mut().find(|(p, _)| *p == t.ped) {
-                        list
-                    } else {
-                        st.added_nude.push((t.ped, Vec::new()));
-                        &mut st.added_nude.last_mut().unwrap().1
-                    };
-                    for p in re_add {
-                        if !added_entry.iter().any(|a| a.item == p.item) {
-                            added_entry.push(p);
-                        }
-                        let var = if p.variant == 0 { BASE_VARIANT } else { p.variant };
-                        steps.push((p.item, var, true));
-                    }
+                    at.nude_retries = at.nude_retries.saturating_add(1);
                 }
-                if !steps.is_empty() {
-                    st.atomic_batches.push_back(AtomicClothBatch {
-                        ped: t.ped,
-                        steps,
-                        retries: 0,
-                        label: "keep_stripped",
-                    });
-                    HAS_WORK.store(true, Ordering::Release);
-                }
+                queue_changes(&mut st, t.ped, re_strip, re_add, "keep_stripped");
+                HAS_WORK.store(true, Ordering::Release);
             }
         }
     }
@@ -2564,6 +2554,9 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
         enforce_keep_locked(now_ms);
     }
 
+    if allow_entity_cmds {
+        scene::pump(now_ms);
+    }
     enforce_keep_stripped(now_ms);
 
     // 4) Drain atomic clothing batches (strip, keep_stripped, and post-exit restore — 1 atomic
@@ -2621,6 +2614,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
     let still_busy = {
         let Ok(st) = STATE.lock() else { return };
         !st.atomic_batches.is_empty()
+            || st.menu.pending()
             || !st.targets.is_empty()
             || !st.locked.is_empty()
             || !st.entity_cmds.is_empty()
@@ -3098,6 +3092,29 @@ mod tests {
         assert_ne!(old, Some(b));
         state.begin(Some(b));
         assert_eq!(state.finish(b.ped), None);
+    }
+
+    #[test]
+    fn exiting_after_outfit_reset_preserves_pending_restores_and_retries() {
+        let mut st = DressState::new();
+        let shoes = Piece { item: 0x3009_898D, variant: 0x1E2F_0834, slot: SLOT_SHOES };
+        for ped in [11, 22] {
+            queue_changes(&mut st, ped, vec![shoes], vec![], "scene clothing");
+        }
+        queue_restore_all(&mut st);
+        assert_eq!(st.atomic_batches.len(), 2);
+        st.atomic_batches[1].retries = 3;
+        queue_restore_all(&mut st);
+        assert_eq!(st.atomic_batches.len(), 2);
+        for (batch, ped) in st.atomic_batches.iter().zip([11, 22]) {
+            assert_eq!(batch.ped, ped);
+            assert_eq!(batch.label, "restore");
+            assert_eq!(batch.steps, [(shoes.item, shoes.variant, true)]);
+        }
+        st.atomic_batches.pop_front();
+        queue_restore_all(&mut st);
+        assert_eq!(st.atomic_batches.len(), 1);
+        assert_eq!((st.atomic_batches[0].ped, st.atomic_batches[0].retries), (22, 3));
     }
 
     #[test]
