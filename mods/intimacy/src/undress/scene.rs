@@ -18,6 +18,12 @@ fn contains(pieces: &[Piece], p: &Piece) -> bool {
     pieces.iter().any(|w| w.item == p.item)
 }
 
+fn wearing(pieces: &[Piece], p: &Piece) -> bool {
+    pieces.iter().any(|w| {
+        w.item == p.item && w.slot == p.slot && wear_variant(w.variant) == wear_variant(p.variant)
+    })
+}
+
 fn pieces_for(entries: &[(usize, Vec<Piece>)], ped: usize) -> &[Piece] {
     entries
         .iter()
@@ -115,7 +121,7 @@ impl Wardrobe {
             .copied()
             .filter(|p| {
                 if group(p.slot).is_some() {
-                    return !contains(&self.visible, p);
+                    return !wearing(&self.visible, p);
                 }
                 if !contains(added, p) {
                     return false;
@@ -131,7 +137,7 @@ impl Wardrobe {
                 }
             })
             .collect();
-        let restore = self.visible.iter().copied().filter(|p| !contains(cur, p)).collect();
+        let restore = self.visible.iter().copied().filter(|p| !wearing(cur, p)).collect();
         (remove, restore)
     }
 }
@@ -208,7 +214,14 @@ fn required(target: &ActiveTarget, cur: &[Piece]) -> Vec<Piece> {
 fn reconcile(st: &mut DressState, target: &ActiveTarget, cur: &[Piece], required: Vec<Piece>) {
     let Some(wardrobe) = &target.custom else { return };
     let ped = target.ped;
-    let (remove, mut add) = wardrobe.changes(cur, pieces_for(&st.added_nude, ped), target.level);
+    let (mut remove, mut add) = wardrobe.changes(cur, pieces_for(&st.added_nude, ped), target.level);
+    // Native removal uses only the item ID. Save the original variant for scene
+    // exit even if streaming has since replaced it with the default variant.
+    for piece in &mut remove {
+        if let Some(original) = wardrobe.available.iter().find(|p| p.item == piece.item) {
+            *piece = *original;
+        }
+    }
     add.extend(required);
     if !remove.is_empty() || !add.is_empty() {
         queue_changes(st, ped, remove, add, "scene clothing");
@@ -400,6 +413,44 @@ mod tests {
             outfit.changes(&[SHOES], &[], StripLevel::BottomsOnly),
             (vec![], vec![EARRINGS])
         );
+    }
+
+    #[test]
+    fn custom_outfit_replaces_a_reloaded_variant_but_accepts_the_base_alias() {
+        let mut outfit = Wardrobe::from_pieces(&[EARRINGS, SHOES], &[], &[]);
+        assert!(outfit.toggle(Group::Accessories));
+        assert!(outfit.toggle(Group::Accessories));
+        let other = Piece { variant: BASE_VARIANT, ..EARRINGS };
+        let shoes = Piece { variant: 0, ..SHOES };
+        assert_eq!(
+            outfit.changes(&[other, shoes], &[], StripLevel::None),
+            (vec![other], vec![EARRINGS])
+        );
+        assert_eq!(
+            outfit.changes(&[EARRINGS, shoes], &[], StripLevel::None),
+            (vec![], vec![])
+        );
+    }
+
+    #[test]
+    fn repairing_a_reloaded_variant_keeps_the_original_for_scene_exit() {
+        let mut st = DressState::new();
+        let target = ActiveTarget {
+            custom: Some(Wardrobe::from_pieces(&[EARRINGS], &[], &[])),
+            ped: 11,
+            is_female: true,
+            profile: FemaleNudeProfile::lucia_default(),
+            male_profile: MaleNudeProfile::jason_native(),
+            level: StripLevel::None,
+            nude_retries: 0,
+        };
+        let other = Piece { variant: BASE_VARIANT, ..EARRINGS };
+        reconcile(&mut st, &target, &[other], vec![]);
+        assert_eq!(st.atomic_batches[0].steps.len(), 2);
+        assert_eq!(st.atomic_batches[0].steps[1], (EARRINGS.item, EARRINGS.variant, true));
+        queue_restore_all(&mut st);
+        assert_eq!(st.atomic_batches.len(), 1);
+        assert_eq!(st.atomic_batches[0].steps, [(EARRINGS.item, EARRINGS.variant, true)]);
     }
 
     #[test]

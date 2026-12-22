@@ -919,21 +919,27 @@ const POV_UPPER_HIDE_SLOTS: &[u32] = &[
     0x781E_392C, // bodyhairback
 ];
 
-static STATE: Mutex<DressState> = Mutex::new(DressState {
-    menu: scene::Menu::new(),
-    atomic_batches: VecDeque::new(),
-    saved: Vec::new(),
-    added_nude: Vec::new(),
-    targets: Vec::new(),
-    entity_cmds: VecDeque::new(),
-    locked: Vec::new(),
-    locked_vehicle: None,
-    prop_cmds: VecDeque::new(),
-    hidden_objects: Vec::new(),
-    toasts: VecDeque::new(),
-    modal_cmds: VecDeque::new(),
-    pov_hidden_upper: None,
-});
+impl DressState {
+    const fn new() -> Self {
+        Self {
+            menu: scene::Menu::new(),
+            atomic_batches: VecDeque::new(),
+            saved: Vec::new(),
+            added_nude: Vec::new(),
+            targets: Vec::new(),
+            entity_cmds: VecDeque::new(),
+            locked: Vec::new(),
+            locked_vehicle: None,
+            prop_cmds: VecDeque::new(),
+            hidden_objects: Vec::new(),
+            toasts: VecDeque::new(),
+            modal_cmds: VecDeque::new(),
+            pov_hidden_upper: None,
+        }
+    }
+}
+
+static STATE: Mutex<DressState> = Mutex::new(DressState::new());
 
 /// Reads all worn clothing/body pieces on `ped` (works for both player and NPC peds).
 pub fn worn_pieces(ped: usize) -> Vec<Piece> {
@@ -1683,7 +1689,7 @@ pub fn sync_pov_hide_upper(ped: usize, hide: bool) {
 pub fn request_restore_ped(ped: usize) {
     clear_outfit_locked_ped(ped);
     let Ok(mut st) = STATE.lock() else { return };
-    st.atomic_batches.retain(|b| b.ped != ped);
+    st.atomic_batches.retain(|b| b.ped != ped || matches!(b.label, "restore" | "pov_restore_upper"));
     st.targets.retain(|t| t.ped != ped);
     let mut steps: Vec<(u32, u32, bool)> = Vec::new();
     if let Some((hp, pieces)) = st.pov_hidden_upper.take() {
@@ -1715,19 +1721,14 @@ pub fn request_restore_ped(ped: usize) {
     }
 }
 
-/// Queues removing any injected nude pieces and putting back every clothing piece removed during the scene
-/// using ONE atomic game clothing request per ped (`put_pieces_atomic_locked`), retrying cleanly if `flags_busy`.
-pub fn request_restore_all() {
-    clear_all_outfit_locked_peds();
-    // Allow subsequent scenes to re-pin the male skin-tone genital pack in VRAM after removal.
-    LAST_PRELOADED_MALE_SIG.store(u64::MAX, Ordering::Relaxed);
-    let Ok(mut st) = STATE.lock() else { return };
-    st.atomic_batches.clear();
+fn queue_restore_all(st: &mut DressState) {
+    // A reset may still be waiting for a busy actor when the scene ends.
+    // Once saved/added are drained, the pending batch is the only copy.
+    st.atomic_batches.retain(|b| matches!(b.label, "restore" | "pov_restore_upper"));
     st.targets.clear();
     st.menu.reset();
     let added = std::mem::take(&mut st.added_nude);
     let mut saved = std::mem::take(&mut st.saved);
-    LAST_POV_HIDE_CHECK_MS.store(0, Ordering::Relaxed);
     if let Some((hp, upper_pieces)) = st.pov_hidden_upper.take() {
         if let Some((_, list)) = saved.iter_mut().find(|(p, _)| *p == hp) {
             for up in upper_pieces {
@@ -1779,7 +1780,16 @@ pub fn request_restore_all() {
             st.atomic_batches.push_back(AtomicClothBatch { ped, steps, retries: 0, label: "restore" });
         }
     }
+}
 
+/// Queue one atomic clothing request per actor, retrying if the game is busy.
+pub fn request_restore_all() {
+    clear_all_outfit_locked_peds();
+    // Allow subsequent scenes to re-pin the male skin-tone genital pack in VRAM after removal.
+    LAST_PRELOADED_MALE_SIG.store(u64::MAX, Ordering::Relaxed);
+    let Ok(mut st) = STATE.lock() else { return };
+    LAST_POV_HIDE_CHECK_MS.store(0, Ordering::Relaxed);
+    queue_restore_all(&mut st);
     if !st.atomic_batches.is_empty()
         || st.menu.pending()
         || !st.entity_cmds.is_empty()
@@ -2932,6 +2942,29 @@ mod tests {
         assert_ne!(old, Some(b));
         state.begin(Some(b));
         assert_eq!(state.finish(b.ped), None);
+    }
+
+    #[test]
+    fn exiting_after_outfit_reset_preserves_pending_restores_and_retries() {
+        let mut st = DressState::new();
+        let shoes = Piece { item: 0x3009_898D, variant: 0x1E2F_0834, slot: SLOT_SHOES };
+        for ped in [11, 22] {
+            queue_changes(&mut st, ped, vec![shoes], vec![], "scene clothing");
+        }
+        queue_restore_all(&mut st);
+        assert_eq!(st.atomic_batches.len(), 2);
+        st.atomic_batches[1].retries = 3;
+        queue_restore_all(&mut st);
+        assert_eq!(st.atomic_batches.len(), 2);
+        for (batch, ped) in st.atomic_batches.iter().zip([11, 22]) {
+            assert_eq!(batch.ped, ped);
+            assert_eq!(batch.label, "restore");
+            assert_eq!(batch.steps, [(shoes.item, shoes.variant, true)]);
+        }
+        st.atomic_batches.pop_front();
+        queue_restore_all(&mut st);
+        assert_eq!(st.atomic_batches.len(), 1);
+        assert_eq!((st.atomic_batches[0].ped, st.atomic_batches[0].retries), (22, 3));
     }
 
     #[test]
