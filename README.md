@@ -27,7 +27,7 @@ Close the game and open BBC Mod Manager with your existing VODKA or LARP folder 
 
 **[BBCVIHook 0.5.9.4](https://github.com/fxceless/BBCVIHook/releases/tag/v0.5.9.4)** fixes a VI Emotes 1.0.23 timeout after selecting Office Chariot. You can switch dances, walk to cancel, and start another dance. The original mod files work as installed.
 
-BBC Mod Manager 0.3.76 keeps your existing BBCVIHook setting under **Mods → BBCVIHook**.
+BBC Mod Manager 0.3.76 keeps your existing BBCVIHook setting under **Mods → BBCVIHook**. See [where to put BBCVIHook mods](#where-to-put-bbcvihook-mods).
 
 ## What's new in v0.7.75
 
@@ -151,6 +151,25 @@ All BBC Mods and VISF are loaded via a **universal, version-independent DLL load
 - **Requirements**: Windows 10 or 11 (WebView2 runtime, pre-installed on Windows 11). Needs no administrator rights and modifies nothing outside your launcher folder.
 
 ---
+
+## Where to put BBCVIHook mods
+
+Close the game. In **BBC Mod Manager → Mods → BBCVIHook**, check **Enable BBCVIHook on launch**. Only install mods you trust.
+
+Start in the launcher folder that contains `mods.ini`. On **VODKA**, this is the folder with `vodka.exe`. On **LARP**, it’s the folder containing `bin`. Keep BBCVIHook mods outside `bin`.
+
+Extract the mod and copy its files to the matching folder. Create any missing folders.
+
+| Mod type | Folder |
+| --- | --- |
+| Luau scripts (`.luau`) | `mods\BBCVIHook\scripts\` |
+| ViceHook scripts (`.asi`) | `mods\BBCVIHook\vice\` |
+| VISE-style native plugins | `mods\BBCVIHook\plugins\` |
+| BBCVIHook SDK plugins | `mods\BBCVIHook\` |
+
+For example, place `MyMod.luau` directly at `mods\BBCVIHook\scripts\MyMod.luau`. Keep the mod’s libraries and media in their original subfolders. Leave the bundled `compat` and `lib` folders intact.
+
+Launch the game after copying the files. For ZIP inspection and troubleshooting, see the [BBCVIHook setup guide](https://github.com/fxceless/BBCVIHook/blob/main/COMPATIBILITY.md).
 
 ## Custom Radio & Free Spotify Setup
 
