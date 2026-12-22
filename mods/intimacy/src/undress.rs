@@ -1637,6 +1637,50 @@ pub fn request_pole_unlock(ped: usize, exit_pos: Vec3, exit_yaw: f32) {
     HAS_WORK.store(true, Ordering::Release);
 }
 
+struct ActiveToast {
+    handle: u32,
+    until: u64,
+    timed_offer: bool,
+}
+
+static LAST_TOAST: Mutex<Option<ActiveToast>> = Mutex::new(None);
+
+fn take_toast(slot: &mut Option<ActiveToast>, now: u64, only_offer: bool) -> Option<u32> {
+    slot.take_if(|msg| !only_offer || msg.timed_offer)
+        .filter(|msg| now < msg.until)
+        .map(|msg| msg.handle)
+}
+
+fn dismiss_toast_locked(now: u64, only_offer: bool) {
+    let handle = take_toast(&mut LAST_TOAST.lock().unwrap_or_else(|e| e.into_inner()), now, only_offer);
+    if let Some(handle) = handle {
+        unsafe { dismiss_feed_toast_locked(handle) };
+    }
+}
+
+fn post_toast_locked(msg: &ToastMsg, now: u64, timed_offer: bool) {
+    dismiss_toast_locked(now, false);
+    let handle = unsafe { post_feed_toast_locked(&msg.title, &msg.body, msg.duration) };
+    if handle != 0 {
+        let until = now.saturating_add((msg.duration.clamp(1.5, 15.0) * 1000.0) as u64);
+        *LAST_TOAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActiveToast { handle, until, timed_offer });
+    } else {
+        tracing::debug!("intimacy: feed toast skipped (feed system not initialized yet)");
+    }
+}
+
+pub(crate) const VIP_ACCEPT_HINT: &str = "Hold X (Xbox) or B (keyboard) to accept.";
+
+pub(crate) fn set_timed_offer_locked(label: Option<&str>, now: u64) {
+    let Some(label) = label else {
+        dismiss_toast_locked(now, true);
+        return;
+    };
+    let Ok(title) = CString::new(bbc_mods::lang::tr(label).as_bytes()) else { return };
+    let Ok(body) = CString::new(bbc_mods::lang::tr(VIP_ACCEPT_HINT).as_bytes()) else { return };
+    post_toast_locked(&ToastMsg { title, body, duration: 5.0 }, now, true);
+}
+
 /// Queues a native in-game Type 1 on-screen feed notification to display on the next script tick.
 pub fn request_toast(title: &str, body: &str, duration_secs: f32) {
     let title = bbc_mods::lang::tr(title);
@@ -2501,19 +2545,7 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
 
     // 2) Drain queued the Xbox title native Type 1 feed toasts and Channel 7 native modal choice dialogs.
     for msg in toasts {
-        // Only cancel our own previous Type 1 toast while it could still be live.
-        static LAST_TOAST: std::sync::Mutex<Option<(u32, u64)>> = std::sync::Mutex::new(None);
-        let last = LAST_TOAST.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some((old, _)) = last.filter(|&(_, until)| now_ms < until) {
-            unsafe { dismiss_feed_toast_locked(old) };
-        }
-        let handle = unsafe { post_feed_toast_locked(&msg.title, &msg.body, msg.duration) };
-        if handle != 0 {
-            let until = now_ms.saturating_add((msg.duration.clamp(1.5, 15.0) * 1000.0) as u64);
-            *LAST_TOAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((handle, until));
-        } else {
-            tracing::debug!("intimacy: feed toast skipped (feed system not initialized yet)");
-        }
+        post_toast_locked(&msg, now_ms, false);
     }
     for mc in modal_cmds {
         match mc {
@@ -3021,6 +3053,18 @@ pub extern "win64" fn hook_unlock(mtx: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaving_the_dance_choice_only_dismisses_its_own_live_banner_once() {
+        let mut slot = Some(ActiveToast { handle: 41, until: 5000, timed_offer: true });
+        assert_eq!(take_toast(&mut slot, 1000, true), Some(41));
+        assert_eq!(take_toast(&mut slot, 1010, true), None);
+        slot = Some(ActiveToast { handle: 42, until: 5000, timed_offer: false });
+        assert_eq!(take_toast(&mut slot, 1020, true), None);
+        assert_eq!(take_toast(&mut slot, 1030, false), Some(42));
+        slot = Some(ActiveToast { handle: 43, until: 5000, timed_offer: true });
+        assert_eq!(take_toast(&mut slot, 5000, true), None);
+    }
 
     #[test]
     fn encore_only_finishes_the_requested_dancer_once() {

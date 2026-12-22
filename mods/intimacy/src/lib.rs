@@ -1756,11 +1756,13 @@ fn tick_frame() {
         && keys.pressed(b'T' as i32);
     let pad_twerk_toggle =
         !active && !game_paused && pad.bind_pressed_ex(gamepad::BTN_LB, gamepad::BTN_DPAD_DOWN, 0);
+    const VIP_KEYS: [i32; 2] = [b'B' as i32, b'G' as i32];
     let vip_input = strip_club::PatronInput {
         native_choice: pad.any_held(gamepad::BTN_A | gamepad::BTN_B)
+            || keys.held(keybinds::VK_CONTROL) || keys.held(VK_SPACE as i32)
             || keys.held(VK_RETURN as i32) || keys.held(VK_BACK as i32),
-        accept_pressed: pad.pressed(gamepad::BTN_X) || keys.pressed(b'G' as i32),
-        accept_held: (pad.held(gamepad::BTN_X) || keys.held(b'G' as i32))
+        accept_pressed: pad.pressed(gamepad::BTN_X) || VIP_KEYS.iter().any(|&key| keys.pressed(key)),
+        accept_held: (pad.held(gamepad::BTN_X) || VIP_KEYS.iter().any(|&key| keys.held(key)))
             && !pad.any_held(gamepad::BTN_LB | gamepad::BTN_RB | gamepad::BTN_B),
     };
     strip_club::tick_frame(foreground, game_paused, active, vip_input);
@@ -2500,7 +2502,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.club_happy_ending",
         label: "Strip Club VIP Happy Ending (Jason)",
-        help: "Hold X or G to accept a private dance offer. At Jack of Hearts, spend down to $250. At Delights and NINE1NINE, four tips make the offer free. Reads small areas of the game HUD locally.",
+        help: "Hold X on Xbox or B on the keyboard to accept a private dance offer. At Jack of Hearts, spend down to $250. At Delights and NINE1NINE, four tips make the offer free. Reads small areas of the game HUD locally.",
         get: strip_club::patron_enabled,
         set: strip_club::set_patron_enabled,
     });
@@ -3475,6 +3477,7 @@ pub fn install(base: usize) {
         ),
     }
 
+    encore::install(base);
     focus::init(base);
     native_ui::register_labels();
     phone::register_labels();

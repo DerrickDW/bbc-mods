@@ -61,7 +61,7 @@ In **Mod Settings → Language**, choose **简体中文** for Simplified Chinese
 
 Lucia can clock in at Delights Cabaret and NINE1NINE as well as Jack of Hearts. At Delights, approach the cage to start a show or switch moves. At NINE1NINE, choose **Dance on Stage** and then **Return to Floor** to continue the same shift. Use **Clock Out** to finish work. VIP placement at NINE1NINE is experimental.
 
-Jason can hold **X** or **G** when a VIP offer appears. The mod reads small areas of the foreground game HUD locally to detect the cash stack or timed choice. It does not save or send those images. At Delights and NINE1NINE, a successful booking costs $150 and $500 respectively, or is free after four tips. Disable **Strip Club VIP Happy Ending (Jason)** to turn off the offers and HUD sampling.
+When a VIP offer appears, hold **X** on Xbox or **B** on keyboard to accept. **G** also works on keyboard. The mod reads the game’s controls to recognize the timed Continue/Exit choice. It checks small areas of the foreground HUD locally for the cash stack at Jack of Hearts or as a fallback for English and Russian prompts. It does not save or send those images. At Delights and NINE1NINE, a successful booking costs $150 and $500 respectively, or is free after four tips. Disable **Strip Club VIP Happy Ending (Jason)** to turn off the offers and HUD sampling.
 
 ## Partner prompts
 

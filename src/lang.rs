@@ -154,8 +154,8 @@ static EXTRA_EXACT: &[(&str, &str)] = &[
         "Clock in at Jack of Hearts, Delights Cabaret or NINE1NINE. Return to Floor keeps your shift active. Clock Out ends it.",
     ),
     (
-        "按住 X 或 G 接受私人舞蹈中的邀请。在 Jack of Hearts，将剩余现金花到 250 美元或以下。在 Delights 和 NINE1NINE 给四次小费即可免费。仅在本机读取游戏界面的小块区域。",
-        "Hold X or G to accept a private dance offer. At Jack of Hearts, spend down to $250. At Delights and NINE1NINE, four tips make the offer free. Reads small areas of the game HUD locally.",
+        "按住 Xbox 手柄上的 X 或键盘上的 B 接受私人舞蹈中的邀请。在 Jack of Hearts，将剩余现金花到 250 美元或以下。在 Delights 和 NINE1NINE 给四次小费即可免费。仅在本机读取游戏界面的小块区域。",
+        "Hold X on Xbox or B on the keyboard to accept a private dance offer. At Jack of Hearts, spend down to $250. At Delights and NINE1NINE, four tips make the offer free. Reads small areas of the game HUD locally.",
     ),
     ("场景未能启动，未扣款。", "Could not start scene. No payment taken."),
     (
@@ -166,8 +166,8 @@ static EXTRA_EXACT: &[(&str, &str)] = &[
     ("Delights 笼舞", "DELIGHTS CAGE"),
     ("免费 VIP 特殊服务", "FREE VIP HAPPY ENDING"),
     (
-        "按住 X（Xbox）或 G（键盘）接受。",
-        "Hold X (Xbox) or G (keyboard) to accept.",
+        "按住 X（Xbox）或 B（键盘）接受。",
+        "Hold X (Xbox) or B (keyboard) to accept.",
     ),
     ("下一个表情动作", "Next Emote Move"),
     ("神情：妩媚微笑", "Mood: Flirty Smile"),
