@@ -2259,6 +2259,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool, 
         return;
     };
     let Some(ppos) = entity_world_pos(player) else {
+        patron::patron_clear_prompt("no player position");
         return;
     };
     let in_veh = ped_current_vehicle(player);

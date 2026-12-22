@@ -365,57 +365,69 @@ fn get_prompt_system(base: usize) -> Option<usize> {
     (active == 1).then_some(sys)
 }
 
-/// Reads a `CUiPrompt` text string (16-byte SSO string at `prompt + 0xB50`: pointer or
-/// inline buffer at +0, byte length at +8, inline flag bit 7 at +0xF).
-unsafe fn read_prompt_text(prompt: usize) -> Option<String> {
-    let field = prompt.checked_add(UIPROMPT_TEXT_OFF)?;
-    let len = unsafe { rd::<u16>(field + 8)? } as usize;
-    if len == 0 || len > 96 {
-        return None;
-    }
-    let inline = unsafe { rd::<u8>(field + 0xF)? } & 0x80 != 0;
-    let ptr = if inline { field } else { unsafe { rd::<usize>(field)? } };
-    if (inline && len > 8) || !crate::rva::is_committed_read(ptr, len) {
-        return None;
-    }
-    let bytes = unsafe { std::slice::from_raw_parts(ptr as *const u8, len) };
-    let text = String::from_utf8_lossy(bytes).into_owned();
-    if text.is_empty() || text.chars().any(|c| c.is_control()) {
-        return None;
-    }
-    Some(text)
+pub(super) fn read<const N: usize>(addr: usize) -> Option<[u8; N]> {
+    let mut dst = [0; N];
+    copy_bytes(addr, &mut dst).then_some(dst)
 }
 
-/// Returns the labels of all currently visible native `CUiPrompt`s in the game's
-/// `CPromptSystem` pool, including prompts created by the game itself (encore prompts,
-/// interaction prompts) and by this mod. Used by the club patron overlay to react to the
-/// game's own private-dance encore prompt in any strip club.
-pub fn visible_prompt_texts() -> Vec<String> {
-    let base = BASE.load(Ordering::Acquire);
-    if base == 0 {
-        return Vec::new();
-    }
-    let Some(sys) = get_prompt_system(base) else { return Vec::new() };
-    let Some(pool) = (unsafe { rd::<usize>(sys + PROMPT_SYSTEM_POOL_OFF) }) else { return Vec::new() };
-    let Some(count) = (unsafe { rd::<u16>(sys + PROMPT_SYSTEM_POOL_COUNT_OFF) }) else { return Vec::new() };
-    if count == 0 || count > 1024 || !crate::rva::is_committed_read(pool, count as usize * 8) {
-        return Vec::new();
-    }
+fn copy_bytes(addr: usize, dst: &mut [u8]) -> bool {
+    use windows_sys::Win32::System::{Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess};
+    if !is_valid_ptr(addr) { return false }
+    let mut n = 0;
+    let ok = unsafe {
+        ReadProcessMemory(GetCurrentProcess(), addr as *const _, dst.as_mut_ptr().cast(), dst.len(), &mut n)
+    };
+    ok != 0 && n == dst.len()
+}
+
+// The game stores up to 14 bytes and a terminator inline. A heap string uses +8 instead.
+fn string_bytes(header: &[u8; 16]) -> Option<(usize, bool)> {
+    let inline = header[15] & 0x80 != 0;
+    let len = if inline {
+        usize::from(header[15] & 0x7f)
+    } else {
+        usize::from(u16::from_le_bytes([header[8], header[9]]))
+    };
+    (len != 0 && len <= if inline { 14 } else { 96 }).then_some((len, inline))
+}
+
+fn decode_game_string(header: [u8; 16]) -> Option<String> {
+    let (len, inline) = string_bytes(&header)?;
+    let bytes = if inline {
+        header[..len].to_vec()
+    } else {
+        let ptr = usize::from_le_bytes(header[..8].try_into().ok()?);
+        let mut bytes = vec![0; len];
+        if !copy_bytes(ptr, &mut bytes) { return None }
+        bytes
+    };
+    let text = String::from_utf8(bytes).ok()?;
+    (!text.chars().any(char::is_control)).then_some(text)
+}
+
+pub(super) fn visible_prompt_texts() -> (Vec<String>, crate::encore::Rows) {
     let mut out = Vec::new();
-    for i in 0..count as usize {
-        let Some(prompt) = (unsafe { rd::<usize>(pool + i * 8) }) else { continue };
-        if !crate::rva::is_committed_read(prompt, UIPROMPT_TEXT_OFF + 16) {
-            continue;
-        }
-        let Some(flags) = (unsafe { rd::<u64>(prompt + UIPROMPT_FLAGS_OFF) }) else { continue };
-        if flags & 1 == 0 {
-            continue;
-        }
-        if let Some(text) = unsafe { read_prompt_text(prompt) } {
-            out.push(text);
+    let mut rows = crate::encore::Rows::default();
+    let base = BASE.load(Ordering::Acquire);
+    if base != 0 && let Some(sys) = get_prompt_system(base) {
+        let count = read(sys + PROMPT_SYSTEM_POOL_COUNT_OFF).map(u16::from_le_bytes).unwrap_or_default() as usize;
+        if count <= 1024 && let Some(pool) = read(sys + PROMPT_SYSTEM_POOL_OFF).map(usize::from_le_bytes)
+            && is_valid_ptr(pool)
+        {
+            for i in 0..count {
+                let Some(p) = read(pool + i * 8).map(usize::from_le_bytes).filter(|p| is_valid_ptr(*p)) else { continue };
+                let Some([flags]) = read(p + UIPROMPT_FLAGS_OFF) else { continue };
+                if flags & 1 == 0 { continue }
+                if let Some(data) = read::<20>(p + 0x30) {
+                    rows.include(&data[..16], u32::from_le_bytes(data[16..].try_into().unwrap()));
+                }
+                if let Some(label) = read(p + UIPROMPT_TEXT_OFF).and_then(decode_game_string) {
+                    out.push(label);
+                }
+            }
         }
     }
-    out
+    (out, rows)
 }
 
 unsafe fn resolve_control_input(base: usize, candidates: &[(&'static str, u32)]) -> Option<(&'static str, u16, u8)> {
@@ -1141,7 +1153,7 @@ pub fn reset_escort_latches() {
     }
 }
 
-// Jason borrows the dance X/G row while the frame thread handles the hold.
+// Jason borrows the dance context row while the frame thread handles the hold.
 pub(super) fn set_vip_prompt(label: Option<&str>) -> bool {
     let base = BASE.load(Ordering::Acquire);
     if base == 0 {
@@ -1306,5 +1318,37 @@ mod tests {
         assert_eq!(control_slot_mask(0, true), 1);
         assert_eq!(control_slot_mask(1, true), 2);
         assert_eq!(control_slot_mask(2, true), 0);
+    }
+}
+
+#[cfg(test)]
+mod vip_string_tests {
+    use super::*;
+
+    #[test]
+    fn inline_prompt_length_is_in_the_tag_not_the_text() {
+        for label in ["ВЫХОД", "Exit", "Continue", "Encore", "12345678901234"] {
+            let mut field = [0; 16];
+            field[..label.len()].copy_from_slice(label.as_bytes());
+            field[15] = 0x80 | label.len() as u8;
+            assert_eq!(decode_game_string(field), Some(label.to_owned()));
+        }
+    }
+
+    #[test]
+    fn pointer_prompt_is_bounded_and_invalid_fields_fail_closed() {
+        let label = "ПРОДОЛЖИТЬ";
+        let mut field = [0; 16];
+        field[..8].copy_from_slice(&(label.as_ptr() as usize).to_le_bytes());
+        field[8..10].copy_from_slice(&(label.len() as u16).to_le_bytes());
+        assert_eq!(decode_game_string(field), Some(label.to_string()));
+        field[..8].fill(0);
+        assert!(decode_game_string(field).is_none());
+        field[8] = 97;
+        assert!(string_bytes(&field).is_none());
+        for tag in [0x80, 0x8f, 0xff] {
+            field[15] = tag;
+            assert!(string_bytes(&field).is_none());
+        }
     }
 }

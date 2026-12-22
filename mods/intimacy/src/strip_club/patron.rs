@@ -260,8 +260,12 @@ impl ClubPatronState {
         self.at_jack_of_hearts() || self.uses_timed_encore()
     }
 
+    fn choice_live(&self) -> bool {
+        self.offer_window_open && self.encore_choice.as_ref().is_none_or(crate::encore::Watcher::open)
+    }
+
     fn vip_prompt_price(&self) -> u32 {
-        if !self.uses_direct_accept() || !self.offer_window_open || !self.prompt_wanted
+        if !self.uses_direct_accept() || !self.choice_live() || !self.prompt_wanted
             || self.pending_purchase || self.pending_launch.is_some() || self.scene_active
         {
             return VIP_HIDDEN;
@@ -274,7 +278,7 @@ impl ClubPatronState {
 
     fn direct_accept(&mut self, input: &PatronInput, now: u64) -> bool {
         if !self.uses_direct_accept() || !self.prompt_wanted || !input.accept_held
-            || (self.uses_timed_encore() && (input.native_choice || !self.offer_window_open))
+            || (self.uses_timed_encore() && (input.native_choice || !self.choice_live()))
         {
             self.accept_started_ms = None;
         } else if input.accept_pressed {
@@ -341,6 +345,7 @@ static PATRON_ENABLED: AtomicBool = AtomicBool::new(true);
 static PATRON_PROMPT_OWNED: AtomicBool = AtomicBool::new(false);
 static PATRON_PROMPT_SHOWN: AtomicBool = AtomicBool::new(false);
 const VIP_HIDDEN: u32 = u32::MAX;
+static TIMED_BANNER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static VIP_DISPLAYED_PRICE: AtomicU32 = AtomicU32::new(VIP_HIDDEN);
 static PATRON_WORK: AtomicBool = AtomicBool::new(false);
 static PATRON_ENCORE_PROMPT_VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -513,6 +518,7 @@ pub(super) fn patron_clear_prompt(_reason: &str) {
 
 pub(super) fn patron_prompt_live() -> bool {
     PATRON_PROMPT_OWNED.load(Ordering::Acquire) || PATRON_PROMPT_SHOWN.load(Ordering::Acquire)
+        || TIMED_BANNER_ACTIVE.load(Ordering::Acquire)
         || VIP_DISPLAYED_PRICE.load(Ordering::Acquire) != VIP_HIDDEN
 }
 
@@ -531,7 +537,7 @@ fn patron_sync_work_flag() {
         })
         .unwrap_or(false);
     let shown = PATRON_PROMPT_SHOWN.load(Ordering::Acquire) || PATRON_PROMPT_OWNED.load(Ordering::Acquire);
-    let work = busy_state || shown;
+    let work = busy_state || shown || TIMED_BANNER_ACTIVE.load(Ordering::Acquire);
     if !work {
         PATRON_ENCORE_PROMPT_VISIBLE.store(false, Ordering::Release);
         if let Ok(mut texts) = PATRON_VISIBLE_PROMPT_TEXTS.lock() {
@@ -639,14 +645,15 @@ pub(super) unsafe fn patron_pump_script_thread_locked(now_ms: u64) {
     }
     // Consume a successful launch once. Only the script thread can touch the wallet.
     // Never hold the patron lock across a native call.
-    let (charge, scan_prompts) = {
+    let (charge, scan_prompts, pool) = {
         let Ok(mut ps) = PATRON_STATE.lock() else { return };
         let scan = ps.session_active && !ps.at_jack_of_hearts()
             && ps.last_prompt_scan.is_none_or(|prev| now_ms.saturating_sub(prev) >= 100);
         if scan {
             ps.last_prompt_scan = Some(now_ms);
         }
-        (ps.charge.take(), scan)
+        let pool = ps.encore_choice.as_ref().filter(|_| scan).map(|w| w.pool_until.clone());
+        (ps.charge.take(), scan, pool)
     };
     if let Some(Charge { player, price }) = charge {
         let same_player = local_player_ped() == Some(player.ped)
@@ -661,12 +668,16 @@ pub(super) unsafe fn patron_pump_script_thread_locked(now_ms: u64) {
         }
     }
     if scan_prompts {
-        let visible = crate::prompt::visible_prompt_texts();
-        PATRON_ENCORE_PROMPT_VISIBLE.store(
-            visible.iter().any(|t| patron_is_encore_prompt_text(t)), Ordering::Release,
-        );
+        let (visible, controls) = crate::prompt::visible_prompt_texts();
+        let encore = visible.iter().any(|t| patron_is_encore_prompt_text(t));
+        let labels = visible.join(" | ");
+        if let Some(pool) = pool {
+            let choice = controls.choice().unwrap_or_else(|| encore || crate::encore::native_choice(&labels));
+            pool.store(if choice { now_ms + 250 } else { 0 }, Ordering::Release);
+        }
+        PATRON_ENCORE_PROMPT_VISIBLE.store(encore, Ordering::Release);
         if let Ok(mut texts) = PATRON_VISIBLE_PROMPT_TEXTS.lock() {
-            *texts = visible.join(" | ");
+            *texts = labels;
         }
     }
     patron_monitor_tips(now_ms);
@@ -717,6 +728,13 @@ pub(super) unsafe fn patron_pump_script_thread_locked(now_ms: u64) {
             ps.session_key(),
         )
     };
+
+    let timed_offer = venue.uses_timed_encore() && vip_price != VIP_HIDDEN;
+    if timed_offer != TIMED_BANNER_ACTIVE.load(Ordering::Acquire) {
+        let title = timed_offer.then(|| patron_offer_label(tip_count, venue));
+        undress::set_timed_offer_locked(title.as_deref(), now_ms);
+        TIMED_BANNER_ACTIVE.store(timed_offer, Ordering::Release);
+    }
 
     if vip_price != VIP_DISPLAYED_PRICE.load(Ordering::Acquire) {
         let label = vip_prompt_label(vip_price);
@@ -982,10 +1000,9 @@ fn tick_jason_patron_frame(
                         ps.last_candidate_seen_ms = now;
                     }
                     let timed_venue = ps.venue_idx.map(|i| &PATRON_VENUES[i]).filter(|v| v.uses_timed_encore());
-                    let encore_visible = encore_visible || timed_venue.is_some_and(|venue| {
-                        crate::encore::native_choice(&prompts_joined)
-                            || (now.saturating_sub(ps.dance_started_ms) >= 1_000
-                                && ps.encore_choice.get_or_insert_with(|| crate::encore::Watcher::start(venue.name)).open())
+                    let encore_visible = timed_venue.map_or(encore_visible, |venue| {
+                        now.saturating_sub(ps.dance_started_ms) >= 1_000
+                            && ps.encore_choice.get_or_insert_with(|| crate::encore::Watcher::start(venue.name)).open()
                     });
                     let open = ps.update_offer(encore_visible, now);
                     if timed_venue.is_some() && !open && !ps.pending_purchase {
@@ -1058,20 +1075,14 @@ fn tick_jason_patron_frame(
     if let Some((price, tip_count, venue)) = offer_toast {
         let offer_free = price == 0;
         if venue.arch_key == JACK_OF_HEARTS_ARCH_KEY {
-            undress::request_toast("FREE VIP HAPPY ENDING", "Hold X (Xbox) or G (keyboard) to accept.", 5.0);
-        } else if venue.uses_timed_encore() {
-            undress::request_toast(
-                &patron_offer_label(tip_count, venue),
-                "Hold X (Xbox) or G (keyboard) to accept.",
-                5.0,
-            );
-        } else if offer_free {
+            undress::request_toast("FREE VIP HAPPY ENDING", undress::VIP_ACCEPT_HINT, 5.0);
+        } else if !venue.uses_timed_encore() && offer_free {
             undress::request_toast(
                 "SHE'S OFFERING",
                 "She's offering you a FREE VIP Happy Ending after those tips!",
                 4.0,
             );
-        } else {
+        } else if !venue.uses_timed_encore() {
             undress::request_toast(
                 "VIP HAPPY ENDING",
                 &format!("She's offering you a VIP Happy Ending (+${price})."),

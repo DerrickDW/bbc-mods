@@ -345,7 +345,7 @@
         {
           "key": "intimacy.club_happy_ending",
           "label": "Strip Club VIP Happy Ending (Jason)",
-          "help": "Hold X or G to accept a private dance offer. At Jack of Hearts, spend down to $250. At Delights and NINE1NINE, four tips make the offer free. Reads small areas of the game HUD locally.",
+          "help": "Hold X on Xbox or B on the keyboard to accept a private dance offer. At Jack of Hearts, spend down to $250. At Delights and NINE1NINE, four tips make the offer free. Reads small areas of the game HUD locally.",
           "needs": "intimacy.enabled",
           "default_on": true
         },
