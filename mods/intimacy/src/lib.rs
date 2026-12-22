@@ -2662,8 +2662,8 @@ fn register_switches() {
     register(Switch {
         group: "Intimacy",
         key: "intimacy.flirt",
-        label: "Club & Street Flirting (Jason)",
-        help: "Show native Flirt prompts on women in Vice City clubs & on the streets — smooth or bold lines with real rejection odds; take her home if she's into you!",
+        label: "Club & Street Flirting (Jason & Lucia)",
+        help: "Show native Flirt prompts in Vice City clubs & on the streets — Jason flirts with women, Lucia with men. Smooth or bold lines with real rejection odds; take them home if they're into you!",
         get: || flirt::is_enabled(),
         set: |on| flirt::set_enabled(on),
     });
@@ -2683,6 +2683,15 @@ fn register_switches() {
         values: || flirt::FlirtDifficulty::labels().iter().map(|&s| s.to_owned()).collect(),
         get: || flirt::difficulty_idx(),
         set: |i| flirt::set_difficulty_idx(i),
+    });
+    register_choice(Choice {
+        group: "Intimacy",
+        key: "intimacy.flirt_difficulty_lucia",
+        label: "Flirt Rejection Chance (Lucia)",
+        help: "Adjust how often club & street men reject Lucia's flirting.",
+        values: || flirt::FlirtDifficulty::labels().iter().map(|&s| s.to_owned()).collect(),
+        get: || flirt::lucia_difficulty_idx(),
+        set: |i| flirt::set_lucia_difficulty_idx(i),
     });
     register_choice(Choice {
         group: "Intimacy",

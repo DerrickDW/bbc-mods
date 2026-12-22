@@ -2164,7 +2164,7 @@ pub fn request_abort(reason: &str) {
         && st.venue_idx.is_none()
         && !OWNS_PROMPTS.load(Ordering::Acquire)
         && !had_prompts
-        && (patron::patron_prompt_live() || !crate::prompt::has_visible_escort_prompts())
+        && (patron::patron_prompt_live() || !crate::prompt::has_escort_prompts())
     {
         return;
     }
@@ -2689,6 +2689,14 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool, 
                 undress::request_strip(player, StripLevel::StageLingerie, true);
             }
         }
+    }
+
+    // A flirt owns the `[Y]` input until it ends, so club prompts wait for it.
+    if crate::flirt::is_in_progress() {
+        if let Ok(mut st) = STATE.lock() {
+            set_desired_prompts(&mut st, None, None, None);
+        }
+        return;
     }
 
     if !game_foreground || game_paused || crate::native_ui::is_modal_open() {
@@ -3616,7 +3624,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
     } else if !patron_prompt_live
         && (PROMPT_CLEAR_PENDING.swap(false, Ordering::AcqRel)
-            || (!is_lucia_live && crate::prompt::has_visible_escort_prompts()))
+            || (!is_lucia_live && crate::prompt::has_escort_prompts()))
     {
         st.prompts_dirty = false;
         if !is_lucia_live || (!escort_active && !escort_near_pole) {

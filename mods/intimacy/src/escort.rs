@@ -2422,6 +2422,17 @@ pub fn tick_frame(
         }
     }
 
+    // A flirt owns the `[Y]` input until it ends, so dance prompts wait for it.
+    if crate::flirt::is_in_progress() {
+        if twerk_toggle_pressed {
+            show_on_a_date_notice();
+        }
+        if let Ok(mut st) = STATE.lock() {
+            set_desired_prompts(&mut st, None, None, None);
+        }
+        return;
+    }
+
     if !game_foreground || game_paused || crate::native_ui::is_modal_open() {
         crate::prompt::reset_escort_latches();
         return;
@@ -2510,7 +2521,10 @@ pub fn tick_frame(
     NEAR_POLE_FAST.store(st.nearby_pole.is_some(), Ordering::Release);
 
     // 2) Handle Street Twerk / Private Client Floor Dance Toggle (`T` on KB or `LB + D-Pad Down` on Controller)
-    if twerk_toggle_pressed && in_veh.is_none() && (!companion_active || paying_client_active) {
+    let on_a_date = companion_active && !paying_client_active;
+    if twerk_toggle_pressed && in_veh.is_none() && on_a_date {
+        show_on_a_date_notice();
+    } else if twerk_toggle_pressed && in_veh.is_none() {
         match st.dance_mode {
             DanceMode::None if st.solicit == SolicitPhase::Idle => {
                 st.dance_mode = DanceMode::StreetTwerk;
@@ -3518,6 +3532,10 @@ pub fn tick_frame(
     {
         HAS_SCRIPT_WORK.store(true, Ordering::Release);
     }
+}
+
+fn show_on_a_date_notice() {
+    undress::request_toast("ON A DATE", "You can't look for clients while you're on a date.", 3.0);
 }
 
 fn compute_desired_prompts(

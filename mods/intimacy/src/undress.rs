@@ -526,6 +526,112 @@ impl MaleNudeProfile {
     }
 }
 
+/// Wardrobe slots and `ItemDef` tag keys VI Body Studio (`vi-body`) reads to match skin across characters.
+const SLOT_HEADS: u32 = 0x378A_D10C;
+const SLOT_BODYUPPERS: u32 = 0x3817_131D;
+const SLOT_SKINTONE: u32 = 0x2B7F_9BC8;
+const TAG_KEY_SKIN_TONE: u32 = 0x0D6D_E047;
+
+/// `skin_tone` tag of `item`'s `ItemDef`, walking up to 5 parents (`def + 0x04`).
+/// Same layout `vi-body` reads: tags at `def + 0x30` (count `u16` at `+0x38`), `0x18`-byte entries
+/// with the key at `+0x00`, value count at `+0x0C` and values at `+0x10`.
+fn item_skin_tone(mut item: u32) -> Option<u32> {
+    let b = base();
+    if b == 0 {
+        return None;
+    }
+    let item_def: extern "win64" fn(u8, u32) -> usize = unsafe { std::mem::transmute(b + crate::rva::RVA_ITEM_DEF) };
+    for _ in 0..6 {
+        if item == 0 {
+            return None;
+        }
+        let def = item_def(0, item);
+        if !is_valid_ptr(def) {
+            return None;
+        }
+        unsafe {
+            let tag_count = rd::<u16>(def + 0x38)? as usize;
+            let tags = rd::<usize>(def + 0x30)?;
+            if tag_count <= 256 && is_valid_ptr(tags) {
+                for entry in (0..tag_count).map(|i| tags + i * 0x18) {
+                    if rd::<u32>(entry) != Some(TAG_KEY_SKIN_TONE) {
+                        continue;
+                    }
+                    let value_count = rd::<u32>(entry + 0x0C)?;
+                    let values = rd::<usize>(entry + 0x10)?;
+                    if value_count > 0 && is_valid_ptr(values) {
+                        return rd::<u32>(values);
+                    }
+                }
+            }
+            item = rd::<u32>(def + 0x04)?;
+        }
+    }
+    None
+}
+
+/// Live melanin (`0.0` porcelain .. `~0.45` deep ebony) of a `CSkinTone` hash: base record + tone delta,
+/// mirroring `vi-body` `read_live_skin_chromo`.
+fn skin_tone_melanin(tone_hash: u32) -> Option<f32> {
+    use crate::rva::{
+        ENTRY_LOOKUP_SKIN_BASE_RECORD, ENTRY_LOOKUP_SKIN_TONE_RECORD, RVA_LOOKUP_SKIN_BASE_RECORD,
+        RVA_LOOKUP_SKIN_TONE_RECORD, check_bytes,
+    };
+    let b = base();
+    if b == 0
+        || tone_hash == 0
+        || !check_bytes(b + RVA_LOOKUP_SKIN_TONE_RECORD, ENTRY_LOOKUP_SKIN_TONE_RECORD)
+        || !check_bytes(b + RVA_LOOKUP_SKIN_BASE_RECORD, ENTRY_LOOKUP_SKIN_BASE_RECORD)
+    {
+        return None;
+    }
+    let lookup_tone: unsafe extern "system" fn(u32) -> usize =
+        unsafe { std::mem::transmute(b + RVA_LOOKUP_SKIN_TONE_RECORD) };
+    let lookup_base: unsafe extern "system" fn(u32) -> usize =
+        unsafe { std::mem::transmute(b + RVA_LOOKUP_SKIN_BASE_RECORD) };
+    unsafe {
+        let tone = lookup_tone(tone_hash);
+        if !is_valid_ptr(tone) {
+            return None;
+        }
+        let base_record = lookup_base(rd::<u32>(tone + 0x20)?);
+        if !is_valid_ptr(base_record) {
+            return None;
+        }
+        let melanin = rd::<f32>(base_record + 0x28)? + rd::<f32>(tone + 0x24)?;
+        melanin.is_finite().then(|| melanin.clamp(0.0, 1.0))
+    }
+}
+
+/// Melanin cut-offs for the four available skin tones.
+fn male_profile_for_melanin(melanin: f32) -> MaleNudeProfile {
+    if melanin < 0.045 {
+        MaleNudeProfile::fair_asian()
+    } else if melanin < 0.15 {
+        MaleNudeProfile::caucasian()
+    } else if melanin < 0.34 {
+        MaleNudeProfile::tan_latino()
+    } else {
+        MaleNudeProfile::deep_brown()
+    }
+}
+
+/// Skin-tone-matched `MaleNudeProfile` for any live world man, read from his worn skin-tone piece, head or
+/// upper body. Falls back to `tan_latino`, the street-client default.
+pub fn detect_male_profile_for_ped(ped: usize) -> MaleNudeProfile {
+    if is_jason_ped(ped) {
+        return MaleNudeProfile::jason_native();
+    }
+    let worn = worn_pieces(ped);
+    let melanin = [SLOT_SKINTONE, SLOT_HEADS, SLOT_BODYUPPERS]
+        .iter()
+        .flat_map(|&slot| worn.iter().filter(move |piece| piece.slot == slot))
+        .find_map(|piece| item_skin_tone(piece.item).and_then(skin_tone_melanin));
+    let profile = melanin.map_or(MaleNudeProfile::tan_latino(), male_profile_for_melanin);
+    tracing::info!("intimacy: male skin profile on ped={ped:#x} -> melanin={melanin:?} genitals={:#x}", profile.genitals);
+    profile
+}
+
 static PED_NUDE_PROFILES: Mutex<Vec<(usize, FemaleNudeProfile)>> = Mutex::new(Vec::new());
 static PED_MALE_NUDE_PROFILES: Mutex<Vec<(usize, MaleNudeProfile)>> = Mutex::new(Vec::new());
 
@@ -3015,6 +3121,16 @@ mod tests {
             !beach_req.iter().any(|p| p.slot == SLOT_FEMALE_GENITALS),
             "already-nude ambient beach ped should keep her native genitals"
         );
+    }
+
+    #[test]
+    fn melanin_picks_matching_male_skin_tone() {
+        // Melanin tiers from `vi-body`'s calibration points.
+        assert_eq!(male_profile_for_melanin(0.020), MaleNudeProfile::fair_asian());
+        assert_eq!(male_profile_for_melanin(0.110), MaleNudeProfile::caucasian()); // Jason
+        assert_eq!(male_profile_for_melanin(0.202), MaleNudeProfile::tan_latino()); // Latino
+        assert_eq!(male_profile_for_melanin(0.312), MaleNudeProfile::tan_latino()); // South Asian
+        assert_eq!(male_profile_for_melanin(0.431), MaleNudeProfile::deep_brown()); // African
     }
 
     #[test]
