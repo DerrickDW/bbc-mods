@@ -24,10 +24,6 @@ const RVA_UI_EVENT: usize = 0x056B_6B10;
 const ENTRY_UI_EVENT: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53];
 const RVA_UI_REPLY: usize = 0x0230_C540;
 const ENTRY_UI_REPLY: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40];
-const RVA_NATIVES_LOCK_FN: usize = 0x0000_4B40;
-const ENTRY_NATIVES_LOCK_FN: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56];
-const RVA_NATIVES_LOCK_OBJ: usize = 0x0AAD_44E0;
-
 // WeaponWheelRoot offsets (verified in rootmap.txt & qs_strings.txt).
 const R_SONG_TITLE: usize = 0x0B8;
 const R_ARTIST_NAME: usize = 0x0BC;
@@ -61,11 +57,6 @@ static HAVE_REFRESH_FIELD: AtomicBool = AtomicBool::new(false);
 static CR_ORIG_UI_EVENT: AtomicUsize = AtomicUsize::new(0);
 #[unsafe(no_mangle)]
 static CR_ORIG_UI_REPLY: AtomicUsize = AtomicUsize::new(0);
-#[unsafe(no_mangle)]
-static CR_ORIG_LOCK: AtomicUsize = AtomicUsize::new(0);
-#[unsafe(no_mangle)]
-static CR_NATIVES_LOCK_OBJ: AtomicUsize = AtomicUsize::new(usize::MAX);
-
 static ORIG_GET_MAX_POOL: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SET_LIST_TOTAL_FOCUS: AtomicUsize = AtomicUsize::new(0);
 static LOGGED_POOL_EXPAND: AtomicBool = AtomicBool::new(false);
@@ -109,7 +100,6 @@ unsafe extern "system" {
 unsafe extern "C" {
     fn cr_ui_event_stub();
     fn cr_ui_reply_stub();
-    fn cr_lock_stub();
 }
 
 std::arch::global_asm!(
@@ -144,25 +134,7 @@ std::arch::global_asm!(
     "pop r11", "pop r10", "pop rax", "pop r9", "pop r8", "pop rdx", "pop rcx",
     "jmp qword ptr [rip + CR_ORIG_UI_REPLY]",
 
-    ".p2align 4",
-    ".globl cr_lock_stub",
-    "cr_lock_stub:",
-    "cmp rcx, qword ptr [rip + CR_NATIVES_LOCK_OBJ]",
-    "jne 2f",
-    "push rcx", "push rdx", "push r8", "push r9", "push rax", "push r10", "push r11",
-    "sub rsp, 0x60",
-    "movups [rsp + 0x20], xmm0", "movups [rsp + 0x30], xmm1",
-    "movups [rsp + 0x40], xmm2", "movups [rsp + 0x50], xmm3",
-    "call {tick_cb}",
-    "movups xmm0, [rsp + 0x20]", "movups xmm1, [rsp + 0x30]",
-    "movups xmm2, [rsp + 0x40]", "movups xmm3, [rsp + 0x50]",
-    "add rsp, 0x60",
-    "pop r11", "pop r10", "pop rax", "pop r9", "pop r8", "pop rdx", "pop rcx",
-    "2:",
-    "jmp qword ptr [rip + CR_ORIG_LOCK]",
-
     ui_cb = sym cr_ui_callback,
-    tick_cb = sym cr_tick_callback,
 );
 
 extern "C" fn cr_ui_callback(is_object: u32, rdx: usize, r8: usize) {
@@ -235,7 +207,6 @@ unsafe extern "win64" fn hook_set_list_total_focus(this_list: usize, total: u32,
 
 pub fn install(base: usize) {
     BASE.store(base, Ordering::Release);
-    CR_NATIVES_LOCK_OBJ.store(base + RVA_NATIVES_LOCK_OBJ, Ordering::Release);
 
     let check = |rva: usize, expected: &[u8]| -> bool {
         unsafe { std::slice::from_raw_parts((base + rva) as *const u8, expected.len()) == expected }
@@ -252,10 +223,7 @@ pub fn install(base: usize) {
         sdk::detour(base + RVA_UI_REPLY, ENTRY_UI_REPLY, &[], cr_ui_reply_stub as *const () as usize, &CR_ORIG_UI_REPLY)
     }
     .is_ok();
-    let ok_lk = unsafe {
-        sdk::detour(base + RVA_NATIVES_LOCK_FN, ENTRY_NATIVES_LOCK_FN, &[], cr_lock_stub as *const () as usize, &CR_ORIG_LOCK)
-    }
-    .is_ok();
+    let ok_lk = sdk::script_frame(cr_tick_callback);
     let ok_pool = check(RVA_GET_MAX_POOL, ENTRY_GET_MAX_POOL)
         && read::<u8>(base + RVA_GET_MAX_POOL + 6) == Some(0xC3)
         && unsafe {
@@ -281,7 +249,7 @@ pub fn install(base: usize) {
         .is_ok();
 
     tracing::info!(
-        "custom-radio wheel: hooks placed (ui_event={ok_ev}, ui_reply={ok_rp}, natives_lock={ok_lk}, refresh={}, pool_cap={ok_pool}, list_focus={ok_focus})",
+        "custom-radio wheel: hooks placed (ui_event={ok_ev}, ui_reply={ok_rp}, script_frame={ok_lk}, refresh={}, pool_cap={ok_pool}, list_focus={ok_focus})",
         HAVE_REFRESH_FIELD.load(Ordering::Relaxed)
     );
 }

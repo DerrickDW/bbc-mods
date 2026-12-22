@@ -1308,9 +1308,26 @@ fn register_swap_chain(sc: &IDXGISwapChain3) -> Result<(), String> {
 // COM Vtable Hook Callbacks
 // ============================================================================
 
+// Reuse the existing presentation queue for the optional script renderer.
+static SCRIPT_RENDERER: OnceLock<crate::bbc_video::Frame> = OnceLock::new();
+
+pub(super) fn subscribe(cb: Option<crate::bbc_video::Frame>) -> bool {
+    let Some(callback) = cb else { return false };
+    if !INSTALL_STARTED.load(Ordering::Acquire) { return false; }
+    let ok = SCRIPT_RENDERER.set(callback).is_ok()
+        || SCRIPT_RENDERER.get().is_some_and(|f| std::ptr::fn_addr_eq(*f, callback));
+    if ok { on_scene_start(); }
+    ok
+}
+
 fn on_present_common(swap_chain: *mut c_void) {
     if swap_chain.is_null() || RESIZES_IN_FLIGHT.load(Ordering::Acquire) != 0 {
         return;
+    }
+    if let Some(callback) = SCRIPT_RENDERER.get()
+        && let Some(queue) = unsafe { present_queue::get(swap_chain) }
+    {
+        callback(swap_chain, queue.as_raw());
     }
     if SEEN_SWAPCHAIN.load(Ordering::Relaxed) != swap_chain as usize {
         let queue = unsafe { present_queue::get(swap_chain) };

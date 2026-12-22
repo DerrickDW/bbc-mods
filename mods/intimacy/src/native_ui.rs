@@ -106,6 +106,7 @@ const MODAL_KIND_INCALL_STANDING: u8 = 9;
 static MODAL_HANDLE: AtomicU32 = AtomicU32::new(0);
 static MODAL_PENDING_OPEN: AtomicBool = AtomicBool::new(false);
 static MODAL_FROM_MISSION: AtomicBool = AtomicBool::new(false);
+static CHOICE_TARGET: AtomicU32 = AtomicU32::new(0);
 static MODAL_KIND: AtomicU8 = AtomicU8::new(MODAL_KIND_CRIB);
 static PENDING_CHOICE: AtomicU8 = AtomicU8::new(CHOICE_NONE);
 
@@ -194,15 +195,17 @@ pub(crate) fn map_feed_event_hash(hash: u32) -> Option<KitchenChoice> {
 
 /// Returns true if our native kitchen choice modal is currently open or queued to open.
 pub fn is_modal_open() -> bool {
-    MODAL_HANDLE.load(Ordering::Acquire) != 0 || MODAL_PENDING_OPEN.load(Ordering::Acquire)
+    MODAL_HANDLE.load(Ordering::Acquire) != 0 || MODAL_PENDING_OPEN.load(Ordering::Acquire) || crate::notice::occupied()
 }
 
 /// Queues opening the game's native Modal Choice Dialog on the next script-thread pump.
-pub fn open_kitchen_choice_modal(from_mission: bool) {
+pub fn open_kitchen_choice_modal(handle: u32) {
+    let from_mission = true;
     if is_modal_open() {
         return;
     }
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    CHOICE_TARGET.store(handle,Ordering::Release);
     MODAL_FROM_MISSION.store(from_mission, Ordering::Release);
     MODAL_KIND.store(if from_mission { MODAL_KIND_MISSION } else { MODAL_KIND_CRIB }, Ordering::Release);
     MODAL_PENDING_OPEN.store(true, Ordering::Release);
@@ -217,9 +220,10 @@ pub fn open_kitchen_choice_modal(from_mission: bool) {
 }
 
 /// Queues opening the game's native Modal Choice Dialog for any companion safehouse hangout (`from_mission = false`).
-pub fn open_companion_crib_choice_modal(display_name: &str, is_mandy: bool, is_male_partner: bool) {
-    if is_mandy {
-        open_crib_choice_modal();
+pub(crate) fn open_companion_crib_choice_modal(identity: crate::choice::Target) {
+    let (display_name,is_male_partner) = (identity.name,identity.male);
+    if identity.mandy {
+        open_crib_choice_modal(identity);
         return;
     }
     if is_modal_open() {
@@ -237,6 +241,7 @@ pub fn open_companion_crib_choice_modal(display_name: &str, is_mandy: bool, is_m
     let accept_lbl = if is_male_partner { TXT_CHOICE_KEEP_OUTFITS_MALE } else { TXT_CHOICE_KEEP_OUTFIT };
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     MODAL_FROM_MISSION.store(false, Ordering::Release);
+    CHOICE_TARGET.store(identity.handle,Ordering::Release);
     MODAL_KIND.store(MODAL_KIND_CRIB, Ordering::Release);
     MODAL_PENDING_OPEN.store(true, Ordering::Release);
     crate::undress::request_open_modal(
@@ -558,12 +563,13 @@ pub fn open_incall_standing_modal(client_name: &str, rate_usd: u32, already_paid
 }
 
 /// Queues opening the game's native Modal Choice Dialog for Mandy's safehouse hangout (`from_mission = false`).
-pub fn open_crib_choice_modal() {
+fn open_crib_choice_modal(identity: crate::choice::Target) {
     if is_modal_open() {
         return;
     }
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
     MODAL_FROM_MISSION.store(false, Ordering::Release);
+    CHOICE_TARGET.store(identity.handle,Ordering::Release);
     MODAL_KIND.store(MODAL_KIND_CRIB, Ordering::Release);
     MODAL_PENDING_OPEN.store(true, Ordering::Release);
     crate::undress::request_open_modal(
@@ -601,9 +607,9 @@ pub fn dismiss_kitchen_choice_modal() {
     }
 }
 
-/// Takes any completed player choice from the native modal dialog: `(choice, from_mission)`.
+/// Takes any completed player choice from the native modal dialog: `(choice, from_mission, expected_handle)`.
 /// Only consumes Mission/Crib choices (leaves StreetEscort, Flirt & StripClub choices for their own consumers).
-pub fn take_choice() -> Option<(KitchenChoice, bool)> {
+pub fn take_choice() -> Option<(KitchenChoice, bool, u32)> {
     let kind = MODAL_KIND.load(Ordering::Acquire);
     if kind != MODAL_KIND_CRIB && kind != MODAL_KIND_MISSION {
         return None;
@@ -615,7 +621,7 @@ pub fn take_choice() -> Option<(KitchenChoice, bool)> {
         CHOICE_DECLINE => KitchenChoice::Decline,
         _ => return None,
     };
-    Some((choice, MODAL_FROM_MISSION.load(Ordering::Acquire)))
+    Some((choice, MODAL_FROM_MISSION.load(Ordering::Acquire), CHOICE_TARGET.swap(0,Ordering::AcqRel)))
 }
 
 /// Takes any completed player choice from the native Club / Street Flirt modal dialog.
@@ -685,13 +691,20 @@ pub fn take_incall_standing_choice() -> Option<KitchenChoice> {
 /// choice modal is open, records the chosen option, dismisses the modal cleanly, and swallows the
 /// event so no vanilla feed handler reacts to our custom modal.
 pub extern "system" fn hook_ui_event_dispatch(bus: usize, event: usize) {
-    if is_modal_open() && is_valid_ptr(event) {
+    let script_dialog=crate::notice::occupied();
+    if (script_dialog || MODAL_HANDLE.load(Ordering::Acquire)!=0 ||
+            MODAL_PENDING_OPEN.load(Ordering::Acquire)) && is_valid_ptr(event) {
         let channel = unsafe { rd::<u32>(event + 0x08) }.unwrap_or(u32::MAX);
         if channel == UI_CHANNEL_FEED {
             let data = unsafe { rd::<usize>(event + 0x18) }.unwrap_or(0);
             if is_valid_ptr(data) {
                 let hash = unsafe { rd::<u32>(data + 0x08) }.unwrap_or(0);
-                if let Some(choice) = map_feed_event_hash(hash) {
+                if script_dialog {
+                    let button=match hash {
+                        HASH_FEED_ACCEPT=>1,HASH_FEED_OPTION=>2,HASH_FEED_BACK=>3,_=>0
+                    };
+                    if crate::notice::input(button) {return;}
+                } else if let Some(choice) = map_feed_event_hash(hash) {
                     let code = match choice {
                         KitchenChoice::Bikini => CHOICE_BIKINI,
                         KitchenChoice::Nude => CHOICE_NUDE,

@@ -1168,6 +1168,25 @@ pub fn active_scene_partner_ped() -> Option<usize> {
     active_companion_ped().or_else(live_partner_protag_ped)
 }
 
+pub(crate) fn choice_identity(ped: usize) -> Option<crate::choice::Target> {
+    if !is_ped_live(ped) || crate::rva::is_ped_dead_or_dying(ped) || local_player_ped()==Some(ped) {
+        return None;
+    }
+    let handle = entity_handle(ped)?;
+    let info = if active_companion_ped()==Some(ped) {
+        let st = STATE.lock().ok()?;
+        if ACTIVE_MANDY_HANDLE.load(Ordering::Acquire)!=handle { return None; }
+        (st.active_spec.display_name,st.active_spec.is_male())
+    } else if live_partner_protag_ped()==Some(ped) {
+        if crate::rva::is_lucia_ped(ped) { ("Lucia",false) }
+        else if crate::rva::is_jason_ped(ped) { ("Jason",true) }
+        else { return None; }
+    } else {
+        return None;
+    };
+    crate::choice::Target::identify(handle,crate::rva::is_mandy_ped(ped),Some(info))
+}
+
 /// Returns the display name of the currently active companion or nearby partner protagonist (or `"Partner"`).
 pub fn active_companion_name() -> &'static str {
     if active_companion_ped().is_some() {
@@ -1478,23 +1497,6 @@ pub fn tick_frame(
         && !crate::native_ui::is_modal_open()
         && !crate::rva::is_cellphone_active();
 
-    let resolve_prompt_partner = || -> (&'static str, bool, bool) {
-        if ACTIVE_MANDY_PED.load(Ordering::Acquire) != 0 {
-            STATE
-                .lock()
-                .map(|s| (s.active_spec.display_name, s.active_spec.is_mandy_bootycall, s.active_spec.is_male()))
-                .unwrap_or(("Mandy", true, false))
-        } else if LIVE_PARTNER_PED.load(Ordering::Acquire) != 0 {
-            if LIVE_PARTNER_IS_MALE.load(Ordering::Acquire) {
-                ("Jason", false, true)
-            } else {
-                ("Lucia", false, false)
-            }
-        } else {
-            ("Mandy", true, false)
-        }
-    };
-
     // 2a. Handle context-specific native furniture / public wall / car sex prompts
     if ui_free && furniture_prompt_visible() && (furn_primary || furn_secondary) {
         if let Some((prim, sec)) = crate::furniture::active_targets() {
@@ -1529,9 +1531,10 @@ pub fn tick_frame(
                         }
                     }
                 }
+                let Some(identity) = active_scene_partner_ped().and_then(choice_identity) else { return; };
+                let name = identity.name;
                 crate::furniture::arm_pending_scene(target);
-                let (name, is_mandy, is_male) = resolve_prompt_partner();
-                crate::native_ui::open_companion_crib_choice_modal(name, is_mandy, is_male);
+                crate::native_ui::open_companion_crib_choice_modal(identity);
                 tracing::info!(
                     "intimacy/bootycall: player selected 'Use {} with {name}' (anchor_type='{}', key={:#018x}, anchor=({:.2},{:.2},{:.2}), yaw={:.2}) -> opening native modal",
                     target.kind.prompt_noun(),
@@ -1568,8 +1571,9 @@ pub fn tick_frame(
                     }
                 }
             }
-            let (name, is_mandy, is_male) = resolve_prompt_partner();
-            crate::native_ui::open_companion_crib_choice_modal(name, is_mandy, is_male);
+            let Some(identity) = active_scene_partner_ped().and_then(choice_identity) else { return; };
+            let name = identity.name;
+            crate::native_ui::open_companion_crib_choice_modal(identity);
             tracing::info!("intimacy/bootycall: player selected 'Spend Time With {name}' -> opening native modal");
         } else if secondary_pressed && DISMISS_PROMPT_VISIBLE.load(Ordering::Acquire) {
             CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);

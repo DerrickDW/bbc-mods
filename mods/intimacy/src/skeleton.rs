@@ -7296,7 +7296,7 @@ pub extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usi
     let orig_pose = ORIG_POSE_UPDATE.load(Ordering::Acquire);
     if orig_pose != 0 {
         let f: extern "system" fn(usize, usize, usize) = unsafe { std::mem::transmute(orig_pose) };
-        f(skel, frame_data, map);
+        crate::pose_event::evaluate(f, skel, frame_data, map);
     }
 
     if ACTIVE.load(Ordering::Acquire) {
@@ -7335,6 +7335,7 @@ pub extern "C" fn hook_skel_update(skel: usize) {
     let orig_addr = ORIG_SKEL_UPDATE.load(Ordering::Acquire);
     if orig_addr != 0 {
         let orig: extern "C" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
+        let _restore = crate::bbc_pose::before_update(skel);
         orig(skel);
     }
 }

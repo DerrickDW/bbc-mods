@@ -8,6 +8,60 @@
 pub(crate) mod larp_loader;
 mod self_bootstrap;
 
+// A switch change during gameplay only affects the next launch.
+static HOOK_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static HOOK_START: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_hook_enabled_v1() -> bool {
+    HOOK_START.get().copied().unwrap_or(false)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_renderer_v1(cb:Option<intimacy::bbc_video::Frame>)->i32{
+    intimacy::bbc_video::connect(cb) as i32
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_map_events_v1(f:Option<extern "C" fn(u32,u32)->i32>)->i32 {
+    intimacy::map_events(f) as i32
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_stream_v1(callback:Option<intimacy::texture_stream::Lookup>)->i32 {
+    intimacy::connect_textures(callback) as i32
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_pose_v1(op:u32, ped:usize, owner:u64, channel:u32,
+        rows:*const intimacy::bbc_pose::Row, count:u32)->i32 {
+    unsafe { intimacy::bbc_pose::update(op,ped,owner,channel,rows,count) }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_pose_pass_v1(listener:Option<intimacy::pose_event::Listener>)->Option<intimacy::pose_event::Evaluate> {
+    intimacy::pose_event::register(listener)
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_notice_v1(op:u32,token:u32,data:*const u8)->i32 {
+    unsafe { intimacy::sdk_notice(op,token,data) }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_pause_v1(op:u32,slot:u32,generation:u32)->i32 {
+    bbc_mods::pause_entries::pause_request(op,slot,generation)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_tile_v1(op:u32,id:u32,icon:u64)->i32 {intimacy::client_tile(op,id,icon)}
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_phone_v1(op:u32,arg:u32)->i32 { intimacy::phone_request(op,arg) }
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_frame_release_v1(f:Option<bbc_mods::frame::ReleaseFn>)->bool {
+    bbc_mods::frame::ready() && f.is_some_and(bbc_mods::frame::register_release)
+}
+#[cfg(test)]
+mod wardrobe_test;
+
+/// ABI extension for resident add-ons. Calls are serialized on the active script frame.
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_script_frame_v1(f: Option<bbc_mods::frame::Callback>) -> i32 {
+    if !bbc_mods::frame::ready() { return -2; }
+    if f.is_some_and(bbc_mods::frame::subscribe) { 0 } else { -1 }
+}
+
 use std::ffi::{CStr, c_char};
 use std::fs::OpenOptions;
 use std::path::PathBuf;
@@ -236,6 +290,15 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         bbc_mods::host::set_detour(detour_bridge);
         bbc_mods::host::set_call_site(call_site_bridge);
         bbc_mods::host::set_title_tls_index(tls_index);
+        bbc_mods::switches::register(bbc_mods::switches::Switch {
+            group: "BBCVIHook",
+            key: "bbcvi_hook.enabled",
+            label: "Enable BBCVIHook on launch",
+            help: "Load third-party scripts on the next game start. Only use trusted mods.",
+            get: || HOOK_NEXT.load(std::sync::atomic::Ordering::Acquire),
+            set: |on| HOOK_NEXT.store(on, std::sync::atomic::Ordering::Release),
+        });
+        let _ = HOOK_START.set(HOOK_NEXT.load(std::sync::atomic::Ordering::Acquire));
         undress_wardrobe::install(base);
         classic_mode::install(base);
         first_person::install(base);

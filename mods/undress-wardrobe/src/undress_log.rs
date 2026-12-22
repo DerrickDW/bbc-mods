@@ -78,11 +78,6 @@ const PROBES: &[(&str, usize, &[u8], &[usize])] = &[
 const MAX_PROBES: usize = 64;
 const STUB_STRIDE: usize = 128;
 
-/// The natives lock (`0x140004b40`, rcx = &lock); script commands take it with rcx = the natives lock object.
-const LOCK_RVA: usize = 0x0000_4B40;
-const LOCK_ENTRY: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56];
-const NATIVES_LOCK_RVA: usize = 0x0AAD_44E0;
-
 // Worn list (council/undress/helper-A.md, VERIFIED handle lookup 0x1450a16e0).
 const PLAYER_PED_RVA: usize = 0x0AB5_6E38;
 const COMP_MUL_RVA: usize = 0x0ABB_EECC;
@@ -92,8 +87,6 @@ const COMP_POOL_RVA: usize = 0x0ABB_EEE8;
 static BASE: AtomicUsize = AtomicUsize::new(0);
 #[unsafe(no_mangle)]
 static UNDRESS_ORIGS: [AtomicUsize; MAX_PROBES + 1] = [const { AtomicUsize::new(0) }; MAX_PROBES + 1];
-#[unsafe(no_mangle)]
-static UNDRESS_NATIVES_LOCK: AtomicUsize = AtomicUsize::new(usize::MAX);
 static CALLS: [AtomicU32; MAX_PROBES] = [const { AtomicU32::new(0) }; MAX_PROBES];
 static WINDOW: [AtomicU32; MAX_PROBES] = [const { AtomicU32::new(u32::MAX) }; MAX_PROBES];
 static IN_WINDOW: [AtomicU32; MAX_PROBES] = [const { AtomicU32::new(0) }; MAX_PROBES];
@@ -101,10 +94,6 @@ static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static WRITTEN: AtomicU64 = AtomicU64::new(0);
 const MAX_LINES: u64 = 400_000;
 static CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-
-// Lock-free "seen" table of script-command callers (return addresses of natives-lock calls).
-const SEEN_SLOTS: usize = 1 << 16;
-static SEEN: [AtomicUsize; SEEN_SLOTS] = [const { AtomicUsize::new(0) }; SEEN_SLOTS];
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -115,7 +104,6 @@ unsafe extern "system" {
 
 unsafe extern "C" {
     fn undress_stubs();
-    fn undress_lock_stub();
 }
 
 macro_rules! stubs {
@@ -139,27 +127,7 @@ macro_rules! stubs {
                 "pop r11", "pop r10", "pop rax", "pop r9", "pop r8", "pop rdx", "pop rcx",
                 concat!("jmp qword ptr [rip + UNDRESS_ORIGS + ", $n, "*8]"),
             )*
-            ".p2align 7",
-            ".globl undress_lock_stub",
-            "undress_lock_stub:",
-            "cmp rcx, qword ptr [rip + UNDRESS_NATIVES_LOCK]",
-            "jne 2f",
-            "push rcx", "push rdx", "push r8", "push r9", "push rax", "push r10", "push r11",
-            "sub rsp, 0x60",
-            "movups [rsp + 0x20], xmm0", "movups [rsp + 0x30], xmm1",
-            "movups [rsp + 0x40], xmm2", "movups [rsp + 0x50], xmm3",
-            "mov rcx, [rsp + 0x98]",
-            // rsi = the native's call context in the standard wrapper (`mov rsi, rcx` before the lock call).
-            "mov rdx, rsi",
-            "call {lock_seen}",
-            "movups xmm0, [rsp + 0x20]", "movups xmm1, [rsp + 0x30]",
-            "movups xmm2, [rsp + 0x40]", "movups xmm3, [rsp + 0x50]",
-            "add rsp, 0x60",
-            "pop r11", "pop r10", "pop rax", "pop r9", "pop r8", "pop rdx", "pop rcx",
-            "2:",
-            concat!("jmp qword ptr [rip + UNDRESS_ORIGS + ", 64, "*8]"),
             probe = sym probe_entry,
-            lock_seen = sym lock_seen,
         );
     };
 }
@@ -379,53 +347,9 @@ fn dump(what: &str, from: usize, len: usize) {
         log(format!("  +{:03x} {}", i * 32, words.join(" ")));
     }
 }
-static CAPTURED: AtomicU32 = AtomicU32::new(0);
-const CAPTURE_MAX: u32 = 60_000;
-
-extern "C" fn lock_seen(ret: usize, ctx: usize) {
+extern "C" fn script_frame() {
     crate::undress::tick();
     crate::wardrobe::tick();
-    if !LOG_ON.load(Ordering::Relaxed) {
-        return;
-    }
-    if (ms() as u64) < CAPTURE_UNTIL.load(Ordering::Relaxed) && CAPTURED.fetch_add(1, Ordering::Relaxed) < CAPTURE_MAX {
-        let args = read::<usize>(ctx).and_then(|a| read::<[u64; 6]>(a));
-        let tid = unsafe { GetCurrentThreadId() };
-        match args {
-            Some(a) => log(format!(
-                "{} t{tid} NAT {} args {:x} {:x} {:x} {:x} {:x} {:x}",
-                ms(),
-                rel(ret),
-                a[0],
-                a[1],
-                a[2],
-                a[3],
-                a[4],
-                a[5]
-            )),
-            None => log(format!("{} t{tid} NAT {} (no args)", ms(), rel(ret))),
-        }
-    }
-    lock_first_seen(ret);
-}
-
-fn lock_first_seen(ret: usize) {
-    let mut i = (ret.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 48) & (SEEN_SLOTS - 1);
-    for _ in 0..SEEN_SLOTS {
-        let cur = SEEN[i].load(Ordering::Relaxed);
-        if cur == ret {
-            return;
-        }
-        if cur == 0 {
-            if SEEN[i].compare_exchange(0, ret, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
-                let tid = unsafe { GetCurrentThreadId() };
-                log(format!("{} t{} NATIVE first {}", ms(), tid, rel(ret)));
-                return;
-            }
-            continue;
-        }
-        i = (i + 1) & (SEEN_SLOTS - 1);
-    }
 }
 
 /// The player's worn list as text lines, or None when it cannot be read now.
@@ -552,7 +476,6 @@ pub fn install(base: usize, log_on: bool) {
     LOG_ON.store(log_on, Ordering::Release);
     BASE.store(base, Ordering::Release);
     let _ = ms();
-    UNDRESS_NATIVES_LOCK.store(base + NATIVES_LOCK_RVA, Ordering::Release);
     let stubs = undress_stubs as *const () as usize;
     let mut placed = 0;
     // Always place the two wheel UI probes (`ui_event`, `ui_reply`) so Undress and Radio work without BBC_UNDRESS_LOG.
@@ -566,18 +489,10 @@ pub fn install(base: usize, log_on: bool) {
         }
     }
     // SAFETY: as above.
-    match bbc_mods::host::detour_rip(
-        base + LOCK_RVA,
-        LOCK_ENTRY,
-        &[],
-        undress_lock_stub as *const () as usize,
-        &UNDRESS_ORIGS[MAX_PROBES],
-    ) {
-        Ok(()) => placed += 1,
-        Err(e) => log(format!("hook natives_lock NOT placed: {e}")),
-    }
-    log(format!("undress log: {placed}/{} hooks placed", PROBES.len() + 1));
-    tracing::info!("undress log: {placed}/{} hooks placed", PROBES.len() + 1);
+    let subscribed = bbc_mods::frame::subscribe(script_frame);
+    tracing::info!("wardrobe: script frame subscription={subscribed}");
+    log(format!("undress log: {placed}/{} hooks placed", PROBES.len()));
+    tracing::info!("undress log: {placed}/{} hooks placed", PROBES.len());
     let _ = std::thread::Builder::new().name("undress-log".into()).spawn(writer);
 }
 

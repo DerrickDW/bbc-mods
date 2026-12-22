@@ -30,8 +30,37 @@ def write_zip_entry(z: zipfile.ZipFile, arcname: str, src: pathlib.Path) -> None
     z.writestr(info, src.read_bytes(), compresslevel=9)
 
 
+HOOK_SHA256 = "7dd934d13e7ff3f9250f2b02f1327eba2036c895c5ebad9c3e3d48419798a8bf"
+
+
+def add_hook(z, archive):
+    # Loader plugins live next to the payload. Script support always lives at
+    # the launcher root, including on LARP installations with a separate bin/.
+    plugins, files = {}, {}
+    if not archive or sha256(archive) != HOOK_SHA256:
+        raise ValueError("Expected BBCVIHook 0.5.9.3 archive (see release workflow)")
+    with zipfile.ZipFile(archive) as hook:
+        for path in ("mods/BBCVIHook.dll", "mods/zz_BBCVIFrame.dll",
+                     "mods/BBCVIHook/compat/ViceHook.dll", "mods/BBCVIHook/compat/vise-luau.asi",
+                     "mods/BBCVIHook/lib/list_menu_helpers.luau", "mods/BBCVIHook/lib/prompt_helpers.luau",
+                     "THIRD-PARTY-NOTICES.txt", "Luau-LICENSE.txt", "json-LICENSE.MIT"):
+            data = hook.read(path)
+            if path.count("/") == 1:
+                dest = "bin/" + path
+                plugins[path] = hashlib.sha256(data).hexdigest()
+            else:
+                dest = path if "/" in path else "mods/BBCVIHook/" + path
+                files[dest] = hashlib.sha256(data).hexdigest()
+            if dest in z.namelist() or not data:
+                raise ValueError(f"Bad hook entry {dest}")
+            z.writestr(zipfile.ZipInfo(dest, (2026, 1, 1, 0, 0, 0)), data,
+                       compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    return plugins, files
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--hook-kit", type=pathlib.Path, help="Pinned BBCVIHook SDK zip for universal builds")
     ap.add_argument("--universal", action="store_true", help="Pack universal xinput1_4.dll + bbc_mods.dll zip")
     ap.add_argument("--loader", type=pathlib.Path, help="Path to built xinput1_4.dll")
     ap.add_argument("--payload", type=pathlib.Path, help="Path to built bbc_mods.dll")
@@ -65,6 +94,7 @@ def main() -> None:
             write_zip_entry(z, "bin/bbc_mods.dll", a.payload)
             for plug in a.plugin:
                 write_zip_entry(z, f"bin/mods/{plug.name}", plug)
+            hook_plugins, hook_files = add_hook(z, a.hook_kit)
             if a.radio_tools:
                 cmd_f = a.radio_tools / "Edit-Radio-Stations.cmd"
                 txt_f = a.radio_tools / "HOW-TO-ADD-MUSIC.txt"
@@ -144,7 +174,8 @@ def main() -> None:
             "size": zpath.stat().st_size,
             "loader_sha256": sha256(a.loader),
             "payload_sha256": sha256(a.payload),
-            "plugins": plugins_map,
+            "plugins": {**plugins_map, **hook_plugins},
+            "hook_files": hook_files,
             "previous": prev,
         }
         text = json.dumps(cat, indent=2, ensure_ascii=False) + "\n"

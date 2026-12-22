@@ -17,11 +17,17 @@ Please stop requesting support for either tool. This decision is final.
 
 I’ve experienced harassment and racist abuse from some members of the GTA 6 modding community. I’ve also encountered white supremacist views among some of those members. Those experiences led me to set this boundary for the project.
 
-**PC mod compatibility** — We don’t currently support third-party mods, frameworks, or loaders. Once GTA 6 officially launches on PC, we’ll allow compatibility with other PC mods.
+**Third-party support** — BBCVIHook provides script compatibility. Please contact individual authors for support with their own mods or loaders.
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.74**. Updating the manager app itself is a separate step.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.75**. Updating the manager app itself is a separate step.
+
+## What's new in v0.7.75
+
+**[BBCVIHook 0.5.9.3](https://github.com/fxceless/BBCVIHook)** is included in BBC Mod Manager 0.3.75. Script-based mods work. Animation-based mods can fail because of conflicts.
+
+Open **Mods → BBCVIHook** to control script loading on the next launch. The switch defaults to on. Install trusted scripts separately. For hook issues, use the [BBCVIHook issue tracker](https://github.com/fxceless/BBCVIHook/issues).
 
 ## What's new in v0.7.74
 
@@ -323,19 +329,24 @@ cargo build --release --manifest-path manager/Cargo.toml
 To package a release zip and update `manager/catalog.json`:
 
 ```powershell
+gh release download v0.5.9.3 --repo fxceless/BBCVIHook -p BBCVIHook-0.5.9.3-win64.zip -O bbcvi-hook.zip
 python tools/make-release.py `
   --universal `
+  --hook-kit bbcvi-hook.zip `
   --loader loader/target/release/xinput1_4.dll `
   --payload payload/target/release/bbc_mods.dll `
   --plugin mods/custom-radio/target/release/custom_radio.dll `
   --plugin mods/chainsaw/target/release/chainsaw.dll `
   --plugin mods/car-wardrobe/target/release/car_wardrobe.dll `
+  --plugin mods/vi-body/target/release/vi_body.dll `
+  --plugin mods/lucia-emotes/target/release/lucia_emotes.dll `
+  --plugin mods/salon-plus/target/release/salon_plus.dll `
   --radio-tools mods/custom-radio/tools `
-  --intimacy-packs ../visf/packs `
+  --intimacy-packs mods/intimacy/packs `
   --patch-notes PATCH-NOTES.md `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.19 `
-  --version 0.7.19 `
+  --manager-version 0.3.75 `
+  --version 0.7.75 `
   --out dist
 ```
 

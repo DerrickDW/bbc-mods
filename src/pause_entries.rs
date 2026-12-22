@@ -744,6 +744,9 @@ unsafe fn focused_button(base: usize) -> (u32, String) {
             return (code, format!("path [{}] key {:#x}/{:#x}", ids.join(" "), key.0, key.1));
         }
     }
+    if let Some(code)=sidebar_rows().lock().ok().and_then(|r|r.lookup(key)) {
+        return (code,format!("script entry {code}"));
+    }
     (3, format!("path [{}] key {:#x}/{:#x} (mods {:?}, settings {:?})", ids.join(" "), key.0, key.1, keys[0], keys[1]))
 }
 
@@ -762,6 +765,7 @@ fn clear_behaviours() {
 
 /// One injection attempt on the live landing view. Returns true when done (inserted, already
 /// present, or given up for good), false to try again next frame.
+include!("pause_ui.rs");
 unsafe fn inject_entries(base: usize) -> bool {
     let view = unsafe { lookup_live_pause_view(base) };
     if view.is_null() {
@@ -776,6 +780,7 @@ unsafe fn inject_entries(base: usize) -> bool {
     };
     let mut settings: Option<(u32, *mut c_void, *mut c_void)> = None;
     let mut present = [std::ptr::null_mut::<c_void>(); ENTRIES.len()];
+    let mut script_present = [std::ptr::null_mut::<c_void>(); SCRIPT_COUNT];
     for i in 0..count as usize {
         let child = unsafe { *children.add(i) };
         if child.is_null() || unsafe { *(child as *const usize) } != base + VT_SIDEBAR_BUTTON {
@@ -786,6 +791,9 @@ unsafe fn inject_entries(base: usize) -> bool {
             continue;
         }
         let label = unsafe { *((text as usize + 0x198) as *const u32) };
+        if let Some(slot)=script_present.get_mut(label.wrapping_sub(sidebar::LABEL) as usize) {
+            *slot=child;
+        }
         if label == HASH_SETTINGS_LABEL {
             settings = Some((i as u32, child, text));
         }
@@ -850,6 +858,7 @@ unsafe fn inject_entries(base: usize) -> bool {
         store_behaviours(&ENTRY_BEHS[k], &behs);
         slot += 1;
     }
+    added+=unsafe {insert_script_buttons(base,stack_panel,settings_btn,settings_text,script_present,slot)};
     LAST_FOCUS.store(0, Ordering::Release);
     {
         let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
@@ -890,7 +899,7 @@ static LABELS: std::sync::Mutex<Vec<(u32, &'static std::ffi::CStr)>> = std::sync
 
 /// Dynamic UTF-8 texts (e.g. live radio station / song / artist names), stored in a fixed static ring buffer so
 /// pointers handed to the game's UI stay valid across many updates with zero heap leaks or use-after-free.
-const DYN_RING_SLOTS: usize = 64;
+const DYN_RING_SLOTS: usize = 512;
 const DYN_BUF_LEN: usize = 256;
 
 struct DynRing {
@@ -941,7 +950,7 @@ pub fn set_dynamic_label(hash: u32, text: Option<&str>) {
         buf[..bytes.len()].copy_from_slice(bytes);
         buf[bytes.len()] = 0;
         let ptr = buf.as_ptr() as *const c_char;
-        d.entries.retain(|(h, _)| *h != hash);
+        d.entries.retain(|(h, p)| *h != hash && *p != ptr);
         d.entries.push((hash, ptr));
     } else {
         d.entries.retain(|(h, _)| *h != hash);
@@ -1029,7 +1038,7 @@ unsafe extern "system" fn hook_page_exit(host: *mut c_void, a1: usize, a2: usize
             LAST_FOCUS.store(focus, Ordering::Release);
             LAST_FOCUS_MS.store(now_ms().max(1), Ordering::Release);
             tracing::info!(
-                focus = ["none", "Mod Settings", "stock Settings", "another button"][focus as usize],
+                focus = ["none", "Mod Settings", "stock Settings", "another button"].get(focus as usize).copied().unwrap_or("script entry"),
                 detail = %detail,
                 "pause_menu: landing page leaves"
             );
@@ -1100,10 +1109,16 @@ unsafe extern "system" fn hook_launch_node_exec(node: *mut c_void, a1: usize, a2
             let last = LAST_FOCUS.load(Ordering::Acquire);
             let fresh = now_ms().saturating_sub(LAST_FOCUS_MS.load(Ordering::Acquire)) <= 2_000;
             let decided = match now_focus {
-                1..=2 => now_focus,
+                1..=2 | 4.. => now_focus,
                 _ if fresh => last,
                 _ => 0,
             };
+            if decided>=4 && (now_focus==decided || !landing) &&
+                sidebar_rows().lock().is_ok_and(|mut rows|rows.click(decided)) {
+                LAST_FOCUS.store(0,Ordering::Release);
+                tracing::info!("BBCVIHook native pause route {} selected",decided);
+                return 1;
+            }
             let pick_mods = decided == 1;
             if LAUNCH_TRACES.load(Ordering::Acquire) <= 10 {
                 tracing::info!(now_focus, detail = %detail, last_focus = last, fresh, pick_mods, "pause_menu: launch decision");

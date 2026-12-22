@@ -1,3 +1,15 @@
+## BBC Mods v0.7.75 + BBC Mod Manager v0.3.75
+
+### BBCVIHook 0.5.9.3
+
+Script-based mods work. Animation-based mods can fail because of conflicts.
+
+Use **Update Mods** in BBC Mod Manager. Open **Mods → BBCVIHook** to change the startup switch. The hook defaults to on and respects your saved setting. Restart the game after changing it. Install trusted scripts separately.
+
+[Setup and SDK](https://github.com/fxceless/BBCVIHook)
+
+---
+
 ## BBC Mods v0.7.74 + BBC Mod Manager v0.3.74
 
 ### VISF v0.1.33

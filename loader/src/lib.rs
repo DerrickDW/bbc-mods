@@ -415,6 +415,26 @@ unsafe extern "system" fn title_entry_trampoline(param: *mut c_void) -> u32 {
     unsafe { real_entry(param) }
 }
 
+fn enabled_at_start(name: &str, hook: bool) -> bool {
+    hook || !(name.eq_ignore_ascii_case("BBCVIHook.dll") || name.eq_ignore_ascii_case("zz_BBCVIFrame.dll"))
+}
+
+#[cfg(test)]
+mod hook_tests {
+    use super::enabled_at_start;
+    #[test]
+    fn startup_switch_only_controls_the_hook_pair() {
+        for name in ["BBCVIHook.dll", "ZZ_bbcviFRAME.DLL"] {
+            assert!(!enabled_at_start(name, false));
+            assert!(enabled_at_start(name, true));
+        }
+        for name in ["bbc_mods.dll", "custom_radio.dll", "other.dll"] {
+            assert!(enabled_at_start(name, false));
+            assert!(enabled_at_start(name, true));
+        }
+    }
+}
+
 fn load_and_init_mod_dlls(base: usize, tls_idx: u32) {
     let mut candidates: Vec<PathBuf> = Vec::new();
     let mut seen_names: Vec<String> = Vec::new();
@@ -464,7 +484,13 @@ fn load_and_init_mod_dlls(base: usize, tls_idx: u32) {
     }
 
     type InitFn = unsafe extern "C" fn(usize, u32);
+    let mut hook_enabled = false;
     for dll_path in candidates {
+        let name = dll_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !enabled_at_start(name, hook_enabled) {
+            log_line(&format!("BBCVIHook is off, skipping {name}"));
+            continue;
+        }
         let wide: Vec<u16> = dll_path.as_os_str().encode_wide().chain(Some(0)).collect();
         let h = unsafe { LoadLibraryW(wide.as_ptr()) };
         if h.is_null() {
@@ -482,6 +508,12 @@ fn load_and_init_mod_dlls(base: usize, tls_idx: u32) {
                 dll_path.display()
             ));
             unsafe { init(base, tls_idx) };
+            if name.eq_ignore_ascii_case("bbc_mods.dll")
+                && let Some(query) = unsafe { GetProcAddress(h, b"bbc_sdk_hook_enabled_v1\0".as_ptr()) }
+            {
+                let enabled: unsafe extern "C" fn() -> bool = unsafe { std::mem::transmute(query) };
+                hook_enabled = unsafe { enabled() };
+            }
         } else {
             log_line(&format!(
                 "loaded {} (no bbc_mod_init export; DllMain-only plugin)",

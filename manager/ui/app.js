@@ -538,6 +538,15 @@ function renderMods() {
     zones[1].push({ el: r, help: s.help, act: () => toggle(), left: () => toggle(false), right: () => toggle(true), disabled: needsOff });
   });
   d.append(box);
+  if (m.id === "bbcvi-hook") {
+    const actions = el("div", "actions-row");
+    const link = el("button", "btn", chineseUI ? "安装说明与 SDK" : "Setup & SDK");
+    const open = () => call("open_bbcvi_hook");
+    link.onclick = open;
+    actions.append(link);
+    zones[1].push({ el: link, help: m.description, act: open });
+    d.append(actions);
+  }
   if (m.id === "custom-radio") {
     d.append(el("div", "section-title", (chineseUI ? "电台编辑器" : "Station Editor")));
     const actions = el("div", "actions-row");

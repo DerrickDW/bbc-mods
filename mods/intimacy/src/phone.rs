@@ -2581,6 +2581,7 @@ pub unsafe extern "win64" fn hook_ui_datamodel_path_canonicalize(path_ptr: usize
 
 /// Instantiates a native prefab item bound to `[IntimacyMandyRoot, field_hash]` and inserts it into
 /// `target_container` at `index` using Rockstar's own `CreateAndInsertUIItem` (`0x141998390`).
+include!("contact_ui.rs");
 unsafe fn insert_native_ui_item_ex(
     b: usize,
     creator: usize,
@@ -2590,11 +2591,15 @@ unsafe fn insert_native_ui_item_ex(
     index: u32,
     is_selected: u8,
 ) {
+    unsafe { insert_at_root(b,creator,target_container,HASH_ROOT_MANDY,field_hash,template_hash,index,is_selected) };
+}
+unsafe fn insert_at_root(b:usize,creator:usize,target_container:usize,root:u32,field_hash:u32,
+                        template_hash:u32,index:u32,is_selected:u8) {
     let mut ctx = PathDataContext {
         vtable: b + RVA_UI_PATH_DATA_CONTEXT_VTABLE,
         refcount: 1,
         _pad: 0,
-        path: UiDataModelPathBuf::pair(HASH_ROOT_MANDY, field_hash),
+        path: UiDataModelPathBuf::pair(root, field_hash),
     };
     ctx.path.fix_span_ptr();
 
@@ -2850,6 +2855,7 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
             unsafe {
                 crate::fappages::inject_homescreen_tile(b, creator, container);
                 crate::pester::inject_homescreen_tile(b, creator, container);
+                crate::pester::script_tiles(b, creator, container);
             }
             IN_REFRESH_HOOK.with(|c| c.set(false));
         }
@@ -2859,7 +2865,10 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
     let expose_mandy = should_expose_mandy();
     let expose_jason_lucia = should_expose_jason_lucia();
     let expose_lucia = should_expose_lucia_contacts();
-    if (!expose_mandy && !expose_jason_lucia && !expose_lucia) || !ensure_registered_ui_thread() {
+    let script_slots = if root_hash == HASH_UI_CONTACTS_APP && prop_hash == HASH_CONTACTS_DATA_LIST {
+        routes::LIST.lock().map_or(0,|mut s|s.refresh())
+    } else {0};
+    if (!expose_mandy && !expose_jason_lucia && !expose_lucia && script_slots==0) || !ensure_registered_ui_thread() {
         return ret;
     }
 
@@ -2891,6 +2900,7 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
                         insert_native_ui_item(b, creator, container, HASH_FIELD_CONTACT, 0, idx);
                     }
                 }
+                script_contacts(b,creator,container,script_slots);
             }
             IN_REFRESH_HOOK.with(|c| c.set(false));
             let count_after = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
@@ -3153,6 +3163,12 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         }
     };
 
+    if channel_hash==0x7ee5dfb9 && is_valid_ptr(event_ptr)
+        && let Some(choose)=crate::MAP_KEY.get()
+        && let Some(row)=unsafe{rd::<UiScriptEvent>(event_ptr)}
+        && row.hash_param==0x2992cae8 && row.int_param>=0
+        && choose(row.event_hash,row.int_param as u32)==1
+    { return; }
     if IN_EVENT_HOOK.with(|c| c.get()) || !is_cellphone_channel(channel_hash) || !is_valid_ptr(event_ptr) {
         call_orig();
         return;
@@ -3169,11 +3185,13 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         return;
     }
 
+    if contact_input(ev.event_hash,ev.hash_param) {return;}
     // Route home screen Fappages & Pester tile + app events cleanly before Mandy's classifier.
     let chat_open = MANDY_CHAT_OPEN.load(Ordering::Acquire);
     if !chat_open || crate::fappages::is_open() || crate::pester::is_open() {
         IN_EVENT_HOOK.with(|c| c.set(true));
-        let handled = crate::fappages::handle_cellphone_event(ev.event_hash, ev.hash_param)
+        let handled = crate::pester::script_input(ev.event_hash,ev.hash_param)
+            || crate::fappages::handle_cellphone_event(ev.event_hash, ev.hash_param)
             || crate::pester::handle_cellphone_event(ev.event_hash, ev.hash_param);
         IN_EVENT_HOOK.with(|c| c.set(false));
         if handled {

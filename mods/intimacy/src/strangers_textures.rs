@@ -446,6 +446,7 @@ unsafe extern "system" fn open_file(_: usize, path: *const u16, iid: *const u8, 
             return hr;
         };
         let name = String::from_utf16_lossy(std::slice::from_raw_parts(path, n));
+        crate::texture_stream::opened(*out,&name);
         if !is_ui(&name)
             && !GAME_UI.get().is_some_and(|p| {
                 p.to_string_lossy()
@@ -511,6 +512,15 @@ unsafe extern "system" fn create_queue(_: usize, desc: *const u8, iid: *const u8
 
 unsafe extern "system" fn enqueue_request(this: usize, request: *const Request) {
     let Some(queue) = QUEUE.get() else { return };
+    if let Some(r)=unsafe{request.as_ref()}
+        && r.destination!=0
+        && let Some(bytes)=crate::texture_stream::lookup(r.source,r.options,r.offset,r.source_size,r.destination_size)
+    {
+        let decoded=Request{options:MEMORY,source:bytes,offset:0,source_size:r.destination_size,
+                            intermediate_size:0,..*r};
+        unsafe{(queue.enqueue)(this,&decoded)};
+        return;
+    }
     // SAFETY: requests and their file source are live during EnqueueRequest.
     // The runner copies a submitted request by value before returning.
     if let Some(r) = unsafe { request.as_ref() }

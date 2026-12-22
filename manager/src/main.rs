@@ -90,6 +90,8 @@ struct UniversalPackage {
     #[serde(default)]
     plugins: BTreeMap<String, String>,
     #[serde(default)]
+    hook_files: BTreeMap<String, String>,
+    #[serde(default)]
     previous: Vec<Known>,
 }
 
@@ -1417,7 +1419,14 @@ fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>,
                 let p = layout.dir.join(rel);
                 file_hash(app, &p).is_some_and(|got| got.eq_ignore_ascii_case(want))
             });
-            if u.loader_sha256.eq_ignore_ascii_case(lh) && u.payload_sha256.eq_ignore_ascii_case(ph) && plugins_ok {
+            let support_ok = u.hook_files.iter().all(|(rel, want)| {
+                rel.starts_with("mods/BBCVIHook/") && safe_rel(rel)
+                    .and_then(|path| file_hash(app, &layout.home.join(path)))
+                    .is_some_and(|got| got.eq_ignore_ascii_case(want))
+            });
+            if u.loader_sha256.eq_ignore_ascii_case(lh) && u.payload_sha256.eq_ignore_ascii_case(ph)
+                && plugins_ok && support_ok
+            {
                 if packs_ok {
                     return (Some(cat.version.clone()), Some("universal"), true);
                 }
@@ -1436,6 +1445,8 @@ fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>,
             "mods/car_wardrobe.dll",
             "mods/lucia_emotes.dll",
             "mods/salon_plus.dll",
+            "mods/BBCVIHook.dll",
+            "mods/zz_BBCVIFrame.dll",
         ]
             .iter()
             .all(|rel| layout.dir.join(rel).is_file());
@@ -3737,6 +3748,16 @@ async fn open_vodka_releases(window: tauri::WebviewWindow) -> Result<(), String>
 }
 
 #[tauri::command]
+async fn open_bbcvi_hook(window: tauri::WebviewWindow) -> Result<(), String> {
+    if !window.is_focused().unwrap_or(false) { return Ok(()); }
+    std::process::Command::new("explorer")
+        .arg("https://github.com/fxceless/BBCVIHook#get-started")
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn open_releases(window: tauri::WebviewWindow) -> Result<(), String> {
     if !window.is_focused().unwrap_or(false) {
         return Ok(());
@@ -3800,6 +3821,7 @@ fn main() {
             apply_pester_patch,
             restore_pester_patch,
             open_releases,
+            open_bbcvi_hook,
             open_larp_releases,
             open_vodka_releases
         ])
@@ -3820,6 +3842,12 @@ mod tests {
         assert!(c.mods.iter().any(|m| m.id == "chainsaw"));
         assert!(c.mods.iter().any(|m| m.id == "car-wardrobe"));
         assert!(c.mods.iter().any(|m| m.id == "lucia-emotes"));
+        let hook = c.mods.iter().find(|m| m.id == "bbcvi-hook").unwrap();
+        assert_eq!(hook.tag, "SCRIPTS");
+        assert!(!hook.always_on && hook.switches.len() == 1);
+        assert_eq!(hook.switches[0].key, "bbcvi_hook.enabled");
+        assert!(hook.switches[0].default_on);
+        assert!(hook.description.contains("Animation-based mods"));
     }
 
     #[test]
@@ -3910,10 +3938,28 @@ mod tests {
             fs::write(dir.join("intimacy-keys.ini"), b"custom").unwrap();
             let layout = find_layout(&dir).unwrap();
             let progress = |_: &str, _: u64, _: u64| {};
+            let user_mod = dir.join("mods/BBCVIHook/scripts/keep.luau");
+            fs::create_dir_all(user_mod.parent().unwrap()).unwrap();
+            fs::write(&user_mod, b"unchanged").unwrap();
+            write_switch(&layout.ini(), "BBCVIHook", "bbcvi_hook.enabled", false).unwrap();
             install_zip(&progress, &layout, &cat, &make_universal_zip(&dir, "old.zip", b"OLD")).unwrap();
             install_zip(&progress, &layout, &cat, &zip).unwrap();
             assert!(intimacy_packs_present(&layout));
             assert!(bin.join("mods/vi_body.dll").is_file());
+            let spec = cat.universal.as_ref().unwrap();
+            assert!(spec.plugins.contains_key("mods/BBCVIHook.dll"));
+            assert!(spec.plugins.contains_key("mods/zz_BBCVIFrame.dll"));
+            assert_eq!(spec.hook_files.len(), 7);
+            for (rel, hash) in &spec.hook_files {
+                assert_eq!(&sha256_file(&dir.join(rel)).unwrap(), hash);
+            }
+            for (rel, hash) in &spec.plugins {
+                assert_eq!(&sha256_file(&bin.join(rel)).unwrap(), hash);
+            }
+            assert_eq!(fs::read(&user_mod).unwrap(), b"unchanged");
+            assert!(!read_switches(&layout.ini())["bbcvi_hook.enabled"]);
+            write_switch(&layout.ini(), "BBCVIHook", "bbcvi_hook.enabled", true).unwrap();
+            assert!(read_switches(&layout.ini())["bbcvi_hook.enabled"]);
             assert_eq!(fs::read(dir.join("intimacy-keys.ini")).unwrap(), b"custom");
             let root = dir.join("mods/intimacy/climax");
             let manifest: serde_json::Value = serde_json::from_slice(&fs::read(root.join("pack.json")).unwrap()).unwrap();
@@ -3924,6 +3970,11 @@ mod tests {
             }
             fs::remove_file(root.join("ocum/contact-mask.bc7.linear")).unwrap();
             assert!(!intimacy_packs_present(&layout));
+            restore_backup(&layout).unwrap();
+            assert_eq!(fs::read(&user_mod).unwrap(), b"unchanged");
+            assert!(!bin.join("mods/BBCVIHook.dll").exists());
+            assert!(!bin.join("mods/zz_BBCVIFrame.dll").exists());
+            assert!(!dir.join("mods/BBCVIHook/compat/ViceHook.dll").exists());
             fs::remove_dir_all(&dir).unwrap();
         }
     }
@@ -4070,6 +4121,7 @@ mod tests {
             loader_sha256: "b".into(),
             payload_sha256: "c".into(),
             plugins: BTreeMap::new(),
+            hook_files: BTreeMap::new(),
             previous: vec![],
         });
         let c = check_launcher(&l, &cat);
@@ -4339,6 +4391,7 @@ mod tests {
             loader_sha256: sha256_file(&layout.loader_dll()).unwrap(),
             payload_sha256: sha256_file(&layout.payload_dll()).unwrap(),
             plugins: BTreeMap::new(),
+            hook_files: BTreeMap::new(),
             previous: vec![],
         });
         let app = App {
@@ -4421,6 +4474,7 @@ mod tests {
             loader_sha256: "b".into(),
             payload_sha256: "c".into(),
             plugins: BTreeMap::new(),
+            hook_files: BTreeMap::new(),
             previous: vec![],
         });
         let c = check_launcher(&l, &cat);
@@ -4609,6 +4663,7 @@ mod tests {
             loader_sha256: "1111".into(),
             payload_sha256: "2222".into(),
             plugins,
+            hook_files: BTreeMap::new(),
             previous: Vec::new(),
         });
         let (inst_on, mode_on, ok_on) = detect_install(&app, &layout, &cat);

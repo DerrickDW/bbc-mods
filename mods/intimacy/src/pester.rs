@@ -2311,13 +2311,17 @@ pub unsafe fn inject_homescreen_tile(b: usize, creator: usize, container: usize)
     }
 }
 
+include!("phone_ui.rs");
 unsafe fn inject_tile(b: usize, creator: usize, container: usize, field: u32) {
+    unsafe {inject_at_root(b,creator,container,HASH_ROOT_PESTER,field)};
+}
+unsafe fn inject_at_root(b: usize, creator: usize, container: usize, root:u32, field: u32) {
     let count_before = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
     let mut ctx = PathDataContext {
         vtable: b + RVA_UI_PATH_DATA_CONTEXT_VTABLE,
         refcount: 1,
         _pad: 0,
-        path: UiDataModelPathBuf::pair(HASH_ROOT_PESTER, field),
+        path: UiDataModelPathBuf::pair(root, field),
     };
     ctx.path.fix_span_ptr();
     let desc = UiItemDesc {

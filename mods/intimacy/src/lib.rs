@@ -36,23 +36,73 @@ mod furniture_catalog;
 mod gamepad;
 mod haptics;
 mod keybinds;
+mod choice;
+
+// Only a tracked companion, a live partner protagonist or the actual Mandy model
+// may supply a dialog. A bystander must never become a substitute on acceptance.
+fn dialog_partner(player: usize, pos: Vec3, mission: bool) -> Option<(usize,choice::Target)> {
+    if !mission {
+        if let Some(ped) = bootycall::active_scene_partner_ped() {
+            let identity = bootycall::choice_identity(ped)?;
+            return Some((ped,identity));
+        }
+    }
+    let (ped,_) = find_mandy_near(player,pos,16.0)?;
+    if !is_mandy_ped(ped) || rva::is_ped_dead_or_dying(ped) { return None; }
+    Some((ped,choice::Target::identify(rva::entity_handle(ped)?,true,None)?))
+}
 mod mandy_sink;
 mod math;
 mod mouse;
 mod native_ui;
 mod ocum_d3d12;
 mod outfit;
+mod feed;
+mod notice;
+pub unsafe fn sdk_notice(op:u32,token:u32,data:*const u8)->i32 {
+    unsafe { notice::process(op,token,data.cast()) }
+}
 mod pack;
 mod pester;
+mod phone_state;
+mod contacts;
+pub fn client_tile(op:u32,id:u32,icon:u64)->i32 {
+    if phone::ORIG_UI_SCRIPT_EVENT_PUSH.load(std::sync::atomic::Ordering::Acquire)==0 {return -1;}
+    let Ok(mut routes)=phone_state::ROUTES.lock() else {return -1;};
+    routes.custom(op,id,icon)
+}
+pub fn phone_request(op:u32,arg:u32)->i32 {
+    if phone::ORIG_UI_SCRIPT_EVENT_PUSH.load(std::sync::atomic::Ordering::Acquire)==0 {return -1;}
+    if (10..=12).contains(&op) {
+        return contacts::LIST.lock().map_or(-1,|mut s|s.request(op,arg));
+    }
+    phone_state::ROUTES.lock().map_or(-1,|mut s|s.request(op,arg))
+}
 mod phone;
 mod prompt;
 mod rva;
 mod script_update;
 mod skeleton;
+pub mod bbc_pose;
+pub mod pose_event;
 mod strangers;
 mod strangers_frame;
 mod strangers_photo;
 mod strangers_textures;
+pub mod bbc_video {
+    pub type Frame = extern "C" fn(*mut core::ffi::c_void, *mut core::ffi::c_void);
+    pub fn connect(cb: Option<Frame>) -> bool { super::ocum_d3d12::subscribe(cb) }
+}
+type MapKey = extern "C" fn(u32,u32)->i32;
+static MAP_KEY:std::sync::OnceLock<MapKey>=std::sync::OnceLock::new();
+pub fn map_events(f:Option<MapKey>)->bool{
+    f.is_some_and(|func| MAP_KEY.set(func).is_ok() ||
+        MAP_KEY.get().is_some_and(|prev|std::ptr::fn_addr_eq(*prev,func)))
+}
+pub mod texture_stream;
+pub fn connect_textures(cb:Option<texture_stream::Lookup>)->bool{
+    strangers_textures::ready() && texture_stream::register(cb)
+}
 mod strip_club;
 mod undress;
 mod vip_cash;
@@ -83,7 +133,7 @@ use crate::rva::{
     ENTRY_SMH_BUILD_SIM_DISPATCH, ENTRY_SMH_UPDATE_BBOX, ENTRY_STOP_LIVE_SPEECH,
     ENTRY_UI_DATAMODEL_PATH_CANONICALIZE, ENTRY_UI_DATAMODEL_PUSH_PROP, ENTRY_UI_EVENT_BUS_DISPATCH,
     ENTRY_UI_ITEM_CREATOR_COLL_CHANGED, ENTRY_UI_ITEM_CREATOR_FULL_REFRESH, ENTRY_UI_OBJ_TEMPLATE_FULL_REFRESH,
-    ENTRY_UI_SCRIPT_EVENT_PUSH, ENTRY_UNLOCK, ENTRY_IS_JUMP_OR_CLIMB_BLOCKED,
+    ENTRY_UI_SCRIPT_EVENT_PUSH, ENTRY_IS_JUMP_OR_CLIMB_BLOCKED,
     ENTRY_IS_POS_IN_RESTRICTED_CLIMB_ZONE, ENTRY_PROCESS_PED_BLOCKING_PUSH_OUT,
     RIP_REL_EVERY_FRAME_STREAM, RVA_AI_TASK_UPDATE, RVA_ANIM_DIR_UPDATE_MOTION, RVA_ANIM_SCENE_ENTITY_STAGE,
     RVA_ANIM_SCENE_EVENTS_STAGE, RVA_ANIM_SCENE_MGR_UPDATE, RVA_ANIM_SCENE_UPDATE_STAGE, RVA_AUD_SPEECH_PLAY,
@@ -97,7 +147,7 @@ use crate::rva::{
     RVA_SECMO_INIT_NODE_FLAGS, RVA_SECMO_SYNC_NODE_FLAGS, RVA_SMH_BUILD_SIM_DISPATCH, RVA_SMH_UPDATE_BBOX,
     RVA_STOP_LIVE_SPEECH, RVA_UI_DATAMODEL_PATH_CANONICALIZE, RVA_UI_DATAMODEL_PUSH_PROP, RVA_UI_EVENT_BUS_DISPATCH,
     RVA_UI_ITEM_CREATOR_COLL_CHANGED, RVA_UI_ITEM_CREATOR_FULL_REFRESH, RVA_UI_OBJ_TEMPLATE_FULL_REFRESH,
-    RVA_UI_SCRIPT_EVENT_PUSH, RVA_UNLOCK, RVA_IS_JUMP_OR_CLIMB_BLOCKED,
+    RVA_UI_SCRIPT_EVENT_PUSH, RVA_IS_JUMP_OR_CLIMB_BLOCKED,
     RVA_IS_POS_IN_RESTRICTED_CLIMB_ZONE, RVA_PROCESS_PED_BLOCKING_PUSH_OUT,
     entity_world_pos, entity_yaw, find_mandy_near, find_nearest_ped, is_mandy_ped, is_ped_live, local_player_ped,
     verify_all_entries,
@@ -1803,7 +1853,7 @@ fn tick_frame() {
         mandy_sink::poll_pending_modal();
 
         // 1) Process any selection made on the game's native Modal Choice Dialog (works on KB+M & Controller).
-        if let Some((choice, from_mission)) = native_ui::take_choice() {
+        if let Some((choice, from_mission, expected)) = native_ui::take_choice() {
             match choice {
                 native_ui::KitchenChoice::Decline => {
                     furniture::clear_pending_scene();
@@ -1821,16 +1871,9 @@ fn tick_frame() {
                     };
                     if let Some(player) = local_player_ped() {
                         if let Some(ppos) = entity_world_pos(player) {
-                            let bootycall_partner = if !from_mission {
-                                bootycall::active_scene_partner_ped()
-                                    .and_then(|ped| entity_world_pos(ped).map(|pos| (ped, pos)))
-                            } else {
-                                None
-                            };
-                            let partner = bootycall_partner
-                                .or_else(|| find_mandy_near(player, ppos, 16.0))
-                                .or_else(|| find_nearest_ped(player, ppos, 10.0));
-                            if let Some((ped, _mpos)) = partner {
+                            let partner = dialog_partner(player,ppos,from_mission)
+                                .filter(|(_,identity)| identity.matches(expected,from_mission));
+                            if let Some((ped,_)) = partner {
                                 let (anchor, yaw, anchor_filter, exit_spots, lock_veh, car_constraint) = if let Some(ft) = pending_furniture {
                                     let veh = (ft.kind.is_car() && ft.entity != 0).then_some(ft.entity);
                                     tracing::info!(
@@ -1968,24 +2011,14 @@ fn tick_frame() {
         {
             if let Some(player) = local_player_ped() {
                 if let Some(ppos) = entity_world_pos(player) {
-                    let partner = bootycall::active_scene_partner_ped()
-                        .and_then(|ped| entity_world_pos(ped).map(|pos| (ped, pos)))
-                        .or_else(|| find_mandy_near(player, ppos, 16.0))
-                        .or_else(|| find_nearest_ped(player, ppos, 10.0));
-                    if let Some((ped, _)) = partner {
-                        let is_lucia = rva::is_lucia_ped(player);
-                        let in_house = !is_lucia && mandy_sink::is_in_mandy_house(ppos);
-                        if in_house {
+                    if let Some((ped,identity)) = dialog_partner(player,ppos,false) {
+                        furniture::clear_pending_scene();
+                        if identity.kitchen(mandy_sink::is_in_mandy_house(ppos),rva::is_lucia_ped(player)) {
                             undress::request_freeze_for_modal(player, ped);
                             mandy_sink::set_mission_paused(true);
-                            native_ui::open_kitchen_choice_modal(true);
-                        } else if is_lucia {
-                            let name = if rva::is_jason_ped(ped) { "Jason" } else { bootycall::active_companion_name() };
-                            native_ui::open_companion_crib_choice_modal(name, false, true);
-                        } else if rva::is_lucia_ped(ped) {
-                            native_ui::open_companion_crib_choice_modal("Lucia", false, false);
+                            native_ui::open_kitchen_choice_modal(identity.handle);
                         } else {
-                            native_ui::open_kitchen_choice_modal(false);
+                            native_ui::open_companion_crib_choice_modal(identity);
                         }
                     } else {
                         undress::request_toast("INTIMACY", "No partner NPC nearby", 3.0);
@@ -3393,13 +3426,6 @@ pub fn install(base: usize) {
             &undress::ORIG_APPLY_OUTFIT,
         ),
         (
-            "RVA_UNLOCK (standalone script pump)",
-            RVA_UNLOCK,
-            ENTRY_UNLOCK,
-            undress::hook_unlock as *const () as usize,
-            &undress::ORIG_UNLOCK,
-        ),
-        (
             "UIEventBus::Dispatch (native modal choice)",
             RVA_UI_EVENT_BUS_DISPATCH,
             ENTRY_UI_EVENT_BUS_DISPATCH,
@@ -3479,6 +3505,12 @@ pub fn install(base: usize) {
             Ok(()) => placed += 1,
             Err(e) => tracing::warn!("intimacy: failed to hook {name} (+{rva:#x}): {e}"),
         }
+    }
+    if [ &mandy_sink::ORIG_NATIVE_GET_GAME_TIMER, &mandy_sink::ORIG_NATIVE_GET_FRAME_COUNT,
+         &mandy_sink::ORIG_NATIVE_GET_UNSCALED_TIMER, &mandy_sink::ORIG_NATIVE_GET_GAME_TIMER_SECS ]
+        .iter().any(|slot|slot.load(Ordering::Acquire)!=0) && bbc_mods::frame::subscribe(undress::script_frame) {
+        bbc_mods::frame::enable();
+        tracing::info!("BBC script frame service ready on existing clock callbacks");
     }
     let push_was_hooked = !rva::check_bytes(base + RVA_UI_SCRIPT_EVENT_PUSH, ENTRY_UI_SCRIPT_EVENT_PUSH);
     match bbc_mods::host::detour(

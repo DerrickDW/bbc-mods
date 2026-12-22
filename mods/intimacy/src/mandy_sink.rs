@@ -226,13 +226,27 @@ unsafe fn adjust_script_timer_native(ctx: usize, orig_addr: usize, offset: u64) 
     }
     let orig: extern "win64" fn(usize) = unsafe { std::mem::transmute(orig_addr) };
     orig(ctx);
-    if offset == 0 || !is_valid_ptr(ctx) {
+    if !is_valid_ptr(ctx) {
         return;
     }
     let arg_count = unsafe { rd::<i32>(ctx + 0x10) }.unwrap_or(-1);
     if arg_count < 0 {
         return;
     }
+    // Registration and synthetic probes cannot drive gameplay. The caller's script
+    // context stays active until the timer wrapper returns. Guard recursive timer calls.
+    let b = base();
+    if b != 0 && arg_count == 0 {
+        let frame = unsafe { rd::<u32>(b + RVA_GAME_CLOCK_MAIN + 4) }.unwrap_or(0);
+        if bbc_mods::frame::pending(frame) {
+            crate::undress::with_frame_lock(|| {
+                if unsafe { crate::rva::has_current_script_handler_locked() } {
+                    bbc_mods::frame::dispatch(frame);
+                }
+            });
+        }
+    }
+    if offset == 0 { return; }
     if let Some(ret_ptr) = unsafe { rd::<usize>(ctx + 8) }.filter(|&p| is_valid_ptr(p)) {
         if let Some(val) = unsafe { rd::<i64>(ret_ptr) } {
             let adjusted = (val as u64).saturating_sub(offset) as i64;
@@ -991,7 +1005,7 @@ pub fn poll_pending_modal() {
                     LAST_AUTO_MODAL_MS.store(now, Ordering::Release);
                     crate::undress::request_freeze_for_modal(player, mandy);
                     set_mission_paused(true);
-                    crate::native_ui::open_kitchen_choice_modal(true);
+                    crate::native_ui::open_kitchen_choice_modal(crate::rva::entity_handle(mandy).unwrap_or(0));
                     tracing::info!("intimacy: COM_KBOS_NEIGHB cigar-box open beat reached -> paused all mission scripts, froze actors & opened native in-game choice modal");
                 }
             }
@@ -1152,7 +1166,7 @@ pub extern "system" fn hook_speech_line_play(line: usize, params: usize) -> u8 {
                                     LAST_AUTO_MODAL_MS.store(now, Ordering::Release);
                                     crate::undress::request_freeze_for_modal(player, mandy);
                                     set_mission_paused(true);
-                                    crate::native_ui::open_kitchen_choice_modal(true);
+                                    crate::native_ui::open_kitchen_choice_modal(crate::rva::entity_handle(mandy).unwrap_or(0));
                                     tracing::info!(
                                         "intimacy: COM_KBOS_NEIGHB kitchen/box cue ({s0} / {s1}) -> paused all mission scripts, froze actors & opened native in-game choice modal"
                                     );

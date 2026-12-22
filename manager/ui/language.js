@@ -52,6 +52,7 @@ function applyUILanguage() {
 }
 
 const modText = {
+  "bbcvi-hook": { name: "BBCVIHook", description: "脚本类模组可正常运行。动画类模组可能因冲突而无法运行。" },
   "mod-settings": {
     "name": "模组设置",
     "tag": "菜单",
@@ -109,6 +110,7 @@ const modText = {
   }
 };
 const switchText = {
+  "bbcvi_hook.enabled": { label: "启动时启用 BBCVIHook", help: "更改后需重新启动游戏。仅加载可信的模组。查看兼容性与安装说明了解文件夹和已知问题。" },
   "custom_radio.on": {
     "label": "自定义电台 & 免费 Spotify",
     "help": "把你的 Spotify、YouTube 和本地音乐电台加入游戏内电台轮盘。点击下方的「编辑电台」来管理你的播放列表。"

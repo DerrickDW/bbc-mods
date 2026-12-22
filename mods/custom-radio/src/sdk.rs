@@ -224,3 +224,13 @@ pub fn log_host(msg: &str) {
 
 #[path = "../../ui_language.rs"]
 pub(crate) mod language;
+pub fn script_frame(callback:extern "C" fn()) -> bool {
+    unsafe {
+        let h=GetModuleHandleA(c"bbc_mods.dll".as_ptr());
+        if h==0 { return false; }
+        let address=GetProcAddress(h,c"bbc_sdk_script_frame_v1".as_ptr());
+        if address==0 { return false; }
+        let register: extern "C" fn(extern "C" fn())->i32 = std::mem::transmute(address);
+        register(callback)==0
+    }
+}
