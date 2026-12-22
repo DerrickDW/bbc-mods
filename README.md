@@ -25,7 +25,7 @@ Close the game and open BBC Mod Manager with your existing VODKA or LARP folder 
 
 ## What's new in v0.7.73
 
-- Body Studio v1.5.3 includes a candidate fix for [OBody outfit and face restoration](https://github.com/fxceless/VICBBE/issues/8) on Mandy and ambient NPCs. In-game confirmation is pending.
+- Body Studio v1.5.3 fixes [OBody outfit restoration](https://github.com/fxceless/VICBBE/issues/8#issuecomment-7931464778). Mandy keeps her face and regains her original outfit, and ambient NPCs redress after repeated toggles.
 - Jason's Flirt prompt checks the focused NPC again before starting an interaction ([#96](https://github.com/fxceless/bbc-mods/pull/96)).
 
 ## In-scene controls
