@@ -937,6 +937,10 @@ fn finish_cleanup_locked(st: &mut FlirtState, clear_protection: bool) {
 
 /// Turns the target to the player. Script thread under `RVA_NATIVES_LOCK`.
 unsafe fn face_player_locked(st: &mut FlirtState, player: usize, now_ms: u64) {
+    // The target can walk away between rounds as well as while a dialog is open.
+    if !peds_in_flirt_range(player, st.target_ped) {
+        return;
+    }
     st.last_face_ms = now_ms;
     let _ = unsafe { task_turn_ped_to_face_entity_locked(st.target_ped, player, FACE_HOLD_TASK_MS) };
 }
@@ -1135,9 +1139,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64, focused: Option<&focus::Tar
         FlirtPhase::Idle => return,
         FlirtPhase::Choosing { started_ms } => {
             if now_ms.saturating_sub(st.last_face_ms) >= FACE_HOLD_REFRESH_MS {
-                let player = local_player_ped().filter(|&p| is_ped_live(p));
-                // A target already out of flirt range is fleeing or walking off: let them go.
-                if let Some(player) = player.filter(|&p| peds_in_flirt_range(p, st.target_ped)) {
+                if let Some(player) = local_player_ped().filter(|&p| is_ped_live(p)) {
                     unsafe { face_player_locked(&mut st, player, now_ms) };
                 }
             }
@@ -1299,6 +1301,20 @@ mod tests {
             assert_eq!(sides.len(), 2);
             assert!(!c.next_round(5));
         }
+    }
+
+    #[test]
+    fn next_chat_round_does_not_turn_a_target_who_walked_away() {
+        // Five metres is outside the facing range but still inside the chat abort radius.
+        const POS: usize = crate::rva::ENT_POS_OFF / 4;
+        let player = [0u32; POS + 4];
+        let mut target = [0u32; POS + 4];
+        target[POS..].copy_from_slice(&crate::math::pack_world_pos(Vec3::new(5.0, 0.0, 0.0)));
+        let mut st = FlirtState::new();
+        st.target_ped = target.as_ptr() as usize;
+        // Both buffers contain the position field. The range check must stop before any native call.
+        unsafe { face_player_locked(&mut st, player.as_ptr() as usize, 4_000) };
+        assert_eq!(st.last_face_ms, 0);
     }
 
     #[test]
