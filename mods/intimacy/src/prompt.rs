@@ -199,6 +199,8 @@ struct PromptManager {
     init_attempted: bool,
     prologues_ok: bool,
     slots: [PromptSlot; 10],
+    /// Label requested for `slot[6]`, kept while the Flirt prompt borrows its `[Y]` input.
+    escort_primary_label: Option<String>,
 }
 
 impl PromptManager {
@@ -318,6 +320,7 @@ impl PromptManager {
                     pad_matched: true,
                 },
             ],
+            escort_primary_label: None,
         }
     }
 }
@@ -659,6 +662,12 @@ fn apply_slot(base: usize, slot: &mut PromptSlot, text: Option<&str>) {
             }
         }
     }
+}
+
+/// `slot[6]` and the Flirt prompt (`slot[9]`) share `[Y]`, so the escort label only shows while Flirt is hidden.
+fn apply_escort_primary(base: usize, mgr: &mut PromptManager) {
+    let label = mgr.escort_primary_label.as_deref().filter(|_| !mgr.slots[9].visible);
+    apply_slot(base, &mut mgr.slots[6], label);
 }
 
 #[inline]
@@ -1075,12 +1084,12 @@ pub fn hide_all() {
     set_prompts_with_binds(None, PadBind::NONE, None, PadBind::NONE);
 }
 
-/// Returns `true` if any Escort / Strip Club prompt slot (`slot[6..9]`) is currently visible.
-pub fn has_visible_escort_prompts() -> bool {
+/// Returns `true` if any Escort / Strip Club prompt slot (`slot[6..9]`) is visible or waiting for the Flirt prompt to hide.
+pub fn has_escort_prompts() -> bool {
     let Ok(mgr) = PROMPTS.try_lock() else {
         return false;
     };
-    mgr.slots[6..9].iter().any(|s| s.visible)
+    mgr.escort_primary_label.is_some() || mgr.slots[6..9].iter().any(|s| s.visible)
 }
 
 /// Shows or hides native bottom-right `CUiPrompt` slots for Lucia's Pole Dance, Street Twerk,
@@ -1095,11 +1104,12 @@ pub fn set_escort_prompts(primary: Option<&str>, secondary: Option<&str>, cancel
     let Ok(mut mgr) = PROMPTS.try_lock() else {
         return false;
     };
+    mgr.escort_primary_label = primary.map(str::to_owned);
     if primary.is_none() && secondary.is_none() && cancel.is_none() {
         if !mgr.init_attempted {
             return true;
         }
-        apply_slot(base, &mut mgr.slots[6], None);
+        apply_escort_primary(base, &mut mgr);
         apply_slot(base, &mut mgr.slots[7], None);
         apply_slot(base, &mut mgr.slots[8], None);
         return true;
@@ -1107,7 +1117,7 @@ pub fn set_escort_prompts(primary: Option<&str>, secondary: Option<&str>, cancel
     if !ensure_initialized(&mut mgr, base) {
         return true;
     }
-    apply_slot(base, &mut mgr.slots[6], primary);
+    apply_escort_primary(base, &mut mgr);
     apply_slot(base, &mut mgr.slots[7], secondary);
     apply_slot(base, &mut mgr.slots[8], cancel);
     true
@@ -1161,7 +1171,9 @@ pub(super) fn set_vip_prompt(label: Option<&str>) -> bool {
 pub fn hide_flirt_prompt() -> bool {
     let Ok(mut mgr) = PROMPTS.try_lock() else { return false };
     if mgr.init_attempted {
-        apply_slot(BASE.load(Ordering::Acquire), &mut mgr.slots[9], None);
+        let base = BASE.load(Ordering::Acquire);
+        apply_slot(base, &mut mgr.slots[9], None);
+        apply_escort_primary(base, &mut mgr);
     }
     true
 }
@@ -1185,6 +1197,7 @@ pub fn update_flirt_prompt(club: Option<&str>, changed: bool) -> Option<bool> {
     if pressed {
         apply_slot(base, slot, None);
     }
+    apply_escort_primary(base, &mut mgr);
     Some(pressed)
 }
 

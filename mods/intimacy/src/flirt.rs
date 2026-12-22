@@ -447,6 +447,7 @@ static FLIRT_ENABLED: AtomicBool = AtomicBool::new(true);
 static FLIRT_DIFFICULTY: AtomicU8 = AtomicU8::new(FlirtDifficulty::Normal as u8);
 static FLIRT_DIFFICULTY_LUCIA: AtomicU8 = AtomicU8::new(FlirtDifficulty::Normal as u8);
 static HAS_SCRIPT_WORK: AtomicBool = AtomicBool::new(false);
+static IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static LAST_PUMP_MS: AtomicU64 = AtomicU64::new(0);
 
 pub fn is_enabled() -> bool {
@@ -748,12 +749,17 @@ impl FlirtState {
             last_block_reason: None,
         }
     }
+
+    fn set_phase(&mut self, phase: FlirtPhase) {
+        self.phase = phase;
+        IN_PROGRESS.store(phase != FlirtPhase::Idle, Ordering::Release);
+    }
 }
 
 static STATE: Mutex<FlirtState> = Mutex::new(FlirtState::new());
 
 pub fn is_in_progress() -> bool {
-    STATE.try_lock().is_ok_and(|st| st.phase != FlirtPhase::Idle)
+    IN_PROGRESS.load(Ordering::Acquire)
 }
 
 pub fn request_abort(reason: &str) {
@@ -810,16 +816,11 @@ pub fn tick_frame(foreground: bool, game_paused: bool, scene_active: bool) {
     // Free-roam on-foot feature for Jason or Lucia when no companion is already active.
     let flirter = active_protagonist();
     let is_lucia = flirter == Some(ActiveProtagonist::Lucia);
-    let idle = st.phase == FlirtPhase::Idle;
-    // The pole / escort / patron prompts share the flirt prompt's `[Y]` input, which only matters before a flirt starts.
-    let escort_prompts_up =
-        is_lucia && idle && (crate::prompt::has_visible_escort_prompts() || crate::strip_club::owns_escort_prompts());
     let block_reason = [
         ("not Jason/Lucia", flirter.is_none()),
-        ("protagonist switched", !idle && flirter != Some(st.flirter)),
+        ("protagonist switched", st.phase != FlirtPhase::Idle && flirter != Some(st.flirter)),
         ("dancing or soliciting", is_lucia && crate::escort::is_active_dance_or_solicit_fast()),
         ("on club shift", is_lucia && crate::strip_club::is_on_shift()),
-        ("pole/escort prompt up", escort_prompts_up),
         ("on mission", is_on_mission()),
         ("player dead", is_ped_dead_or_dying(player)),
         ("in vehicle", ped_current_vehicle(player).is_some()),
@@ -924,7 +925,7 @@ fn finish_cleanup_locked(st: &mut FlirtState, clear_protection: bool) {
         let handle = st.target_handle;
         st.cooldowns.record(handle, crate::now_ms());
     }
-    st.phase = FlirtPhase::Idle;
+    st.set_phase(FlirtPhase::Idle);
     st.target_ped = 0;
     st.target_handle = 0;
     st.target_club = None;
@@ -1021,7 +1022,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64, focused: Option<&focus::Tar
         }
         let is_club = st.target_club.is_some();
         crate::native_ui::open_flirt_choice_modal(is_club, st.target_club, flirter);
-        st.phase = FlirtPhase::Choosing { started_ms: now_ms };
+        st.set_phase(FlirtPhase::Choosing { started_ms: now_ms });
         tracing::info!(
             "intimacy/flirt: started interaction with ped={target:#x} (handle={:#x}, club={:?}, flirter={:?})",
             st.target_handle,
@@ -1125,7 +1126,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64, focused: Option<&focus::Tar
             "intimacy/flirt: roll={roll} vs chance={chance}% ({diff:?}, is_club={is_club}, approach={approach:?}) -> accepted={accepted} (ped={target:#x}, chat={:?})",
             st.chat
         );
-        st.phase = FlirtPhase::Reacting { accepted, started_ms: now_ms };
+        st.set_phase(FlirtPhase::Reacting { accepted, started_ms: now_ms });
         return;
     }
 
@@ -1182,7 +1183,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64, focused: Option<&focus::Tar
                             chat.open();
                             st.player_anim = None;
                             st.target_anim = None;
-                            st.phase = FlirtPhase::Choosing { started_ms: now_ms };
+                            st.set_phase(FlirtPhase::Choosing { started_ms: now_ms });
                             return;
                         }
                     }
