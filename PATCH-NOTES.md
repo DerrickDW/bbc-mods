@@ -1,3 +1,15 @@
+## BBC Mods v0.7.78 + BBC Mod Manager v0.3.78
+
+### Salon hair color and makeup
+
+You can now change hair color and makeup in the same salon visit without losing your selections when you switch tabs. The full makeup preview updates, purchases stay in place after you leave and return, and canceling a new preview keeps your last purchase.
+
+Salon Plus v0.1.5 and Body Studio v1.5.5 keep wardrobe previews separate from salon purchases. [The reporter confirmed the fix in #114](https://github.com/fxceless/bbc-mods/issues/114#issuecomment-7969791612) with both Salon Plus settings on and again with both off.
+
+Close the game and update the mod pack to **v0.7.78**. If you used the #114 test ZIP, the regular update replaces both test DLLs. Keep your existing settings and presets.
+
+---
+
 ## BBC Mods v0.7.77 + BBC Mod Manager v0.3.77
 
 ### Find your BBCVIHook mod folders

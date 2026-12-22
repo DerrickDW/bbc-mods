@@ -74,6 +74,7 @@ struct ProtagPersist {
     capture_after_shop_until_ms: u64,
     /// Was `SHOP_MENU` open on the previous tick?
     was_in_shop_menu: bool,
+    salon_visit: bool,
     /// Timestamp when `SHOP_MENU` was last seen open.
     last_in_shop_menu_ms: u64,
     /// Timestamp when a same-protagonist Wardrobe preview clone ped was last seen alive.
@@ -406,9 +407,15 @@ fn build_restore_steps(
     (steps, changed_labels)
 }
 
+fn settled_salon_look(elapsed: u64, has_head: bool, repeated: bool) -> bool {
+    elapsed >= 450 && has_head && repeated
+}
+
 /// Runs on the Xbox title's script thread while `RVA_NATIVES_LOCK` is held (~every 150ms).
 pub fn tick_locked(ped: usize) {
     let now = now_ms();
+    let in_shop_menu = is_shop_menu_active();
+    let (in_salon, in_wardrobe) = salon_catalog::track_shop(in_shop_menu, now);
     let cur_worn = worn(ped);
     if cur_worn.is_empty() {
         return;
@@ -420,12 +427,9 @@ pub fn tick_locked(ped: usize) {
 
     // Use the engine's authoritative `UIApp::IsActive(SHOP_MENU)` (`0x14006E5D0`) so exiting
     // Wardrobe via Back/Esc or loading a save can NEVER leave `in_shop_menu` stuck `true`.
-    let uiapp_active = is_shop_menu_active();
-    if !uiapp_active && salon_catalog::is_shop_menu_open() {
+    if !in_shop_menu && salon_catalog::is_shop_menu_open() {
         salon_catalog::clear_shop_menu_open("UIApp inactive");
     }
-    let in_shop_menu = uiapp_active;
-    let in_wardrobe = in_shop_menu && salon_catalog::is_wardrobe_session();
     let cur_grooming = extract_grooming_map(&cur_worn);
     let cur_cloth_map = extract_clothing_map(&cur_worn);
     let cur_cloth_count = count_clothing_pieces(&cur_worn);
@@ -474,6 +478,7 @@ pub fn tick_locked(ped: usize) {
             pp.last_drift_sig = 0;
             pp.next_restore_ms = now.saturating_add(450);
             pp.was_in_shop_menu = false;
+            pp.salon_visit = false;
             log(&format!(
                 "state [{}]: player ped changed ({:#x} -> {:#x}, save/load or respawn) -> preserving {} saved grooming piece(s)",
                 protag.key_name(),
@@ -532,6 +537,7 @@ pub fn tick_locked(ped: usize) {
         }
 
         if in_shop_menu {
+            pp.salon_visit = in_salon;
             if !pp.was_in_shop_menu {
                 pp.pre_shop_grooming = cur_grooming.clone();
                 pp.cloth_wiped_in_shop = false;
@@ -695,7 +701,13 @@ pub fn tick_locked(ped: usize) {
         //      disappeared -> drop those slots from saved look instead of restoring them!
         if in_capture_window && !pp.cloth_wiped_in_shop {
             let changed_in_shop = cur_grooming != pp.pre_shop_grooming;
-            if !cur_grooming.is_empty()
+            // Do not save a partial chair-exit rebuild as an intentional makeup removal.
+            let settled = !pp.salon_visit || settled_salon_look(
+                now.saturating_sub(pp.last_in_shop_menu_ms),
+                cur_worn.iter().any(|w| w.slot == 0x378A_D10C && w.item != 0), // SLOT_HEADS
+                cur_grooming == pp.last_grooming_map,
+            );
+            if settled && !cur_grooming.is_empty()
                 && cur_grooming != pp.saved_grooming
                 && (changed_in_shop || pp.saved_grooming.is_empty())
             {
@@ -830,5 +842,18 @@ pub fn tick_locked(ped: usize) {
                 log(&format!("{reason} -> {res:?}"));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chair_exit_requires_a_stable_player_snapshot() {
+        assert!(!settled_salon_look(150, true, true));
+        assert!(!settled_salon_look(600, false, true));
+        assert!(!settled_salon_look(600, true, false));
+        assert!(settled_salon_look(750, true, true));
     }
 }

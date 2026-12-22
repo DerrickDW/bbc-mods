@@ -999,6 +999,36 @@ pub(crate) fn set_in_our_refresh(v: bool) {
 }
 static IN_WARDROBE: AtomicBool = AtomicBool::new(false);
 static ON_BODY_TAB: AtomicBool = AtomicBool::new(false);
+static SALON_OPEN: AtomicBool = AtomicBool::new(false);
+static SALON_QUERY_MS: AtomicU64 = AtomicU64::new(0);
+
+// #114: the salon probes NODE_WARDROBE while changing categories and buying
+// makeup. The active SHOP_MENU owns the visit, even if its item source changes.
+fn salon_visit(active: bool, was_open: bool, catalog: u32, query_age_ms: u64) -> bool {
+    active && (was_open || (hair_makeup::is_salon_catalog(catalog) && query_age_ms <= 2000))
+}
+
+pub(crate) fn salon_open() -> bool {
+    SALON_OPEN.load(Ordering::Acquire)
+}
+
+fn track_salon_menu(now: u64) {
+    let cat = LAST_CATALOG.load(Ordering::Acquire);
+    let was_open = salon_open();
+    let query = SALON_QUERY_MS.load(Ordering::Acquire);
+    let age = now.saturating_sub(query);
+    if !was_open && (query == 0 || age > 2000 || !hair_makeup::is_salon_catalog(cat)) {
+        return;
+    }
+    let open = salon_visit(rva::is_uiapp_active(rva::SHOP_MENU_APP_HASH), was_open, cat, age);
+    if was_open != open {
+        if !open {
+            SALON_QUERY_MS.store(0, Ordering::Release);
+        }
+        SALON_OPEN.store(open, Ordering::Release);
+        tracing::info!("vi_body [salon]: catalog={cat:#010x} open={open}");
+    }
+}
 
 pub(crate) fn in_wardrobe() -> bool {
     IN_WARDROBE.load(Ordering::Acquire)
@@ -1031,6 +1061,9 @@ pub(crate) fn active_shop_catalog() -> u32 {
         return 0;
     }
     let cat = LAST_CATALOG.load(Ordering::Acquire);
+    if hair_makeup::is_salon_catalog(cat) {
+        return if salon_open() { cat } else { 0 };
+    }
     if cat == 0 || is_wardrobe_catalog(cat) {
         return 0;
     }
@@ -5432,6 +5465,7 @@ fn leave_body_tab(reason: &str) {
 /// plus smooth hold-repeat Left/Right scrubbing (D-Pad, Left Stick, Arrow keys, or A/D) while
 /// the player is inside our native Wardrobe `"Body Studio"` tab.
 pub fn tick(now_ms: u64) {
+    track_salon_menu(now_ms);
     // Drain any queued save/delete/reset feed toast safely on the game script thread.
     if let Some((title, body)) = PENDING_TOAST.try_lock().ok().and_then(|mut g| g.take()) {
         unsafe {
@@ -7138,7 +7172,17 @@ fn read_path(path_arr: usize) -> (u32, [u32; 3]) {
 }
 
 unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: u32) -> usize {
+    let orig: extern "win64" fn(u32, usize, u32) -> usize =
+        unsafe { std::mem::transmute(ORIG_SUBCATS.load(Ordering::Acquire)) };
+    if salon_open() {
+        // Forward the query to the game without opening Body Studio or
+        // replacing the salon catalog used by the exit/persistence code.
+        return orig(catalog, path_arr, flags);
+    }
     let mut resync_tabs = false;
+    if hair_makeup::is_salon_catalog(catalog) {
+        SALON_QUERY_MS.store(crate::now_ms(), Ordering::Release);
+    }
     if catalog != 0 {
         LAST_CATALOG.store(catalog, Ordering::Release);
     }
@@ -7271,8 +7315,6 @@ unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: 
             );
         }
     }
-    let orig: extern "win64" fn(u32, usize, u32) -> usize =
-        unsafe { std::mem::transmute(ORIG_SUBCATS.load(Ordering::Acquire)) };
     let ret = orig(catalog, path_arr, flags);
     if resync_tabs {
         // Re-sync `body_tab_idx` and `total_tabs` AFTER `bbc_mods.dll`'s `wardrobe.rs`
@@ -8221,6 +8263,20 @@ mod tests {
         root[0x108 / 8] = list.as_ptr() as usize;
         root[0x110 / 8] = 0;
         assert_eq!(slider_category_at_root(ptr, CAT_WARDROBE_JASON, CharacterSlot::Jason), None);
+    }
+
+    #[test]
+    fn salon_owns_the_menu_through_category_changes_until_exit() {
+        for catalog in [0x1546_FB62, 0x50D3_744E, 0x817A_7937, 0xE993_EC0D, 0xF524_4559] {
+            assert!(!salon_visit(false, false, catalog, 0));
+            assert!(salon_visit(true, false, catalog, 613));
+            assert!(salon_visit(true, true, CAT_WARDROBE_LUCIA, 12_000));
+            assert!(salon_visit(true, true, 0, 28_000));
+            assert!(!salon_visit(false, true, catalog, 30_000));
+            assert!(!salon_visit(true, false, catalog, 30_000));
+        }
+        assert!(!salon_visit(true, false, CAT_WARDROBE_JASON, 20));
+        assert!(!salon_visit(true, false, CAT_WARDROBE_LUCIA, 20));
     }
 
     #[test]

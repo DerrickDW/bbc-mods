@@ -97,7 +97,8 @@ pub extern "C" fn bbc_mod_init(game_base: usize, tls_index: u32) -> i32 {
     TLS_INDEX.store(tls_index, Ordering::Release);
     init_log();
     log(&format!(
-        "salon_plus v0.1.1 initializing (base={game_base:#x}, tls={tls_index})"
+        "salon_plus v{} initializing (base={game_base:#x}, tls={tls_index})",
+        env!("CARGO_PKG_VERSION")
     ));
 
     persist::load_ini();

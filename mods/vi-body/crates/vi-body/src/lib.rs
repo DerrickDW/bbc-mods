@@ -526,7 +526,6 @@ static WARDROBE_EXIT_LOCKED: AtomicBool = AtomicBool::new(false);
 static LAST_WARDROBE_ACTIVE_MS: AtomicU64 = AtomicU64::new(0);
 static PREV_IN_TATTOO_PARLOR: AtomicBool = AtomicBool::new(false);
 static PREV_IN_CLOTHING_STORE: AtomicBool = AtomicBool::new(false);
-static PREV_IN_SALON: AtomicBool = AtomicBool::new(false);
 static APPLIED_PEDS: OnceLock<Mutex<HashMap<(usize, u32), AppliedPedState>>> = OnceLock::new();
 
 pub(crate) fn now_ms() -> u64 {
@@ -685,16 +684,12 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                 }
             }
         }
-        let cur_in_salon = hair_makeup::is_salon_catalog(active_shop_cat);
-        let prev_in_salon = PREV_IN_SALON.swap(cur_in_salon, Ordering::AcqRel);
-        if !prev_in_salon && cur_in_salon {
-            hair_makeup::remember_salon_hair(player_slot);
-        }
-        if prev_in_salon && !cur_in_salon {
-            if let Some(pslot) = player_slot {
-                hair_makeup::adopt_salon_grooming_on_exit(pslot);
-            }
-        }
+        let cur_in_salon = hair_makeup::tick_salon(
+            wardrobe_studio::salon_open(),
+            in_wardrobe || cur_in_clothing_store || cur_in_tattoo_parlor,
+            player.zip(player_slot),
+            now,
+        );
         let cur_player_ptr = player.unwrap_or(0);
         if cur_player_ptr != 0 {
             let prev_player_ptr = LAST_PLAYER_PED.swap(cur_player_ptr, Ordering::AcqRel);
@@ -919,7 +914,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                 let last_native_req = obody_naked::last_native_req_apply_ms();
                 let native_req_settled =
                     last_native_req == 0 || now.saturating_sub(last_native_req) >= 150;
-                let allow_live_edit = should_allow_live_edit_composer(
+                let allow_live_edit = !cur_in_salon && should_allow_live_edit_composer(
                     in_wardrobe,
                     wardrobe_exiting,
                     on_body_tab,
@@ -929,7 +924,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     eligible,
                     ped_settled,
                 );
-                let allow_bg_persist = should_allow_body_slot_persist(
+                let allow_bg_persist = !cur_in_salon && should_allow_body_slot_persist(
                     in_wardrobe,
                     wardrobe_exiting,
                     is_player,

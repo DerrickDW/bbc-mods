@@ -499,20 +499,89 @@ struct SalonHair {
     item: u32,
 }
 
-static SALON_ENTRY: Mutex<Option<SalonHair>> = Mutex::new(None);
+type SalonLook = HashMap<u32, (u32, u32)>;
 
-pub fn remember_salon_hair(slot: Option<CharacterSlot>) {
-    let entry = slot.and_then(|slot| {
-        let ped = rva::local_player_ped()?;
-        let item = wardrobe_naked::worn_pieces(ped).into_iter()
-            .find(|p| p.slot == SLOT_HAIR && p.item != 0)?.item;
-        Some(SalonHair { slot, ped, item })
-    });
-    *SALON_ENTRY.lock().unwrap_or_else(|e| e.into_inner()) = entry;
+struct SalonVisit {
+    entry: SalonHair,
+    before: SalonLook,
+    closed_ms: Option<u64>,
+    candidate: Option<SalonLook>,
+}
+
+static SALON_ENTRY: Mutex<Option<SalonVisit>> = Mutex::new(None);
+
+// A purchase can arrive after SHOP_MENU closes, including in the gap
+// before the next character scan. Keep the request hook read-only until then.
+pub(crate) fn salon_handoff_pending() -> bool {
+    SALON_ENTRY.try_lock().map_or(true, |visit| visit.is_some())
+}
+
+fn salon_look(worn: &[WornPiece]) -> Option<SalonLook> {
+    if !worn.iter().any(|p| p.slot == body_details::SLOT_HEADS && p.item != 0) {
+        return None;
+    }
+    let look: SalonLook = worn.iter()
+        .filter(|p| p.item != 0 && p.slot != SLOT_SKINTONE && WARDROBE_PROTECTED_SLOTS.contains(&p.slot))
+        .map(|p| (p.slot, (p.item, p.variant)))
+        .collect();
+    (!look.is_empty()).then_some(look)
+}
+
+impl SalonVisit {
+    // The player and the preview clone may disagree as the chair closes.
+    // Require two consecutive complete player reads after the native handoff.
+    fn settled(&mut self, now: u64, look: Option<SalonLook>) -> bool {
+        let elapsed = now.saturating_sub(*self.closed_ms.get_or_insert(now));
+        // The old outfit can remain visible throughout the exit animation.
+        // Give it the full timeout before treating it as a cancelled visit.
+        let changed = look.as_ref().is_some_and(|current| *current != self.before);
+        let ready = elapsed >= 450 && changed && self.candidate == look;
+        self.candidate = look;
+        ready
+    }
+}
+
+/// Pause background composition until the salon has committed to the same player.
+pub fn tick_salon(open: bool, other_shop: bool, player: Option<(usize, CharacterSlot)>, now: u64) -> bool {
+    let mut visit = SALON_ENTRY.lock().unwrap_or_else(|e| e.into_inner());
+    if !open && visit.is_none() {
+        return false;
+    }
+    let Some((ped, slot)) = player else {
+        *visit = None;
+        return open;
+    };
+    if visit.as_ref().is_some_and(|v| v.entry.ped != ped || v.entry.slot != slot) || other_shop {
+        *visit = None;
+    }
+    if open {
+        if visit.as_ref().is_none_or(|v| v.closed_ms.is_some()) {
+            *visit = salon_look(&wardrobe_naked::complete_worn_pieces(ped)).map(|before| {
+                let item = before.get(&SLOT_HAIR).map_or(0, |p| p.0);
+                SalonVisit { entry: SalonHair { slot, ped, item }, before, closed_ms: None, candidate: None }
+            });
+        }
+        return true;
+    }
+    let Some(v) = visit.as_mut() else { return false };
+    if v.closed_ms.is_some_and(|t| now.saturating_sub(t) > 2500) {
+        *visit = None;
+        return false;
+    }
+    if !v.settled(now, salon_look(&wardrobe_naked::complete_worn_pieces(ped))) {
+        return true;
+    }
+    let Some(v) = visit.take() else { return false };
+    drop(visit);
+    if let Some(look) = v.candidate.filter(|look| *look != v.before) {
+        adopt_salon_grooming_on_exit(v.entry, look);
+        tracing::info!("vi_body [salon]: adopted settled {slot:?} grooming");
+    }
+    false
 }
 
 fn salon_replaced_hair(entry: Option<SalonHair>, slot: CharacterSlot, ped: usize, item: u32) -> bool {
-    item != 0 && entry.is_some_and(|old| old.ped == ped && old.slot == slot && old.item != item)
+    item != 0 && entry.is_some_and(|old| old.ped == ped && old.slot == slot && old.item != 0 && old.item != item)
 }
 
 /// Per-character live `SLOT_SKINTONE` (`0x2B7F_9BC8`) override chosen in Body Studio:
@@ -1259,27 +1328,13 @@ pub fn resync_persistent_body_mods_from_ped(slot: CharacterSlot) {
 /// Adopts newly purchased/equipped native Salon / Barber / Manicure grooming (hair, hair color,
 /// beard, makeup, brows, lashes, nails) on Salon exit so native haircuts are never reverted to an
 /// older Body Studio or FacePreset look.
-pub fn adopt_salon_grooming_on_exit(slot: CharacterSlot) {
-    let entry = SALON_ENTRY.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let Some(ped) = rva::local_player_ped() else { return };
-    let worn = wardrobe_naked::worn_pieces(ped);
-    if worn.is_empty() {
-        return;
-    }
-    let mut cur_groom = HashMap::new();
-    for p in &worn {
-        if p.item != 0
-            && p.slot != SLOT_SKINTONE
-            && WARDROBE_PROTECTED_SLOTS.contains(&p.slot)
-        {
-            cur_groom.insert(p.slot, (p.item, resolve_persist_variant(p.item, p.variant)));
-        }
-    }
-    if cur_groom.is_empty() {
-        return;
+fn adopt_salon_grooming_on_exit(entry: SalonHair, mut cur_groom: SalonLook) {
+    let SalonHair { slot, ped, .. } = entry;
+    for (item, variant) in cur_groom.values_mut() {
+        *variant = resolve_persist_variant(*item, *variant);
     }
     let item = cur_groom.get(&SLOT_HAIR).map_or(0, |v| v.0);
-    if salon_replaced_hair(entry, slot, ped, item) {
+    if salon_replaced_hair(Some(entry), slot, ped, item) {
         crate::char_mix::clear_character_hair_selection(slot);
     }
     let mut changed = false;
@@ -6952,6 +7007,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn salon_exit_waits_for_complete_stable_hair_and_makeup_on_player() {
+        let head = WornPiece { slot: body_details::SLOT_HEADS, item: 1, variant: 0 };
+        let dye = WornPiece { slot: SLOT_HAIRCOLOR, item: 0x6fce18c7, variant: BASE_VARIANT };
+        let makeup = WornPiece { slot: MAKEUP_PRESET_SLOTS[0], item: 77, variant: BASE_VARIANT };
+        let old = WornPiece { item: 0x8f63638e, ..dye };
+        let mut v = SalonVisit {
+            entry: SalonHair { slot: CharacterSlot::Lucia, ped: 1, item: 42 },
+            before: salon_look(&[head, old]).unwrap(), closed_ms: None, candidate: None,
+        };
+        assert!(!v.settled(1000, salon_look(&[head, old])));
+        assert!(!v.settled(1150, salon_look(&[head, old])));
+        assert!(!v.settled(1450, salon_look(&[head, old])));
+        assert!(!v.settled(1500, salon_look(&[dye])));
+        assert!(!v.settled(1600, salon_look(&[head, dye])));
+        assert!(!v.settled(1750, salon_look(&[head, dye, makeup])));
+        assert!(v.settled(1900, salon_look(&[head, makeup, dye])));
+        let saved = v.candidate.unwrap();
+        assert_eq!(saved[&dye.slot].0, dye.item);
+        assert_eq!(saved[&makeup.slot].0, makeup.item);
     }
 
     #[test]

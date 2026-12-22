@@ -46,7 +46,7 @@ const UNLOCKABLE_SALON_TYPES: &[u32] = &[
     SHOP_MANICURE_FEMALE,
 ];
 
-/// All known grooming shop/mirror roots tracked for `is_wardrobe_session()` / activity detection.
+/// Known grooming shop and mirror roots used to identify salon visits.
 const KNOWN_SALON_ROOTS: &[u32] = &[
     SHOP_BARBERSHOP_MALE,
     SHOP_SALON_FEMALE,
@@ -221,8 +221,7 @@ static IN_SHOP_MENU: AtomicBool = AtomicBool::new(false);
 static LAST_SALON_CAT_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_SALON_CAT_HASH: AtomicU32 = AtomicU32::new(0);
 static LAST_SHOP_EXIT_MS: AtomicU64 = AtomicU64::new(0);
-static LAST_WARDROBE_CAT_MS: AtomicU64 = AtomicU64::new(0);
-static LAST_ANY_SHOP_CAT_MS: AtomicU64 = AtomicU64::new(0);
+static SALON_VISIT: AtomicBool = AtomicBool::new(false);
 static LAST_ANY_SHOP_CAT_HASH: AtomicU32 = AtomicU32::new(0);
 
 pub fn is_shop_menu_open() -> bool {
@@ -238,16 +237,25 @@ pub fn clear_shop_menu_open(reason: &str) {
     }
 }
 
-/// Returns `true` when the active/most-recent `SHOP_MENU` catalog is a Safehouse Wardrobe
-/// (`CAT_WARDROBE_LUCIA` or `CAT_WARDROBE_JASON`) rather than a Salon/Barbershop.
-pub fn is_wardrobe_session() -> bool {
-    let last_cat = LAST_ANY_SHOP_CAT_HASH.load(Ordering::Acquire);
-    if matches!(last_cat, CAT_WARDROBE_LUCIA | CAT_WARDROBE_JASON) {
-        return true;
+// A background wardrobe catalog lookup during a salon visit is not a
+// Body Studio edit. Only the UIApp closing ends ownership of the chair.
+fn shop_kind(active: bool, was_salon: bool, catalog: u32, salon: u32, age_ms: u64) -> (bool, bool) {
+    let in_salon = active && (was_salon || (salon != 0 && catalog == salon && age_ms <= 2000));
+    let wardrobe = active && !in_salon && matches!(catalog, CAT_WARDROBE_LUCIA | CAT_WARDROBE_JASON);
+    (in_salon, wardrobe)
+}
+
+pub fn track_shop(active: bool, now: u64) -> (bool, bool) {
+    let was_salon = SALON_VISIT.load(Ordering::Acquire);
+    let kind = shop_kind(
+        active, was_salon, LAST_ANY_SHOP_CAT_HASH.load(Ordering::Acquire),
+        LAST_SALON_CAT_HASH.load(Ordering::Acquire), now.saturating_sub(last_salon_activity_ms()),
+    );
+    if kind.0 != was_salon {
+        SALON_VISIT.store(kind.0, Ordering::Release);
+        log(if kind.0 { "salon: native previews active" } else { "salon: waiting for player look" });
     }
-    let w_ms = LAST_WARDROBE_CAT_MS.load(Ordering::Acquire);
-    let s_ms = LAST_SALON_CAT_MS.load(Ordering::Acquire);
-    w_ms > 0 && w_ms >= s_ms
+    kind
 }
 
 /// Updates the "All Styles at Every Salon" setting safely from any thread (including the
@@ -656,14 +664,11 @@ pub fn sync_catalog_tree() {
 /// Detour of `RVA_CAT_SUBCATS` (`0x03E9_B500`).
 unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: u32) -> usize {
     let now = now_ms();
-    LAST_ANY_SHOP_CAT_MS.store(now, Ordering::Release);
-    LAST_ANY_SHOP_CAT_HASH.store(catalog, Ordering::Release);
+    if catalog != 0 && !SALON_VISIT.load(Ordering::Acquire) {
+        LAST_ANY_SHOP_CAT_HASH.store(catalog, Ordering::Release);
+    }
 
     sync_catalog_tree();
-
-    if matches!(catalog, CAT_WARDROBE_LUCIA | CAT_WARDROBE_JASON) {
-        LAST_WARDROBE_CAT_MS.store(now, Ordering::Release);
-    }
 
     let is_salon = with_state(|st| st.salon_root_hashes.contains(&catalog));
     if is_salon {
@@ -723,6 +728,17 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev: usize)
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn salon_visit_ignores_background_wardrobe_queries_until_actual_exit() {
+        let salon = SHOP_SALON_FEMALE;
+        assert_eq!(shop_kind(true, false, salon, salon, 614), (true, false));
+        assert_eq!(shop_kind(true, true, CAT_WARDROBE_LUCIA, salon, 13000), (true, false));
+        assert_eq!(shop_kind(false, true, CAT_WARDROBE_LUCIA, salon, 30000), (false, false));
+        assert_eq!(shop_kind(true, false, CAT_WARDROBE_LUCIA, salon, 31000), (false, true));
+        assert_eq!(shop_kind(true, false, CAT_WARDROBE_JASON, salon, 100), (false, true));
+        assert_eq!(shop_kind(true, false, salon, salon, 9000), (false, false));
+    }
 
     #[test]
     fn merge_stock_pairs_preserves_order_and_deduplicates() {

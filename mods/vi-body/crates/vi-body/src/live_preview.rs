@@ -333,6 +333,11 @@ fn merge(
     include_pins: bool,
     destination: Option<usize>,
 ) -> Option<bool> {
+    // A wardrobe handoff from an earlier visit must never rewrite the
+    // salon's native preview or the player's purchase request.
+    if wardrobe_studio::salon_open() || crate::hair_makeup::salon_handoff_pending() {
+        return None;
+    }
     let before = locked(b, || snapshot(b, id, destination))?;
     // Some requests also contain outfit references. Keep opaque pairs intact.
     let current: Vec<_> = before
