@@ -21,7 +21,13 @@ I’ve experienced harassment and racist abuse from some members of the GTA 6 mo
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.75**. Updating the manager app itself is a separate step.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.76**. Updating the manager app itself is a separate step.
+
+## What's new in v0.7.76
+
+**[BBCVIHook 0.5.9.4](https://github.com/fxceless/BBCVIHook/releases/tag/v0.5.9.4)** fixes a VI Emotes 1.0.23 timeout after selecting Office Chariot. You can switch dances, walk to cancel, and start another dance. The original mod files work as installed.
+
+BBC Mod Manager 0.3.76 keeps your existing BBCVIHook setting under **Mods → BBCVIHook**.
 
 ## What's new in v0.7.75
 
@@ -329,7 +335,7 @@ cargo build --release --manifest-path manager/Cargo.toml
 To package a release zip and update `manager/catalog.json`:
 
 ```powershell
-gh release download v0.5.9.3 --repo fxceless/BBCVIHook -p BBCVIHook-0.5.9.3-win64.zip -O bbcvi-hook.zip
+gh release download v0.5.9.4 --repo fxceless/BBCVIHook -p BBCVIHook-0.5.9.4-win64.zip -O bbcvi-hook.zip
 python tools/make-release.py `
   --universal `
   --hook-kit bbcvi-hook.zip `
@@ -345,8 +351,8 @@ python tools/make-release.py `
   --intimacy-packs mods/intimacy/packs `
   --patch-notes PATCH-NOTES.md `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.75 `
-  --version 0.7.75 `
+  --manager-version 0.3.76 `
+  --version 0.7.76 `
   --out dist
 ```
 

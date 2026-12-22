@@ -1,5 +1,5 @@
 {
-  "version": "0.7.75",
+  "version": "0.7.76",
   "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
@@ -16,10 +16,10 @@
     {
       "id": "bbcvi-hook",
       "name": "BBCVIHook",
-      "version": "0.5.9.3",
+      "version": "0.5.9.4",
       "tag": "SCRIPTS",
       "always_on": false,
-      "description": "Script-based mods work. Animation-based mods can fail because of conflicts.",
+      "description": "Script-based mods work. VI Emotes 1.0.23 now switches dances correctly. Animation-based mods can still conflict.",
       "switches": [
         {
           "key": "bbcvi_hook.enabled",

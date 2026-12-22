@@ -109,7 +109,7 @@ jobs:
       - name: Fetch pinned BBCVIHook runtime and licenses
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri "https://github.com/fxceless/BBCVIHook/releases/download/v0.5.9.3/BBCVIHook-0.5.9.3-win64.zip" -OutFile "bbcvi-hook.zip"
+          Invoke-WebRequest -Uri "https://github.com/fxceless/BBCVIHook/releases/download/v0.5.9.4/BBCVIHook-0.5.9.4-win64.zip" -OutFile "bbcvi-hook.zip"
 
       - name: Package universal release & catalog.json
         shell: pwsh

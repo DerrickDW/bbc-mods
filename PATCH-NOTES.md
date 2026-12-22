@@ -1,3 +1,15 @@
+## BBC Mods v0.7.76 + BBC Mod Manager v0.3.76
+
+### BBCVIHook 0.5.9.4
+
+Fixed a timeout that could leave VI Emotes 1.0.23 stuck on Office Chariot. The wheel now keeps working while the chair loads. You can switch dances, walk to cancel, and start another dance.
+
+Close the game and choose **Update Mods** in BBC Mod Manager. Your BBCVIHook setting and installed scripts stay in place. VI Emotes is a separate download and needs no changes.
+
+[BBCVIHook release and SDK](https://github.com/fxceless/BBCVIHook/releases/tag/v0.5.9.4)
+
+---
+
 ## BBC Mods v0.7.75 + BBC Mod Manager v0.3.75
 
 ### BBCVIHook 0.5.9.3

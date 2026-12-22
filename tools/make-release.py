@@ -30,7 +30,7 @@ def write_zip_entry(z: zipfile.ZipFile, arcname: str, src: pathlib.Path) -> None
     z.writestr(info, src.read_bytes(), compresslevel=9)
 
 
-HOOK_SHA256 = "7dd934d13e7ff3f9250f2b02f1327eba2036c895c5ebad9c3e3d48419798a8bf"
+HOOK_SHA256 = "62274d21621b6336a5bdf0c7cd2abf0391ac3ac64dced3b5a155927fa70c84fe"
 
 
 def add_hook(z, archive):
@@ -38,7 +38,7 @@ def add_hook(z, archive):
     # the launcher root, including on LARP installations with a separate bin/.
     plugins, files = {}, {}
     if not archive or sha256(archive) != HOOK_SHA256:
-        raise ValueError("Expected BBCVIHook 0.5.9.3 archive (see release workflow)")
+        raise ValueError("Expected BBCVIHook 0.5.9.4 archive (see release workflow)")
     with zipfile.ZipFile(archive) as hook:
         for path in ("mods/BBCVIHook.dll", "mods/zz_BBCVIFrame.dll",
                      "mods/BBCVIHook/compat/ViceHook.dll", "mods/BBCVIHook/compat/vise-luau.asi",
