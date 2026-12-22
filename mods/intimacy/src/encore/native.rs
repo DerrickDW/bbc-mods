@@ -1,5 +1,5 @@
 use crate::rva;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 // Control IDs from the game's private dance prompts at Delights and NINE1NINE.
@@ -55,11 +55,29 @@ impl Rows {
 }
 
 #[derive(Default)]
-pub(super) struct Batch(AtomicU8);
+pub(super) struct Batch {
+    rows: AtomicU8,
+    continue_at: AtomicU64,
+}
 
 impl Batch {
-    pub(super) fn take(&self) -> Rows {
-        Rows(self.0.swap(0, Ordering::AcqRel))
+    fn record(&self, rows: Rows, now: u64) {
+        if rows.0 & Rows::HAS_CONTINUE != 0 {
+            self.continue_at.store(now, Ordering::Relaxed);
+        }
+        self.rows.fetch_or(rows.0, Ordering::Release);
+    }
+
+    pub(super) fn take(&self, now: u64) -> (Rows, u64) {
+        let rows = Rows(self.rows.swap(0, Ordering::AcqRel));
+        // Exit can remain on screen after Continue disappears. Polling this
+        // batch later must not move the confirmation past the hold deadline.
+        let observed_at = if rows.choice() == Some(true) {
+            self.continue_at.load(Ordering::Relaxed)
+        } else {
+            now
+        };
+        (rows, observed_at)
     }
 }
 
@@ -109,12 +127,25 @@ unsafe extern "win64" fn fill_hud(prompt: usize, out: usize, mask: u32) {
         &data[..24],
         u32::from_le_bytes(data[24..].try_into().unwrap()),
     );
-    batch.0.fetch_or(rows.0, Ordering::Release);
+    if rows.0 != 0 {
+        batch.record(rows, crate::now_ms());
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_poll_does_not_refresh_an_expired_continue_row() {
+        let batch = Batch::default();
+        batch.record(Rows::from_controls(&[CONTINUE, EXIT]), 1620);
+        batch.record(Rows::from_controls(&[EXIT]), 1680);
+        let (rows, observed_at) = batch.take(1700);
+        assert_eq!(rows.choice(), Some(true));
+        assert_eq!(observed_at, 1620);
+        assert_eq!(batch.take(1800).0.choice(), None);
+    }
 
     #[test]
     fn only_complete_pairs_identify_the_phase() {

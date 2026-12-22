@@ -1,7 +1,7 @@
 mod native;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 const PAD: usize = 8;
@@ -103,59 +103,63 @@ pub(super) fn native_choice(labels: &str) -> bool {
 
 pub(crate) use native::{Rows, install};
 
+const SAMPLE_TTL_MS: u64 = 250;
+
+#[derive(Default)]
 pub(super) struct Watcher {
-    open: Arc<AtomicBool>,
-    pub(super) pool_until: Arc<AtomicU64>,
+    // Zero means closed. The watcher starts at least one second into a dance.
+    confirmed_at: Arc<AtomicU64>,
+    pub(super) pool_at: Arc<AtomicU64>,
 }
 
 #[derive(Default)]
 struct Detector {
     previous_pixels: bool,
-    last_native: Option<(u64, bool)>,
+    last_native: Option<u64>,
 }
 
 impl Detector {
-    fn update(&mut self, now: u64, rows: Rows, pool: bool, sample: impl FnOnce() -> bool) -> bool {
+    fn update(&mut self, now: u64, rows: Rows, pool_at: u64, sample: impl FnOnce() -> bool) -> Option<u64> {
         if let Some(choice) = rows.choice() {
             self.previous_pixels = false;
-            self.last_native = Some((now, choice));
+            self.last_native = Some(now);
+            return choice.then_some(now);
         }
-        // Bridge short gaps between rendered frames before consulting fallbacks.
-        if let Some((at, choice)) = self.last_native {
-            if now.saturating_sub(at) <= 250 {
-                return choice;
-            }
+        // A missing pair ends the choice immediately. Keep stale fallbacks from
+        // reopening it while the native HUD is switching to the next dance.
+        if self.last_native.is_some_and(|at| now.saturating_sub(at) <= SAMPLE_TTL_MS) {
+            return None;
         }
-        if pool {
+        if pool_at != 0 && now.saturating_sub(pool_at) < SAMPLE_TTL_MS {
             self.previous_pixels = false;
-            return true;
+            return Some(pool_at);
         }
         let matched = sample();
         let open = self.previous_pixels && matched;
         self.previous_pixels = matched;
-        open
+        open.then_some(now)
     }
 }
 
 impl Watcher {
     pub(super) fn start(club: &'static str) -> Self {
-        let flag = Arc::new(AtomicBool::new(false));
-        let session = Arc::downgrade(&flag);
+        let watcher = Self::default();
+        let session = Arc::downgrade(&watcher.confirmed_at);
         let hud = native::watch();
-        let pool_until = Arc::new(AtomicU64::new(0));
-        let pool_state = Arc::clone(&pool_until);
+        let pool_state = Arc::clone(&watcher.pool_at);
         let result = std::thread::Builder::new().name("encore-choice".into()).spawn(move || {
             let mut detector = Detector::default();
             while session.strong_count() > 0 {
-                let rows = hud.take();
-                let now = crate::now_ms();
-                let open = detector.update(now, rows, now < pool_state.load(Ordering::Acquire), || {
+                let (rows, now) = hud.take(crate::now_ms());
+                let confirmed = detector.update(now, rows, pool_state.load(Ordering::Acquire), || {
                     crate::vip_hud::sample(296 + PAD as i32, -304 - PAD as i32, WIDTH, HEIGHT, |pixels| {
                         Some(visible(pixels))
                     }).unwrap_or(false)
                 });
                 let Some(state) = session.upgrade() else { break };
-                if state.swap(open, Ordering::AcqRel) != open {
+                let open = confirmed.is_some();
+                let was_open = state.swap(confirmed.unwrap_or(0), Ordering::AcqRel) != 0;
+                if was_open != open {
                     tracing::info!("intimacy[club-patron]: {club} Continue/Exit HUD visible={open}");
                 }
                 drop(state);
@@ -165,11 +169,21 @@ impl Watcher {
         if let Err(e) = result {
             tracing::warn!("intimacy[club-patron]: {club} HUD watcher failed: {e}");
         }
-        Self { open: flag, pool_until }
+        watcher
     }
 
     pub(super) fn open(&self) -> bool {
-        self.open.load(Ordering::Acquire)
+        self.confirmed_since(0)
+    }
+
+    pub(super) fn confirmed_since(&self, since: u64) -> bool {
+        let at = self.confirmed_at.load(Ordering::Acquire);
+        at != 0 && at >= since && crate::now_ms().saturating_sub(at) < SAMPLE_TTL_MS
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_confirmation(&self, at: u64) {
+        self.confirmed_at.store(at, Ordering::Release);
     }
 }
 
@@ -221,14 +235,26 @@ fn native_controls_override_pixels_and_expire_between_dances() {
     let tip = Rows::from_controls(&[0xad, 0x82]);
     let missing = Rows::default();
     let mut detector = Detector::default();
-    assert!(!detector.update(0, missing, false, || true));
-    assert!(detector.update(100, missing, false, || true));
-    assert!(!detector.update(200, tip, false, || panic!()));
-    assert!(detector.update(300, choice, false, || panic!()));
-    assert!(detector.update(500, missing, false, || panic!()));
-    assert!(!detector.update(600, missing, false, || false));
-    assert!(detector.update(700, choice, false, || panic!()));
-    assert!(!detector.update(800, tip, true, || panic!()));
+    assert_eq!(detector.update(0, missing, 0, || true), None);
+    assert_eq!(detector.update(100, missing, 0, || true), Some(100));
+    assert_eq!(detector.update(200, tip, 0, || panic!()), None);
+    assert_eq!(detector.update(300, choice, 0, || panic!()), Some(300));
+    assert_eq!(detector.update(500, missing, 0, || panic!()), None);
+    assert_eq!(detector.update(600, missing, 0, || false), None);
+    assert_eq!(detector.update(700, choice, 0, || panic!()), Some(700));
+    assert_eq!(detector.update(800, tip, 800, || panic!()), None);
+}
+
+#[test]
+fn a_missing_continue_row_closes_the_choice_on_the_first_sample() {
+    for end in [Rows::default(), Rows::from_controls(&[0x82]), Rows::from_controls(&[0xad, 0x82])] {
+        let mut detector = Detector::default();
+        let choice = Rows::from_controls(&[0x255, 0x82]);
+        assert_eq!(detector.update(1500, choice, 0, || false), Some(1500));
+        assert_eq!(detector.update(1600, end, 0, || false), None);
+        assert_eq!(detector.update(1700, end, 1500, || true), None);
+        assert_eq!(detector.update(1800, choice, 0, || false), Some(1800));
+    }
 }
 
 #[test]
@@ -236,10 +262,11 @@ fn losing_the_native_feed_requires_two_fresh_matches() {
     let mut detector = Detector::default();
     let missing = Rows::default();
     let tip = Rows::from_controls(&[0xad, 0x82]);
-    assert!(!detector.update(0, missing, false, || true));
-    assert!(!detector.update(100, tip, false, || panic!()));
-    assert!(!detector.update(400, missing, false, || true));
-    assert!(detector.update(500, missing, false, || true));
-    assert!(detector.update(600, missing, true, || panic!()));
-    assert!(!detector.update(700, missing, false, || true));
+    assert_eq!(detector.update(0, missing, 0, || true), None);
+    assert_eq!(detector.update(100, tip, 0, || panic!()), None);
+    assert_eq!(detector.update(400, missing, 0, || true), None);
+    assert_eq!(detector.update(500, missing, 0, || true), Some(500));
+    assert_eq!(detector.update(600, missing, 560, || panic!()), Some(560));
+    assert_eq!(detector.update(700, missing, 0, || true), None);
+    assert_eq!(detector.update(810, missing, 560, || false), None);
 }

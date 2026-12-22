@@ -283,11 +283,26 @@ impl ClubPatronState {
             self.accept_started_ms = None;
         } else if input.accept_pressed {
             self.accept_started_ms = Some(now);
-        } else if self.accept_started_ms.is_some_and(|start| now.saturating_sub(start) >= 650) {
+        } else if self.accept_started_ms.is_some_and(|start| {
+            // A hold can finish between HUD polls. Wait for a confirmation
+            // from the end of the hold, even if the banner is still visible.
+            let ready = start.saturating_add(650);
+            now >= ready && self.encore_choice.as_ref().is_none_or(|w| w.confirmed_since(ready))
+        }) {
             self.accept_started_ms = None;
             return true;
         }
         false
+    }
+
+    fn take_live_booking(&mut self, input: &PatronInput) -> Option<Booking> {
+        let booking = self.pending_launch.take()?;
+        if self.uses_timed_encore() && (input.native_choice || !self.choice_live()) {
+            self.launch_target = None;
+            self.offer_window_open = false;
+            return None;
+        }
+        Some(booking)
     }
 
     fn update_offer(&mut self, encore: bool, now: u64) -> bool {
@@ -652,7 +667,7 @@ pub(super) unsafe fn patron_pump_script_thread_locked(now_ms: u64) {
         if scan {
             ps.last_prompt_scan = Some(now_ms);
         }
-        let pool = ps.encore_choice.as_ref().filter(|_| scan).map(|w| w.pool_until.clone());
+        let pool = ps.encore_choice.as_ref().filter(|_| scan).map(|w| w.pool_at.clone());
         (ps.charge.take(), scan, pool)
     };
     if let Some(Charge { player, price }) = charge {
@@ -673,7 +688,7 @@ pub(super) unsafe fn patron_pump_script_thread_locked(now_ms: u64) {
         let labels = visible.join(" | ");
         if let Some(pool) = pool {
             let choice = controls.choice().unwrap_or_else(|| encore || crate::encore::native_choice(&labels));
-            pool.store(if choice { now_ms + 250 } else { 0 }, Ordering::Release);
+            pool.store(if choice { now_ms } else { 0 }, Ordering::Release);
         }
         PATRON_ENCORE_PROMPT_VISIBLE.store(encore, Ordering::Release);
         if let Ok(mut texts) = PATRON_VISIBLE_PROMPT_TEXTS.lock() {
@@ -856,7 +871,7 @@ fn tick_jason_patron_frame(
     now: u64,
     input: PatronInput,
 ) {
-    let launch = PATRON_STATE.lock().ok().and_then(|mut ps| ps.pending_launch.take());
+    let launch = PATRON_STATE.lock().ok().and_then(|mut ps| ps.take_live_booking(&input));
     if let Some(booking) = launch {
         let dancer_ped = booking.dancer.ped;
         let timed = booking.venue_idx.is_some_and(|i| PATRON_VENUES[i].uses_timed_encore());
@@ -1296,6 +1311,59 @@ mod tests {
             ps.offer_window_open = true;
             assert!(!ps.direct_accept(&down, 2100));
             assert!(ps.direct_accept(&held, 2750));
+        }
+    }
+
+    #[test]
+    fn timed_hold_needs_a_fresh_confirmation_and_cannot_cross_dances() {
+        for club in ["Delights Cabaret", "NINE1NINE"] {
+            let mut ps = ClubPatronState::new();
+            ps.venue_idx = patron_venue_index(Some(club));
+            ps.offer_window_open = true;
+            ps.prompt_wanted = true;
+            ps.encore_choice = Some(crate::encore::Watcher::default());
+            let down = PatronInput { accept_pressed: true, accept_held: true, ..Default::default() };
+            let held = PatronInput { accept_held: true, ..Default::default() };
+            let start = crate::now_ms() + 1000;
+            ps.encore_choice.as_ref().unwrap().set_confirmation(start);
+            assert!(!ps.direct_accept(&down, start));
+            ps.encore_choice.as_ref().unwrap().set_confirmation(start + 600);
+            assert!(!ps.direct_accept(&held, start + 650));
+            ps.encore_choice.as_ref().unwrap().set_confirmation(0);
+            assert!(!ps.direct_accept(&held, start + 700));
+            assert_eq!(ps.vip_prompt_price(), VIP_HIDDEN);
+            ps.encore_choice.as_ref().unwrap().set_confirmation(start + 800);
+            assert!(!ps.direct_accept(&held, start + 800));
+            assert!(!ps.direct_accept(&down, start + 900));
+            ps.encore_choice.as_ref().unwrap().set_confirmation(start + 1550);
+            assert!(ps.direct_accept(&held, start + 1550));
+        }
+    }
+
+    #[test]
+    fn expired_or_declined_booking_cannot_launch_or_charge() {
+        let mut ps = ClubPatronState::new();
+        ps.venue_idx = patron_venue_index(Some("Delights Cabaret"));
+        let b = &DELIGHTS_CABARET_VIP_BOOTHS[0];
+        let booking = Booking {
+            player: super::super::Performer { ped: 1, handle: 10 },
+            dancer: super::super::Performer { ped: 2, handle: 20 },
+            venue_idx: ps.venue_idx,
+            price: 150,
+            target: PatronLaunchTarget {
+                label: b.label,
+                target: furniture::build_verified_club_booth_target(
+                    b.seat_pos, b.floor_z, b.surface_z, b.heading_rad, b.seat_pos,
+                ),
+            },
+        };
+        for (live, native_choice) in [(false, false), (true, true), (true, false)] {
+            ps.offer_window_open = live;
+            ps.pending_launch = Some(booking);
+            let input = PatronInput { native_choice, ..Default::default() };
+            assert_eq!(ps.take_live_booking(&input).is_some(), live && !native_choice);
+            assert!(ps.pending_launch.is_none());
+            assert!(ps.charge.is_none());
         }
     }
 
