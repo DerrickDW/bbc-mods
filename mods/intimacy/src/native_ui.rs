@@ -11,7 +11,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
-use crate::rva::{is_valid_ptr, rd};
+use crate::rva::{ActiveProtagonist, is_valid_ptr, rd};
 
 pub static ORIG_UI_EVENT_DISPATCH: AtomicUsize = AtomicUsize::new(0);
 
@@ -278,8 +278,8 @@ pub fn open_street_escort_modal(keep_outfit_usd: u32, naked_usd: u32) {
     );
 }
 
-/// Queues opening the game's native Modal Choice Dialog for Jason's Club or Street Flirt interaction.
-pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
+/// Queues opening the game's native Modal Choice Dialog for a Club or Street Flirt interaction.
+pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>, flirter: ActiveProtagonist) {
     if is_modal_open() {
         return;
     }
@@ -298,21 +298,29 @@ pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
         (true, _) => c"CLUB FLIRT",
         (false, _) => c"VICE CITY FLIRT",
     };
-    let body_cstr: &'static std::ffi::CStr = if is_club {
-        c"She catches your eye across the club floor. How do you make your move?"
-    } else {
-        c"You catch her eye on the street. Shoot your shot:"
-    };
-    let smooth_cstr: &'static std::ffi::CStr = if is_club {
-        c"Smooth Line — Offer a Drink & Invite Her Out"
-    } else {
-        c"Smooth Compliment — Spit Game & Invite Her"
-    };
-    let bold_cstr: &'static std::ffi::CStr = if is_club {
-        c"Bold Move — Ask to Take Her Straight Home"
-    } else {
-        c"Bold Move — Invite Her Straight Back to Yours"
-    };
+    let (body_cstr, smooth_cstr, bold_cstr): (&'static std::ffi::CStr, &'static std::ffi::CStr, &'static std::ffi::CStr) =
+        match (flirter, is_club) {
+            (ActiveProtagonist::Jason, true) => (
+                c"She catches your eye across the club floor. How do you make your move?",
+                c"Smooth Line — Offer a Drink & Invite Her Out",
+                c"Bold Move — Ask to Take Her Straight Home",
+            ),
+            (ActiveProtagonist::Jason, false) => (
+                c"You catch her eye on the street. Shoot your shot:",
+                c"Smooth Compliment — Spit Game & Invite Her",
+                c"Bold Move — Invite Her Straight Back to Yours",
+            ),
+            (ActiveProtagonist::Lucia, true) => (
+                c"He catches your eye across the club floor. How do you make your move?",
+                c"Smooth Line — Let Him Buy You a Drink & Invite Him Out",
+                c"Bold Move — Ask Him to Come Straight Home With You",
+            ),
+            (ActiveProtagonist::Lucia, false) => (
+                c"You catch his eye on the street. Shoot your shot:",
+                c"Smooth Compliment — Flirt a Little & Invite Him",
+                c"Bold Move — Invite Him Straight Back to Yours",
+            ),
+        };
     bbc_mods::pause_entries::set_label(TXT_FLIRT_TITLE, Some(title_cstr));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_BODY, Some(body_cstr));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_SMOOTH, Some(smooth_cstr));
@@ -328,13 +336,15 @@ pub fn open_flirt_choice_modal(is_club: bool, club_name: Option<&str>) {
         TXT_FLIRT_BOLD,
         TXT_FLIRT_BACK,
     );
-    tracing::info!("intimacy: queued native in-game flirt modal choice dialog (is_club={is_club}, club={club_name:?})");
+    tracing::info!(
+        "intimacy: queued native in-game flirt modal choice dialog (is_club={is_club}, club={club_name:?}, flirter={flirter:?})"
+    );
 }
 
-/// Queues one round of the "work for it" chat after she turned Jason down: her line and two replies.
+/// Queues one round of the "work for it" chat after the target turned the player down: their line and two replies.
 pub fn open_flirt_chat_modal(
     title: &'static std::ffi::CStr,
-    her_line: &'static std::ffi::CStr,
+    target_line: &'static std::ffi::CStr,
     accept: &'static std::ffi::CStr,
     option: &'static std::ffi::CStr,
 ) {
@@ -342,7 +352,7 @@ pub fn open_flirt_chat_modal(
         return;
     }
     bbc_mods::pause_entries::set_label(TXT_FLIRT_TITLE, Some(title));
-    bbc_mods::pause_entries::set_label(TXT_FLIRT_BODY, Some(her_line));
+    bbc_mods::pause_entries::set_label(TXT_FLIRT_BODY, Some(target_line));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_SMOOTH, Some(accept));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_BOLD, Some(option));
     PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);

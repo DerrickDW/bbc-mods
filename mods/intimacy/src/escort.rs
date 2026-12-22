@@ -2510,7 +2510,10 @@ pub fn tick_frame(
     NEAR_POLE_FAST.store(st.nearby_pole.is_some(), Ordering::Release);
 
     // 2) Handle Street Twerk / Private Client Floor Dance Toggle (`T` on KB or `LB + D-Pad Down` on Controller)
-    if twerk_toggle_pressed && in_veh.is_none() && (!companion_active || paying_client_active) {
+    let on_a_date = crate::flirt::is_in_progress() || (companion_active && !paying_client_active);
+    if twerk_toggle_pressed && in_veh.is_none() && on_a_date {
+        undress::request_toast("ON A DATE", "You can't look for clients while you're on a date.", 3.0);
+    } else if twerk_toggle_pressed && in_veh.is_none() {
         match st.dance_mode {
             DanceMode::None if st.solicit == SolicitPhase::Idle => {
                 st.dance_mode = DanceMode::StreetTwerk;

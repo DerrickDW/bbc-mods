@@ -1199,9 +1199,9 @@ pub fn request_start_companion(spec: CompanionSpec) {
     }
 }
 
-/// Adopts an ALREADY-LIVE world female ped (e.g. a woman Jason successfully flirted with inside a
+/// Adopts an ALREADY-LIVE world ped (a woman Jason or a man Lucia successfully flirted with inside a
 /// Vice City club or on the street) straight into VISF's native companion follow / car-ride /
-/// 15-safehouse / intimacy pipeline without respawning her.
+/// 15-safehouse / intimacy pipeline without respawning them.
 pub fn request_adopt_live_companion(ped: usize, display_name: &'static str, is_club: bool) {
     if ped == 0 {
         return;
@@ -2146,7 +2146,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         return;
     }
 
-    // 1b. Handle adopting a live world female ped recruited via native Club / Street Flirting!
+    // 1b. Handle adopting a live world ped recruited via native Club / Street Flirting!
     if let Some((ped, display_name, is_club)) = st.pending_adopt.take() {
         if !matches!(st.phase, Phase::Idle) {
             unsafe { cleanup_all_locked(&mut st, true, "restarting for live flirt adoption") };
@@ -2174,10 +2174,23 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             return;
         };
 
-        let profile = crate::undress::detect_female_profile_for_ped(ped);
-        crate::undress::register_ped_nude_profile(ped, profile);
+        let is_male = crate::rva::is_ped_male_human(ped);
+        let (female_profile, male_profile) = if is_male {
+            let male_profile = crate::undress::detect_male_profile_for_ped(ped);
+            crate::undress::register_ped_male_nude_profile(ped, male_profile);
+            (FemaleNudeProfile::lucia_default(), Some(male_profile))
+        } else {
+            let female_profile = crate::undress::detect_female_profile_for_ped(ped);
+            crate::undress::register_ped_nude_profile(ped, female_profile);
+            (female_profile, None)
+        };
         crate::undress::set_protected_companion_ped(ped);
-        let display_name = crate::strangers::remember(ped, model_key, mpos, is_club).unwrap_or(display_name);
+        // Strangers is an app on Jason's phone.
+        let display_name = if protag == ActiveProtagonist::Jason {
+            crate::strangers::remember(ped, model_key, mpos, is_club).unwrap_or(display_name)
+        } else {
+            display_name
+        };
 
         let spec = CompanionSpec {
             display_name,
@@ -2191,8 +2204,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             rate_usd: 0,
             is_paying_client: false,
             client_request_kind: None,
-            nude_profile: profile,
-            male_nude_profile: None,
+            nude_profile: female_profile,
+            male_nude_profile: male_profile,
         };
         st.owner_protagonist = protag;
         st.active_spec = spec;
@@ -2238,8 +2251,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             last_log_ms: now_ms,
         };
         tracing::info!(
-            "intimacy/bootycall: ADOPTED live world woman '{display_name}' (ped={ped:#x}, handle={mandy_handle:#x}, model={model_key:#018x}, is_club={is_club}, genitals={:#x}, blip={blip_id}, crib_blip={crib_blip_id})",
-            profile.genitals
+            "intimacy/bootycall: ADOPTED live world {} '{display_name}' (ped={ped:#x}, handle={mandy_handle:#x}, model={model_key:#018x}, is_club={is_club}, genitals={:#x}, blip={blip_id}, crib_blip={crib_blip_id})",
+            if is_male { "man" } else { "woman" },
+            male_profile.map_or(female_profile.genitals, |male| male.genitals)
         );
     }
 
