@@ -37,6 +37,19 @@ Close the game and open BBC Mod Manager with your existing VODKA or LARP folder 
 
 The update includes the animations, textures and both DLLs. Animation sources include Billyy’s OStim clips. Effect resources are adapted from OCum Ascended.
 
+### Individual outfit controls
+
+Tap **Cycle Outfit** to cycle presets. Hold it for **0.4 seconds** to change one actor’s clothes during a scene. The defaults are **LB + Y** on Xbox and **F9** on keyboard. With the default controller binding, **LT + Y** also works if no other action uses it.
+
+| Action | Xbox | Keyboard |
+| --- | --- | --- |
+| Switch between player and partner | D-pad left/right | Left/right arrows |
+| Select a clothing group | D-pad up/down or right stick | Up/down arrows |
+| Toggle the selected group | A | Enter |
+| Close the menu | B | Backspace |
+
+You can toggle tops, bras or pasties, bottoms, underwear, shoes, and accessories separately. Groups the actor doesn’t have show **Unavailable**. Your choices carry over when you switch positions. After editing, close the menu and tap **Cycle Outfit** to restore both original outfits.
+
 ## Body Studio
 
 **Body Studio v1.5.3** waits for OBody outfit assets and keeps the original outfit saved until restoration is confirmed. Keep your existing presets and grooming files.

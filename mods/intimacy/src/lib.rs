@@ -41,6 +41,7 @@ mod math;
 mod mouse;
 mod native_ui;
 mod ocum_d3d12;
+mod outfit;
 mod pack;
 mod pester;
 mod phone;
@@ -294,6 +295,7 @@ pub(crate) fn is_kbm_input_active() -> bool {
 }
 
 struct SceneSession {
+    outfits: outfit::Controls,
     active: bool,
     from_mandy_sink: bool,
     bikini_mode: bool,
@@ -314,6 +316,7 @@ struct SceneSession {
 }
 
 static SESSION: Mutex<SceneSession> = Mutex::new(SceneSession {
+    outfits: outfit::Controls::new(),
     active: false,
     from_mandy_sink: false,
     bikini_mode: false,
@@ -931,6 +934,7 @@ fn start_scene(
     SCENE_ACTIVE.store(true, Ordering::Release);
     if let Ok(mut s) = SESSION.lock() {
         *s = SceneSession {
+            outfits: outfit::Controls::new(),
             active: true,
             from_mandy_sink,
             bikini_mode,
@@ -1145,11 +1149,9 @@ fn switch_stage(delta: isize, whole_pack: bool) {
         }
         // Never downgrade from Full Nude to Top when seamlessly flowing into another pack's Stage 0.
         let effective_strip = if cur_strip == StripLevel::Full { StripLevel::Full } else { strip };
-        if !bikini_mode
-            && AUTO_UNDRESS.load(Ordering::Relaxed)
-            && effective_strip != StripLevel::None
-            && effective_strip != cur_strip
-        {
+        let auto_strip = !bikini_mode && !undress::scene::customized()
+            && AUTO_UNDRESS.load(Ordering::Relaxed) && effective_strip != StripLevel::None;
+        if auto_strip && effective_strip != cur_strip {
             undress::request_strip(actor0, effective_strip, false);
             undress::request_strip(actor1, effective_strip, true);
         }
@@ -1160,7 +1162,7 @@ fn switch_stage(delta: isize, whole_pack: bool) {
             s.stage_idx = new_idx;
             s.climax_clip_active = false;
             s.speed = speed;
-            if !bikini_mode && AUTO_UNDRESS.load(Ordering::Relaxed) && effective_strip != StripLevel::None {
+            if auto_strip {
                 s.strip_level = effective_strip;
             }
         }
@@ -1489,6 +1491,12 @@ pub(crate) fn start_escort_scene(
         tracing::warn!("intimacy[escort]: start_scene returned false for kind={kind_label}");
     }
     ok
+}
+
+fn cancel_outfit_input() {
+    if SESSION.lock().is_ok_and(|mut s| s.outfits.cancel()) {
+        undress::scene::select(None, false);
+    }
 }
 
 /// Runs once per frame from the `PropagateFrame` camera tick.
@@ -2027,11 +2035,34 @@ fn tick_frame() {
 
     // Active scene controls (Keyboard + Mouse + XInput / DualSense Controller — all customizable via intimacy-keys.ini).
     // Yield completely while the game's Pause Menu / Mod Settings is open so menu navigation never triggers scene binds.
+    if game_paused || !foreground {
+        cancel_outfit_input();
+    }
     if game_paused {
         mute_dualsense_outputs();
         return;
     }
-    let mut wheel_consumed = false;
+    let outfit_event = if foreground {
+        let Ok(mut s) = SESSION.lock() else { return };
+        let player_is_actor1 = s.player_is_actor1;
+        s.outfits.poll(now, &keys, &pad, &binds, [actor0, actor1], player_is_actor1)
+    } else {
+        outfit::Event::Idle
+    };
+    match outfit_event {
+        outfit::Event::Menu(focus, toggle) => {
+            undress::scene::select(Some(focus), toggle);
+            let _ = mouse::take_deltas();
+            return;
+        }
+        outfit::Event::Close => {
+            undress::scene::select(None, false);
+            let _ = mouse::take_deltas();
+            return;
+        }
+        _ => {}
+    }
+    let mut wheel_consumed = outfit_event == outfit::Event::Cycle && binds.get(keybinds::Action::CycleOutfit).uses_wheel();
     let check_kb_scene = |a: keybinds::Action, wc: &mut bool| -> bool {
         let hit = kb_act_ex(a, &scene_kb_mods);
         if hit && binds.get(a).uses_wheel() {
@@ -2109,12 +2140,12 @@ fn tick_frame() {
         scene_toast("CAMERA", &lbl, 2.5);
         tracing::info!("intimacy: camera -> {lbl}");
     }
-    if check_kb_scene(keybinds::Action::CycleOutfit, &mut wheel_consumed)
-        || pad_act_ex(keybinds::PadAction::CycleOutfit, scene_mods)
-    {
+    if outfit_event == outfit::Event::Cycle {
+        let custom = undress::scene::customized();
         let (next, bikini_mode, player_is_actor1) = {
             let Ok(mut s) = SESSION.lock() else { return };
             let (nl, bm) = match s.strip_level {
+                _ if custom => (StripLevel::None, false),
                 StripLevel::None => (StripLevel::Bikini, true),
                 StripLevel::Bikini => (StripLevel::Top, false),
                 StripLevel::Top => (StripLevel::Full, false),
@@ -2894,7 +2925,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.pad_cycle_outfit",
         label: "Pad: Cycle Outfit",
-        help: "Controller combo to cycle Bikini / Top Off / Full Nude / Original Outfits.",
+        help: "Tap to cycle presets or reset custom clothes. Hold for individual clothing controls for each actor.",
         values: || keybinds::pad_choice_values(keybinds::PadAction::CycleOutfit),
         get: || keybinds::pad_choice_get(keybinds::PadAction::CycleOutfit),
         set: |i| keybinds::pad_choice_set(keybinds::PadAction::CycleOutfit, i),
@@ -3029,7 +3060,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.key_cycle_outfit",
         label: "KB+M: Cycle Outfit",
-        help: "KB+M key, combo, or mouse button to cycle Bikini / Top Off / Full Nude / Original Outfits.",
+        help: "Tap to cycle presets or reset custom clothes. Hold for individual clothing controls for each actor.",
         values: || keybinds::choice_values(keybinds::Action::CycleOutfit),
         get: || keybinds::choice_get(keybinds::Action::CycleOutfit),
         set: |i| keybinds::choice_set(keybinds::Action::CycleOutfit, i),
