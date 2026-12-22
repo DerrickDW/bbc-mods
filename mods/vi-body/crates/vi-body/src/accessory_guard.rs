@@ -5,7 +5,7 @@
 //! - `0x01AD_8E10` (`REQ_ATTACH`): read-only tracking of which request IDs belong to `player_ped`.
 //! - `0x0277_82F0` (`REQ_APPLY`): read-only detection of save-game outfit loads (`title+0x2772214`)
 //!   so any save-loaded accessories dropped by a post-load script (`title+0x3eb92a7`) can be
-//!   restored directly from what the real GTA 6 save file loaded (zero fake disk stand-ins).
+//!   restored directly from what the actual game save file loaded (zero fake disk stand-ins).
 //! - `0x02F7_FB70` (`RemoveItemFromPedAndInventory`): blocks automatic animation/task/interior
 //!   accessory removal from `player_ped` + `CInventory` outside Wardrobe/Shop/Wheel.
 //! - `0x02F7_BDC0` (`TakeOffSlotSafe`): blocks automatic slot take-off on `player_ped`.
@@ -195,7 +195,7 @@ std::arch::global_asm!(
     hook_req_remove = sym hook_req_remove,
 );
 
-/// Verified wearable accessory / headwear / eyewear / jewelry slots that vanilla GTA 6 strips
+/// Verified wearable accessory / headwear / eyewear / jewelry slots that the base game strips
 /// automatically in safehouses, interiors, vehicles, animations, or post-reload scripts.
 ///
 /// NEVER includes clothing (shirts/pants/shoes/underwear), body/skin/head, hair, nails,

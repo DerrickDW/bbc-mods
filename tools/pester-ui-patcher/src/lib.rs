@@ -632,10 +632,10 @@ mod tests {
 
     #[test]
     fn resolve_and_backup_paths_are_well_formed() {
-        let dir = Path::new("C:\\Games\\GTA6");
+        let dir = Path::new("C:\\Games\\Game");
         assert_eq!(
             resolve_ttpf(dir),
-            PathBuf::from("C:\\Games\\GTA6\\data\\ttdb\\ui\\ttdb_ui.ttpf")
+            PathBuf::from("C:\\Games\\Game\\data\\ttdb\\ui\\ttdb_ui.ttpf")
         );
         let bak = backup_path_for(&resolve_ttpf(dir));
         assert!(bak.to_string_lossy().ends_with("ttdb_ui.ttpf.bbc-orig"));

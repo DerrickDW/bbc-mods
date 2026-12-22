@@ -2646,7 +2646,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.climax_effects",
         label: "Ejaculate & Climax Effects",
-        help: "Enable native GTA 6 ejaculation spurts, facial/pelvic aftermath drips, rhythmic shaft pulses, climax expressions, and peak moans (trigger mid-scene with C / LB+RS).",
+        help: "Enable native ejaculation spurts, facial/pelvic aftermath drips, rhythmic shaft pulses, climax expressions, and peak moans (trigger mid-scene with C / LB+RS).",
         get: climax::enabled,
         set: climax::set_enabled,
     });

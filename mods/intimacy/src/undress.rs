@@ -1007,7 +1007,7 @@ struct DressState {
     pov_hidden_upper: Option<(usize, Vec<Piece>)>,
 }
 
-/// Verified native GTA 6 upper-body & chest/arm hair slots temporarily hidden on actor0 ONLY
+/// Verified native upper-body & chest/arm hair slots temporarily hidden on actor0 ONLY
 /// during first-person POV pack playback (never touches `BODYLOWERS` `0x44925BFD`,
 /// `MALE_GENITALS` `0x2A7A13A4`, or `GENITALHAIR` `0x8C8F5410`).
 const POV_UPPER_HIDE_SLOTS: &[u32] = &[

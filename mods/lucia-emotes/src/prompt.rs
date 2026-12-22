@@ -1,7 +1,7 @@
 //! Native in-game bottom-right `CUiPrompt` in-emote HUD (`CPromptSystem` `0x09E2_5800`).
 //!
 //! Uses disjoint unique IDs (`0xBEBE_8201..=0xBEBE_8203`) so it coexists cleanly with VISF
-//! (`0xBEBE_5201..0xBEBE_520A`) and all vanilla GTA 6 prompts, displaying native Keyboard, Xbox,
+//! (`0xBEBE_5201..0xBEBE_520A`) and all vanilla prompts, displaying native Keyboard, Xbox,
 //! and PlayStation DualSense glyphs automatically!
 
 use std::ffi::CString;

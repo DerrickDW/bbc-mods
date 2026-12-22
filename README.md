@@ -15,7 +15,7 @@ In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, 
 
 Please stop requesting support for either tool. This decision is final.
 
-I’ve experienced harassment and racist abuse from some members of the GTA 6 modding community. I’ve also encountered white supremacist views among some of those members. Those experiences led me to set this boundary for the project.
+I’ve experienced harassment and racist abuse from some members of the modding community. I’ve also encountered white supremacist views among some of those members. Those experiences led me to set this boundary for the project.
 
 **Third-party support** — BBCVIHook provides script compatibility. Please contact individual authors for support with their own mods or loaders.
 

@@ -820,7 +820,7 @@ fn parse_pair_hex(s: &str) -> Option<(u32, u32)> {
 }
 
 /// Inserts a tattoo `(item, variant, slot)` while evicting any other tracked tattoo occupying the
-/// exact same native GTA 6 slot (`sl != 0`), preventing two tattoos sharing one slot (e.g.
+/// exact same native slot (`sl != 0`), preventing two tattoos sharing one slot (e.g.
 /// `TattooLeftLeg` + `TattooRightLeg` both on `0xd53acc89`) from fighting each other every 500ms.
 fn insert_tattoo_exclusive(map: &mut HashMap<u32, (u32, u32)>, item: u32, var: u32, slot: u32) {
     if item == 0 {
@@ -1584,7 +1584,7 @@ fn build_persistent_body_mods_restore_steps_inner(
     }
     // 1. Restore persisted Body Studio / FacePreset grooming (Hair, HairColor, Beard, BeardColor,
     //    Makeup, Lips, Brows, Lashes, Nails, Teeth/Grills) ONLY on initial post-reload sync
-    //    (`restore_grooming == true`). In freeroam after initial sync, GTA 6 preserves `IsBodySlot == 1`
+    //    (`restore_grooming == true`). In freeroam after initial sync, the game preserves `IsBodySlot == 1`
     //    hair/makeup across outfit switches natively, while Salon, Barbershop, Bathroom Mirror,
     //    and Shower intentionally modify/wash off hair & makeup — never revert those!
     let mut steps = if restore_grooming {
@@ -2465,7 +2465,7 @@ fn append_explicit_item_sync_steps(
         });
         if !already && !steps.iter().any(|s| s.item == it && s.add) {
             // Remove any conflicting tattoo occupying the exact same tattoo slot before adding,
-            // so GTA 6's `CPedDecoration` baker never flickers between two items in one slot.
+            // so the game's `CPedDecoration` baker never flickers between two items in one slot.
             if sl != 0 {
                 for p in cur_worn.iter().filter(|p| p.slot == sl && p.item != 0 && p.item != it) {
                     if !added_items.contains_key(&p.item)
@@ -2977,7 +2977,7 @@ pub(crate) fn item_def_skin_tone_hash_pub(item: u32) -> Option<u32> {
 }
 
 /// Reads the first `TAG_KEY_ETHNICITY` (`0x6BA0_D406`) tag on `item` (walking `+0x04` parent up to
-/// depth 5) and maps known GTA 6 ethnicity hashes to `HeadEthnicity` as a fallback when a swapped
+/// depth 5) and maps known ethnicity hashes to `HeadEthnicity` as a fallback when a swapped
 /// character's `look_0` carries neither a `SLOT_SKINTONE` piece nor `TAG_KEY_SKIN_TONE`.
 pub(crate) fn item_def_ethnicity_pub(mut item: u32) -> Option<body_core::HeadEthnicity> {
     use body_core::HeadEthnicity;

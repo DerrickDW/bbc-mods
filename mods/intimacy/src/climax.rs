@@ -1,7 +1,7 @@
 //! Real Skyrim **OCum Ascended** 3D ejaculation, ballistic cum-rope simulation, sticky bone-local
 //! splatters, creampie oozing drips, and rhythmic contraction controller.
 //!
-//! Replaces GTA 6's watery `anm_liquid` PTFX completely with true 3D rendering of OCum Ascended's
+//! Replaces the game's watery `anm_liquid` PTFX completely with true 3D rendering of OCum Ascended's
 //! actual sculpted `BSTriShape` cum meshes (`DropL`, `DropM`, `DropS`) and glossy milky textures
 //! (`CumDrops4x4.dds`, `DecalCumSplash.dds` + `DecalCumSplash_n.dds`) via `ocum_d3d12.rs`.
 

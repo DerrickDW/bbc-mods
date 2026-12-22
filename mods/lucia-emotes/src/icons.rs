@@ -2,7 +2,7 @@
 //!
 //! Safely chains onto `FindTiledTexture` (`0x04F6_6960`) and `LoadTiledTextureImage` (`0x0403_7A10`)
 //! using disjoint sentinel IDs (`0xBEBE_0002_0000_0001..=0xBEBE_0002_0000_0009`) so `custom_radio.dll`
-//! (`0xBEBE_0001_...`) and all stock GTA 6 icons remain 100% untouched.
+//! (`0xBEBE_0001_...`) and all stock icons remain 100% untouched.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -294,7 +294,7 @@ pub fn install(b: usize) {
 }
 
 // ============================================================================
-// Crisp 4x4 MSAA Procedural Vector Wheel Icons (GTA VI Monochrome + Vice Accent)
+// Crisp 4x4 MSAA Procedural Vector Wheel Icons (Monochrome + Vice Accent)
 // ============================================================================
 
 #[inline]

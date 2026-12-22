@@ -88,7 +88,7 @@ fn is_non_protag_genitals_item(item: u32) -> bool {
     )
 }
 
-/// Core garment / underwear / swimwear / footwear slots used to detect when GTA 6 natively strips
+/// Core garment / underwear / swimwear / footwear slots used to detect when the game natively strips
 /// the player naked for an in-world activity (e.g. taking a Shower), intentionally excluding
 /// jewelry/glasses/earbuds that a showering ped may still wear.
 const CORE_GARMENT_SLOTS: &[u32] = &[
@@ -281,7 +281,7 @@ static PRELOAD_PENDING: AtomicBool = AtomicBool::new(false);
 static PRELOAD_JOB: Mutex<Option<(usize, CharacterSlot)>> = Mutex::new(None);
 static LAST_PRELOADED_KEY: AtomicU64 = AtomicU64::new(u64::MAX);
 static LAST_PRELOADED_MS: AtomicU64 = AtomicU64::new(0);
-/// Verified OS thread ID of GTA VI's main game thread (captured in `EveryFrameStream`
+/// Verified OS thread ID of the main game thread (captured in `EveryFrameStream`
 /// `0x00C4_CE10`, used by `obody_target::hook_propagate_frame` to pump `char_mix` streaming at
 /// true 60 FPS inside Safehouse Wardrobe without ever racing worker threads).
 static MAIN_GAME_TID: AtomicU32 = AtomicU32::new(0);

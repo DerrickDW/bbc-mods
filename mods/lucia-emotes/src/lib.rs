@@ -2,7 +2,7 @@
 //!
 //! Universal VODKA + LARP plugin DLL exporting `bbc_mod_init(base, tls_index)`.
 //! Works strictly for **Lucia & Female Character Swaps** (Mandy, Vicki, etc. — never Jason),
-//! integrating natively into GTA 6's radial wheel (`SCRN_HudQuickSelect`), native `anim.rpf`
+//! integrating natively into the game's radial wheel (`SCRN_HudQuickSelect`), native `anim.rpf`
 //! clip streaming (`TASK_SCRIPTED_ANIMATION`), custom solo `.panim` poses (`crSkeleton::Update` +
 //! live breast/butt physics + VI CBBE scale preservation), native `FaceEngine` expressions,
 //! native `CUiPrompt` bottom-right controls, and Pause Menu > Mod Settings > `Lucia Emotes`.

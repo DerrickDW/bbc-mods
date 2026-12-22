@@ -125,7 +125,7 @@ fn arm_post_shower_outfit_restore(slot: CharacterSlot, now_ms: u64) {
     }
 }
 
-/// Computes atomic `Step`s to restore the player's exact pre-shower outfit if GTA 6's shower
+/// Computes atomic `Step`s to restore the player's exact pre-shower outfit if the game's shower
 /// script fell back to the protagonist's default outfit (e.g., because the pre-shower outfit was
 /// a `DYNAMIC_OUTFIT_XX` or cross-character pin). Never touches hair, makeup, face, or skin tone.
 fn build_shower_outfit_restore_steps_inner(
@@ -225,7 +225,7 @@ fn take_post_shower_outfit_restore_steps(
         wardrobe_naked::item_def_exists,
     );
     if !steps.is_empty() {
-        // Extend window cleanly if GTA 6 fires a delayed post-shower default-outfit snap.
+        // Extend window cleanly if the game fires a delayed post-shower default-outfit snap.
         if let Ok(mut g) = SHOWER_OUTFIT_GUARD.lock() {
             if g.slot == Some(slot) && !g.pre_shower.is_empty() {
                 g.restore_until_ms = g.restore_until_ms.max(now_ms.saturating_add(12_000));
@@ -1017,9 +1017,9 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                         || check_acc_reload_restore
                     {
                         let cur_worn = wardrobe_naked::worn_pieces(row.ped);
-                        // Detect when GTA 6 natively strips `player_ped` 100% naked for an in-world
+                        // Detect when the game natively strips `player_ped` 100% naked for an in-world
                         // activity such as taking a Shower (NOT our Wardrobe "Naked" outfit).
-                        // Stay 100% hands-off while showering so GTA 6's shower script cleanly
+                        // Stay 100% hands-off while showering so the game's shower script cleanly
                         // washes off makeup AND preserves the player's exact pre-shower outfit!
                         let in_shower_now = is_player
                             && !in_wardrobe
@@ -1137,7 +1137,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                                 // Grooming (hair/makeup/nails) restores ONLY on initial post-reload
                                 // sync so Salon, Mirror, and Shower edits are never fought.
                                 // Tattoos & Piercings are checked on EVERY settled freeroam tick
-                                // (regardless of `clothing_changed`) so GTA 6's Stage 2 post-shower
+                                // (regardless of `clothing_changed`) so the game's Stage 2 post-shower
                                 // pass (`REQ_ATTACH mode=1`, which keeps clothes while wiping all
                                 // `IsBodySlot == 1` tattoos/piercings) is caught immediately!
                                 let restore_grooming = !next.persist_mods_initial_synced;
@@ -1759,7 +1759,7 @@ mod tests {
                 slot: 0xD7C6_BADD, // Shoes
             },
         ];
-        // After shower, GTA 6 fell back to Default Lucia Outfit (t-shirt + pants + default shoes)
+        // After shower, the game fell back to Default Lucia Outfit (t-shirt + pants + default shoes)
         // and washed off makeup (no makeup worn).
         let after_shower_default = vec![
             wardrobe_naked::WornPiece {

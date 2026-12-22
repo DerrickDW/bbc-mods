@@ -3681,7 +3681,7 @@ unsafe fn capture_external_body_scales(skel: usize, actor_idx: usize) {
             smooth_store(&EXT_M_THIGH_BITS, s[1].max(s[2]), 0.65, 2.20);
         }
     } else if actor_idx == 1 {
-        // Read radial/max axes (`max(s[1], s[2])` / `max(s[0], s[1], s[2])`) so GTA 6 `RIG0`
+        // Read radial/max axes (`max(s[1], s[2])` / `max(s[0], s[1], s[2])`) so `RIG0`
         // presets (`CBBE Curvy`, `Bombshell`, `Thick`, etc.) are captured accurately even when
         // `s[0]` stays ~1.0 or shrinks on `BM_L_Thigh`!
         if let Some(s) = read_scale(SCALE_PROBE_IDX[1].load(Ordering::Acquire)) {
@@ -3730,7 +3730,7 @@ fn live_extended_body_scales() -> (f32, f32, f32, f32, f32) {
 }
 
 /// Computes a smooth world-space clearance separation applied to `actor0` (and straddling vertical
-/// lift on `actor1`) when GTA 6 `RIG0` or `vi_body` enlarges either actor's chest/breasts, hips,
+/// lift on `actor1`) when `RIG0` or `vi_body` enlarges either actor's chest/breasts, hips,
 /// glutes, thighs, waist, or penis — active across ALL modes including Foreplay (prevents chest-in-chest
 /// squishing on Standing Kiss / Standing Face-to-Face and thigh sinking on Cowgirl!).
 fn compute_morph_separation_world(st: &DriverState) -> Vec3 {
@@ -4296,7 +4296,7 @@ unsafe fn publish_oral_mouth_target(skel: usize, st: &DriverState) {
     let ht_r = unsafe { rd::<[f32; 3]>(hp + 0x10) }.unwrap_or([0.0; 3]);
     let hq = Quat::new(hq_r[0], hq_r[1], hq_r[2], hq_r[3]).normalize();
     let ht = Vec3::new(ht_r[0], ht_r[1], ht_r[2]);
-    // Exact real GTA 6 `sixng-core` lip midpoint (`FB_Retargeting_C_LipUpper` + `LipLower` in `SKEL_Head`).
+    // Exact `sixng-core` lip midpoint (`FB_Retargeting_C_LipUpper` + `LipLower` in `SKEL_Head`).
     let mouth_obj = ht.add(hq.rotate_vec(Vec3::new(-0.019, 0.098, 0.0)));
 
     let sblend = smoothstep(st.blend);

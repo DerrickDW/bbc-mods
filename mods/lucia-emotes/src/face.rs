@@ -1,4 +1,4 @@
-//! Native GTA VI `FaceEngine` Seductive Facial Expression Driver (`crExpressions::ProcessAll` `0x0011_B580`).
+//! Native `FaceEngine` Seductive Facial Expression Driver (`crExpressions::ProcessAll` `0x0011_B580`).
 //!
 //! Runs lock-free strictly while Lucia (or a female swap) is performing an active emote or custom pose
 //! and `mood != FaceMood::Natural`, writing verified `GenericControl` (`0x2DEE_FADD`) and

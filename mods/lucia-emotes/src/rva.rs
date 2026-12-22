@@ -1,4 +1,4 @@
-//! Verified GTA VI (`game_scarlett_master.exe` 1.0.2.1) RVAs, prologue guards, safe memory
+//! Verified game (`game_scarlett_master.exe` 1.0.2.1) RVAs, prologue guards, safe memory
 //! readers, Lucia / female-swap detection, native `STREAMING` + `TASK_SCRIPTED_ANIMATION` wrappers,
 //! `crSkeleton` helpers, and UIApp checks.
 
