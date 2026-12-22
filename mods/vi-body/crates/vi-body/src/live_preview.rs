@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 mod native;
 
-pub(crate) use native::trace_apply;
+pub(crate) use native::on_apply;
 
 static SUBMIT: AtomicUsize = AtomicUsize::new(0);
 static REPORTS: AtomicU32 = AtomicU32::new(0);

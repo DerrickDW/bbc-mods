@@ -385,7 +385,7 @@ extern "win64" fn on_req_attach_cb(ped: usize, req_id: u32) {
 }
 
 extern "win64" fn on_req_apply_cb(ped: usize, req_id: u32, ret_addr: usize) {
-    crate::live_preview::trace_apply(ped, req_id, ret_addr);
+    crate::live_preview::on_apply(ped, req_id, ret_addr);
     if !state::is_enabled() || ped == 0 || rva::local_player_ped() != Some(ped) {
         return;
     }

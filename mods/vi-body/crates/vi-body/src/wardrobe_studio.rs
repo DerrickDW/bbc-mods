@@ -1008,6 +1008,22 @@ pub(crate) fn on_body_tab() -> bool {
     IN_WARDROBE.load(Ordering::Acquire) && ON_BODY_TAB.load(Ordering::Acquire)
 }
 
+// Accessories is the last native tab before Body Studio. Use the live visible
+// index so hiding One Pieces or appending Mandy & Vicki doesn't shift the match.
+fn accessories_tab(tab: u32, body: u32) -> bool {
+    body != u32::MAX && tab.checked_add(1) == Some(body)
+}
+
+pub(crate) fn on_accessories_tab() -> bool {
+    if !in_wardrobe() || on_body_tab() {
+        return false;
+    }
+    let Ok(body) = TREE.try_lock().map(|t| t.body_tab_idx) else {
+        return false;
+    };
+    SESSION.try_lock().is_ok_and(|s| s.in_wardrobe && !s.on_body_tab && accessories_tab(s.cur_tab, body))
+}
+
 /// Returns the active non-wardrobe shop catalog hash while `SHOP_ROOT` is live (`0` if no shop
 /// is open or if the active shop is Safehouse/Car Wardrobe).
 pub(crate) fn active_shop_catalog() -> u32 {
@@ -8148,6 +8164,16 @@ mod tests {
                 "{name} should use native ResolveStrandHair EyebrowColor instead of Groom(EyebrowColor)"
             );
         }
+    }
+
+    #[test]
+    fn accessories_uses_the_visible_native_tab_before_body_studio() {
+        assert!(accessories_tab(5, compute_visible_body_tab_idx(8, 1)));
+        assert!(accessories_tab(5, compute_visible_body_tab_idx(7, 0)));
+        assert!(accessories_tab(4, compute_visible_body_tab_idx(6, 0)));
+        assert!(!accessories_tab(0, 6));
+        assert!(!accessories_tab(6, 6));
+        assert!(!accessories_tab(5, u32::MAX));
     }
 
     #[test]

@@ -582,6 +582,10 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
         }
     }
 
+    if PREV_IN_WARDROBE.load(Ordering::Acquire) {
+        hair_makeup::finish_accessory_commit(now);
+    }
+
     // 2. Tick native Wardrobe Body Studio Left/Right scrubbing, native OBody NPC picker window,
     // and native accessory-preservation save-load capture.
     wardrobe_studio::tick(now);
