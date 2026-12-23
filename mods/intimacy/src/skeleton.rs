@@ -4013,8 +4013,8 @@ unsafe fn apply_breast_physics(skel: usize, st: &mut DriverState) {
             spring.step(drive_local, dt, wf, zf, wm, zm);
         }
 
-        let df = spring.full_x;
-        let dm = spring.mid_x;
+        let df = spring.full_x.scale(strength);
+        let dm = spring.mid_x.scale(strength);
 
         // Verified right-handed `SEC_*_Breast` axes: +X = UP, +Y = OUTWARD (nipple), +Z = LATERAL.
         // Bounce UP (+dx) rotates around -Z; lateral sway (+dz) rotates around +X.
@@ -4071,8 +4071,8 @@ unsafe fn apply_breast_physics(skel: usize, st: &mut DriverState) {
             df,
             16.0,
             14.0,
-            0.34, // ~19.5 deg max pitch
-            0.28, // ~16.0 deg max sway
+            0.34 * strength, // ~19.5 deg max pitch at 100%
+            0.28 * strength, // ~16.0 deg max sway at 100%
             0.45,
             q_bm,
             t_bm,
@@ -4084,8 +4084,8 @@ unsafe fn apply_breast_physics(skel: usize, st: &mut DriverState) {
             dm,
             14.0,
             12.0,
-            0.24, // ~13.8 deg max secondary ripple
-            0.20,
+            0.24 * strength, // ~13.8 deg max secondary ripple at 100%
+            0.20 * strength,
             0.35,
             fq,
             ft,
@@ -7847,6 +7847,22 @@ pub extern "system" fn hook_secmo_init_node_flags(ctx: usize, node: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strength_sliders_are_independent_and_preserve_switch_defaults() {
+        let saved = (breast_jiggle_strength(), butt_jiggle_strength());
+        set_breast_jiggle_strength(-10);
+        set_butt_jiggle_strength(225);
+        assert_eq!((breast_jiggle_strength(), butt_jiggle_strength()), (0, 200));
+        set_breast_jiggle_strength(75);
+        set_butt_jiggle_strength(120);
+        assert_eq!((breast_jiggle_strength(), butt_jiggle_strength()), (75, 120));
+        set_breast_physics_enabled(true);
+        set_butt_physics_enabled(false);
+        assert_eq!((breast_jiggle_strength(), butt_jiggle_strength()), (100, 0));
+        set_breast_jiggle_strength(saved.0);
+        set_butt_jiggle_strength(saved.1);
+    }
 
     #[test]
     fn matched_finishes_drive_both_skeletons_and_stop_on_last_frame() {
