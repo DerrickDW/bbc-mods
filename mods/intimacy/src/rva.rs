@@ -1399,7 +1399,7 @@ pub fn check_bytes(addr: usize, expected: &[u8]) -> bool {
     slice == expected
 }
 
-fn is_committed_exec(addr: usize, len: usize) -> bool {
+pub(super) fn is_committed_exec(addr: usize, len: usize) -> bool {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
         PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
@@ -2926,6 +2926,10 @@ pub fn entity_interior_location(ent: usize) -> u32 {
 /// `(x, y, floor_z + 0.95)` only if solid floor exists on the same floor (`[ref_z - 1.80, ref_z + 0.35]`)
 /// and there is no solid ceiling/wall blocking the ped torso at `floor_z + 0.40 .. floor_z + 1.65`.
 pub fn probe_floor_stand_pos(x: f32, y: f32, ref_z: f32) -> Option<Vec3> {
+    probe_clear_floor(x, y, ref_z).map(|floor| Vec3::new(x, y, floor.z + 0.95))
+}
+
+pub(crate) fn probe_clear_floor(x: f32, y: f32, ref_z: f32) -> Option<Vec3> {
     let hit = probe_world_ray(
         Vec3::new(x, y, ref_z + 0.50),
         Vec3::new(x, y, ref_z - 2.20),
@@ -2945,7 +2949,7 @@ pub fn probe_floor_stand_pos(x: f32, y: f32, ref_z: f32) -> Option<Vec3> {
     if headroom_blocked {
         return None;
     }
-    Some(Vec3::new(x, y, hit.z + 0.95))
+    Some(hit)
 }
 
 /// Scans `CDoorSystemData::sm_Pool` (`0x07C2_2DF0`) for real live doors on the same floor as

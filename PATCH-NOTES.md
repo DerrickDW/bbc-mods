@@ -1,3 +1,18 @@
+## BBC Mods v0.7.82 + BBC Mod Manager v0.3.82
+
+### VISF v0.1.37
+
+- **Lucia** can receive offers from men on foot in clubs or on the street. Negotiate a rate or wave them off. No car or dancing is required.
+- **Jason** can be approached by women in clubs. Both opening lines get a 15 percentage point bonus when she starts the conversation. Follow-up replies use the usual interest system.
+- **Ambient NPC Propositions** starts off. Enable it under **Pause → Mod Settings → Intimacy** in free roam. The feature skips mission and script-owned NPCs and stays inactive if the game layout or mission state cannot be verified.
+- Pedestrians use short movement commands. Declining an offer, cancelling, or turning off the setting lets those commands expire without assigning the pedestrian a taxi role or changing their group.
+
+Thanks to [mxft](https://github.com/mxft) for [#124](https://github.com/fxceless/bbc-mods/pull/124).
+
+Close the game. In BBC Mod Manager, open **Settings → Updates**, then choose **Check for updates**, **Update Manager** and **Update Mods**.
+
+---
+
 ## BBC Mods v0.7.81 + BBC Mod Manager v0.3.81
 
 ### VISF v0.1.36
