@@ -1,3 +1,19 @@
+## BBC Mods v0.7.84 + BBC Mod Manager v0.3.84
+
+### VISF v0.1.39
+
+The full collection now has **196 positions across 25 packs**. All 180 previous positions are included alongside **16 new positions** in three Foot Play packs.
+
+- **Balance** adds 14 positions for Jason and one woman, from **Raised Leg** through **Shoulder Rest**. Use Quick Start on level ground or use a bed.
+- **Table** adds **Table Edge** for the same pair. Use a supported table or kitchen counter.
+- **Together** adds **Kneeling Kiss** for Lucia and one invited female guest.
+
+During a compatible scene, use **Next Pack** (**LB + X**) to reach the pack. Hold **LB** and press **D-pad Right** or **D-pad Left** to move between positions. The new packs are included in the main download.
+
+Close the game. In BBC Mod Manager, open **Settings → Updates** and choose **Check for updates**, **Update Manager**, then **Update Mods**.
+
+---
+
 ## BBC Mods v0.7.83 + BBC Mod Manager v0.3.83
 
 ### VISF v0.1.38

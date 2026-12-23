@@ -1007,6 +1007,9 @@ mod tests {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packs");
         if !root.is_dir() { return; }
         for (id, anchor, count, kinds) in [
+            ("foot_balance", "bed", 14, &[0, 1][..]),
+            ("foot_edge", "table", 1, &[0, 1][..]),
+            ("foot_tandem", "pair_ff", 1, &[1, 1][..]),
             ("foot_pleasure", "bed", 3, &[0, 1][..]),
             ("foot_worship", "bed", 3, &[0, 1][..]),
             ("foot_furniture", "couch", 1, &[0, 1][..]),

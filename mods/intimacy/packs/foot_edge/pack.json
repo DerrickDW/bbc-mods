@@ -1,0 +1,21 @@
+{
+  "id": "foot_edge",
+  "name": "Foot Play - Table",
+  "version": 1,
+  "anchor_type": "table",
+  "stages": [
+    {
+      "id": "01_table_edge",
+      "label": "Table Edge",
+      "file": "01_table_edge.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "AnubsAfTableFootjob_3"
+    }
+  ]
+}

@@ -3809,6 +3809,33 @@ mod anchor_filter_tests {
     }
 
     #[test]
+    fn new_foot_packs_share_navigation_with_existing_packs() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("packs");
+        let packs: Vec<_> = [
+            "foot_pleasure", "crib_table", "pair_ff", "threesome_mff",
+            "foot_balance", "foot_edge", "foot_tandem",
+        ].into_iter().map(|id| pack::load_pack_dir(&root.join(id)).unwrap()).collect();
+        for (old, new, filter, count, first) in [
+            (0, 4, None, 14, "Raised Leg"),
+            (0, 4, Some("bed"), 14, "Raised Leg"),
+            (1, 5, Some("table"), 1, "Table Edge"),
+            (2, 6, Some("pair_ff"), 1, "Kneeling Kiss"),
+        ] {
+            assert_eq!(jump_to_pack(&packs, old, filter, 1), Some((new, 0, 2, 2)));
+            assert_eq!(jump_to_pack(&packs, new, filter, -1), Some((old, 0, 1, 2)));
+            assert_eq!(packs[new].stages[0].label, first);
+            for stage in 0..count {
+                let next = if stage + 1 == count { (old, 0, 1, 2) } else { (new, stage + 1, 2, 2) };
+                assert_eq!(step_stage_across_packs(&packs, new, stage, filter, 1), Some(next));
+                assert_eq!(step_stage_across_packs(&packs, next.0, next.1, filter, -1),
+                    Some((new, stage, 2, 2)));
+            }
+        }
+        assert_eq!(packs[4].stages[13].label, "Shoulder Rest");
+        assert_eq!(jump_to_pack(&packs, 3, Some("trio_mff"), 1), None);
+    }
+
+    #[test]
     fn actual_guest_packs_stay_with_the_selected_cast() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("packs");
         let mut packs: Vec<_> = ["foot_pleasure", "pair_ff", "threesome_mff",
