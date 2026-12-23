@@ -767,7 +767,7 @@ pub extern "C" fn bbc_mod_init(base_addr: usize, tls_index: u32) {
     rva::BASE.store(base_addr, Ordering::Release);
     let has_sdk = sdk::init(tls_index);
     sdk::log(&format!(
-        "lucia_emotes: v0.1.1 initializing (base={base_addr:#x}, tls_index={tls_index}, bbc_sdk={has_sdk}, data_dir={})",
+        "lucia_emotes: v0.1.2 initializing (base={base_addr:#x}, tls_index={tls_index}, bbc_sdk={has_sdk}, data_dir={})",
         sdk::data_dir().display()
     ));
 

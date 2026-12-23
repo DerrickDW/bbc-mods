@@ -23,7 +23,22 @@ I’ve experienced harassment and racist abuse from some members of the modding 
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.79 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.79**.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.80 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.80**.
+
+## What's new in v0.7.80
+
+### VISF v0.1.35
+
+- **Strangers** can now find the phone archive from the launch command, `LARP_GAME_DIR`, or the launcher's `game-dir.txt` and `launcher-config.json`. This fixes the case where the switch turned itself off because VISF couldn't find the game folder.
+- **Physics strength** now has two sliders under **Pause → Mod Settings → Intimacy**. Adjust breast and butt movement independently from 0% to 200% in 5% steps. Your existing on and off settings carry over as 100% and 0%.
+- **Wall positions** now use automatic alignment for Wall Seduction. Wall Pinned & Lifted and Wall Pressed From Behind limit added movement to 45% and respect lower settings.
+- **Roadside clients** take a little longer to notice Lucia. You can keep her fully clothed. Changing outfits affects the wait and the odds without restarting the timer.
+
+Thanks to [mxft](https://github.com/mxft) for [#120](https://github.com/fxceless/bbc-mods/pull/120), [#122](https://github.com/fxceless/bbc-mods/pull/122), [#123](https://github.com/fxceless/bbc-mods/pull/123), [#125](https://github.com/fxceless/bbc-mods/pull/125) and [#126](https://github.com/fxceless/bbc-mods/pull/126).
+
+### Lucia Emotes v0.1.2 and Mod Manager
+
+Custom solo `.panim` poses have a separate strength slider under **Pause → Mod Settings → Lucia Emotes**. Mod Manager displays nonzero strengths as **On**. Turning a setting off and back on in the manager resets it to 100%. Use the in-game sliders to set a custom level.
 
 ## What's new in v0.7.79
 
@@ -415,8 +430,8 @@ python tools/make-release.py `
   --intimacy-packs mods/intimacy/packs `
   --patch-notes PATCH-NOTES.md `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.79 `
-  --version 0.7.79 `
+  --manager-version 0.3.80 `
+  --version 0.7.80 `
   --out dist
 ```
 
