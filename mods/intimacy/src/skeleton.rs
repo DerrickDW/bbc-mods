@@ -7937,7 +7937,7 @@ mod tests {
             }
         }
         assert_eq!(seen,126);
-        assert_eq!(retained,20);
+        assert_eq!(retained,38); // 23 MFF, 6 Lucia trio, 2 pair FF and 7 foot positions.
     }
 
     #[test]

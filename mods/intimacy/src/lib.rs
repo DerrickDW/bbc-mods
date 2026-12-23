@@ -3814,7 +3814,7 @@ mod anchor_filter_tests {
         let mut packs: Vec<_> = ["foot_pleasure", "pair_ff", "threesome_mff",
             "threesome_mmf", "threesome_fff", "foot_worship"].into_iter()
             .map(|id| pack::load_pack_dir(&root.join(id)).unwrap()).collect();
-        for (index, anchor, count) in [(2, "trio_mff", 5), (3, "trio_mmf", 3), (4, "trio_fff", 3)] {
+        for (index, anchor, count) in [(2, "trio_mff", 23), (3, "trio_mmf", 3), (4, "trio_fff", 3)] {
             let filter = Some(anchor);
             assert!(roster_matches(Some(anchor), filter));
             assert!(!roster_matches(Some(anchor), None));

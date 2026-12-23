@@ -1,3 +1,15 @@
+## BBC Mods v0.7.83 + BBC Mod Manager v0.3.83
+
+### VISF v0.1.38
+
+- Jason has **18 new positions** with two female guests. Select **Trio** to cycle through all **23 positions** in one list, starting with **Reverse Seat**.
+- Use **Next Stage** or **Previous Stage** to move through the list in either direction. On a controller, hold **LB** and press **D-pad Right** or **D-pad Left**. The list wraps at both ends.
+- The full collection now includes **180 positions across 22 packs**.
+
+Close the game. In BBC Mod Manager, open **Settings → Updates** and choose **Check for updates**, **Update Manager**, then **Update Mods**.
+
+---
+
 ## BBC Mods v0.7.82 + BBC Mod Manager v0.3.82
 
 ### VISF v0.1.37

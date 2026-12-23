@@ -1011,7 +1011,7 @@ mod tests {
             ("foot_worship", "bed", 3, &[0, 1][..]),
             ("foot_furniture", "couch", 1, &[0, 1][..]),
             ("pair_ff", "pair_ff", 2, &[1, 1][..]),
-            ("threesome_mff", "trio_mff", 5, &[0, 1, 1][..]),
+            ("threesome_mff", "trio_mff", 23, &[0, 1, 1][..]),
             ("threesome_mmf", "trio_mmf", 3, &[0, 1, 0][..]),
             ("threesome_fff", "trio_fff", 3, &[1, 1, 1][..]),
         ] {
@@ -1019,6 +1019,13 @@ mod tests {
             assert_eq!(pack.id, id);
             assert_eq!(pack.anchor_type, anchor);
             assert_eq!(pack.stages.len(), count);
+            if id == "threesome_mff" {
+                assert_eq!(pack.stages[0].label, "Reverse Seat");
+                assert_eq!(pack.stages[4].label, "Leaning Back");
+                assert_eq!(pack.stages[22].label, "Resting Together");
+                let ids: std::collections::HashSet<_> = pack.stages.iter().map(|s| &s.id).collect();
+                assert_eq!(ids.len(), count);
+            }
             for stage in pack.stages {
                 assert!(stage.baked_alignment && stage.clip.looping && !stage.uses_paired_finish());
                 assert_eq!(stage.contact_mode, ContactMode::None);
