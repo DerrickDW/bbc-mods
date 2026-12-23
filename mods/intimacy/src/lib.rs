@@ -3759,7 +3759,7 @@ mod anchor_filter_tests {
     use super::*;
 
     fn stub_actor(rig_kind: u16) -> crate::pack::ActorClip {
-        crate::pack::ActorClip { root_offset: Vec3::ZERO, root_yaw: 0.0, rig_kind, tracks: vec![] }
+        crate::pack::ActorClip { root_offset: Vec3::ZERO, root_yaw: 0.0, rig_kind, butt_jiggle_limit_pct: None, tracks: vec![] }
     }
 
     fn stub_pack(id: &str, anchor_type: &str) -> AnimPack {

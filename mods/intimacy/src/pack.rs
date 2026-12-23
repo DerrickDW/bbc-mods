@@ -87,6 +87,7 @@ pub struct ActorClip {
     pub root_offset: Vec3,
     pub root_yaw: f32,
     pub rig_kind: u16,
+    pub butt_jiggle_limit_pct: Option<f32>,
     pub tracks: Vec<BoneTrack>,
 }
 
@@ -383,6 +384,7 @@ pub fn parse_panim(data: &[u8]) -> Result<PanimClip, String> {
             root_offset: Vec3::new(ox, oy, oz),
             root_yaw: yaw,
             rig_kind,
+            butt_jiggle_limit_pct: None,
             tracks,
         });
     }
@@ -665,6 +667,10 @@ pub fn load_pack_dir(dir: &Path) -> Result<AnimPack, String> {
             if let Some(deg) = json_f32_field(obj, "actor2_yaw_deg") {
                 third.root_yaw += deg.to_radians();
             }
+        }
+        if let Some(actor) = clip.actors.get_mut(1) {
+            actor.butt_jiggle_limit_pct = json_f32_field(obj, "butt_jiggle_limit_pct")
+                .filter(|pct| pct.is_finite() && *pct >= 0.0);
         }
         if let Some(off0) = json_vec3_field(obj, "actor0_offset") {
             if let Some(a0) = clip.actors.get_mut(0) {
