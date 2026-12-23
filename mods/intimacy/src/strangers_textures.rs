@@ -3,6 +3,7 @@
 //! No installed game or runner file is ever rewritten.
 use crate::strangers::{self, CAPACITY, SLOT_TEX};
 use std::{
+    ffi::OsString,
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -289,6 +290,8 @@ fn substitute(table: &Table, input: &Request) -> Option<Request> {
     })
 }
 
+const UI_ARCHIVE: &str = r"data\ttdb\ui\ttdb_ui.ttpf";
+
 fn is_ui(path: &str) -> bool {
     let path = path.replace('/', "\\").to_ascii_lowercase();
     let path = path
@@ -296,7 +299,7 @@ fn is_ui(path: &str) -> bool {
         .unwrap_or(&path)
         .trim_start_matches('\\')
         .trim_start_matches(".\\");
-    path == r"data\ttdb\ui\ttdb_ui.ttpf"
+    path == UI_ARCHIVE
 }
 
 // Only the mapped title's XCRDAPI import is redirected. Do not patch system
@@ -357,18 +360,61 @@ pub fn install(base: usize) {
     }
 }
 
-fn try_install(base: usize) -> Result<(), String> {
-    let dir = std::env::var_os("LARP_GAME_DIR")
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::current_exe().ok()?.parent().and_then(|p| {
-                let cfg = fs::read_to_string(p.join("launcher-config.json")).ok()?;
-                crate::keybinds::extract_json_str_field(&cfg, "gameDir").map(PathBuf::from)
+fn run_game_dir(args: impl IntoIterator<Item = OsString>) -> Option<PathBuf> {
+    let mut args = args.into_iter().skip(1).take_while(|arg| arg != "--");
+    args.find(|arg| arg.eq_ignore_ascii_case("run"))?;
+    let exe = PathBuf::from(args.next()?);
+    if !exe
+        .file_name()?
+        .eq_ignore_ascii_case("game_scarlett_master.exe")
+    {
+        return None;
+    }
+    Some(exe.parent()?.to_owned())
+}
+
+fn game_dir_line(text: &str) -> Option<&str> {
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| line.trim_matches('"'))
+        .filter(|line| !line.is_empty())
+}
+
+fn ui_archive(dir: &Path) -> Option<PathBuf> {
+    let path = std::path::absolute(dir.join(UI_ARCHIVE)).ok()?;
+    path.is_file().then_some(path)
+}
+
+fn launcher_ui(bin: &Path) -> Option<PathBuf> {
+    let home = bin.parent().filter(|_| {
+        bin.file_name()
+            .is_some_and(|s| s.eq_ignore_ascii_case("bin"))
+    });
+    home.into_iter().chain([bin]).find_map(|dir| {
+        fs::read_to_string(dir.join("game-dir.txt"))
+            .ok()
+            .and_then(|text| ui_archive(&dir.join(game_dir_line(&text)?)))
+            .or_else(|| {
+                let cfg = fs::read_to_string(dir.join("launcher-config.json")).ok()?;
+                let game = crate::keybinds::extract_json_str_field(&cfg, "gameDir")?;
+                ui_archive(&dir.join(game.trim()))
             })
+    })
+}
+
+fn try_install(base: usize) -> Result<(), String> {
+    let path = run_game_dir(std::env::args_os())
+        .as_deref()
+        .and_then(ui_archive)
+        .or_else(|| {
+            let dir = std::env::var_os("LARP_GAME_DIR").filter(|p| !p.is_empty())?;
+            ui_archive(Path::new(&dir))
         })
-        .ok_or("game folder unavailable")?;
-    let path = dir.join(r"data\ttdb\ui\ttdb_ui.ttpf");
+        .or_else(|| launcher_ui(std::env::current_exe().ok()?.parent()?))
+        .ok_or("phone UI archive unavailable via run, LARP_GAME_DIR or launcher configuration")?;
+    tracing::info!(path = %path.display(), "intimacy/strangers: located phone UI archive");
     let table = index(&path).ok_or("unrecognized UI texture layout")?;
     // The same supported title build and base are required by the VISF hooks.
     // Verify the original import name and its bound provider before installing.
@@ -545,6 +591,50 @@ unsafe extern "system" fn enqueue_request(this: usize, request: *const Request) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn run_uses_only_the_launcher_target() {
+        let exe = r"D:\Мои игры\Game\GAME_SCARLETT_MASTER.EXE";
+        assert_eq!(
+            run_game_dir(
+                ["larp.exe", "run", exe, "--execute", "--", "-skipToIIS"].map(OsString::from)
+            ),
+            Some(PathBuf::from(r"D:\Мои игры\Game"))
+        );
+        assert!(run_game_dir(["larp.exe", "--", "run", exe].map(OsString::from)).is_none());
+        assert!(run_game_dir(["larp.exe", "run", "--", exe].map(OsString::from)).is_none());
+        assert!(run_game_dir(["larp.exe", "run", "other.exe"].map(OsString::from)).is_none());
+    }
+
+    #[test]
+    fn game_dir_supports_quoted_paths_and_comments() {
+        assert_eq!(
+            game_dir_line("\u{feff}# launcher\r\n\r\n  \"D:\\My Games\\Game\"  \r\n"),
+            Some(r"D:\My Games\Game")
+        );
+        assert_eq!(game_dir_line("  # no game\r\n"), None);
+        assert_eq!(game_dir_line("\"\""), None);
+    }
+
+    #[test]
+    #[ignore = "requires a local Larp installation and game directory, read-only"]
+    fn launcher_and_run_find_installed_archive() {
+        let game = PathBuf::from(std::env::var_os("VISF_TEST_GAME").unwrap());
+        let bin = PathBuf::from(std::env::var_os("VISF_TEST_LARP_BIN").unwrap());
+        let expected = game.join(UI_ARCHIVE).canonicalize().unwrap();
+        let args = [
+            bin.join("larp.exe").into_os_string(),
+            "run".into(),
+            game.join("game_scarlett_master.exe").into_os_string(),
+            "--execute".into(),
+            "--".into(),
+            "-skipToIIS".into(),
+        ];
+        let from_run = ui_archive(&run_game_dir(args).unwrap()).unwrap();
+        assert_eq!(from_run.canonicalize().unwrap(), expected);
+        assert_eq!(launcher_ui(&bin).unwrap().canonicalize().unwrap(), expected);
+    }
+
     #[test]
     fn restrict_to_ui_archive() {
         assert!(is_ui(r"G:\.\data\ttdb\ui\ttdb_ui.ttpf"));
