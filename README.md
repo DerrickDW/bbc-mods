@@ -332,10 +332,10 @@ icon = https://example.com/lofi-logo.png
 ### VISF — Pester & Fappages UI Art Patch & Honest Limitations
 - **Pester & Fappages UI Art Patch (1-click, required once for custom photos/icons):** stock game `data\ttdb\ui\ttdb_ui.ttpf` does not ship Pester's 50 custom AI profile portraits or the custom circular Pester (flame) and Fappages (`"FP"`) phone icons. Open **BBC Mod Manager → Mods → VISF → Apply Pester & Fappages UI Patch** — or run standalone **`Pester-UI-Patcher.exe`** from **[Releases](../../releases)** (takes ~0.5s, backs up `ttdb_ui.ttpf.bbc-orig`, patches only 52 unused slots with zero copyrighted Rockstar files redistributed, upgrades cleanly from stock or v1 22-slot installs, 1-click Restore anytime). Without it, both apps still run without crashing but display stock placeholder icons/card-backs.
 - **Honest VISF Limitations (WIP):**
-  - Pester, Fappages, and Mandy Bootycall appear on Jason's smartphone during free-roam only (hidden during active missions and while playing as Lucia).
+  - Pester and Fappages are available to Jason and Lucia in free roam. The contact lists change with the protagonist. Phone meetups are unavailable during missions.
   - Pester match history and swipe deck position reset on game restart / save reload by design (zero savegame mutation).
   - Pester women spawn their real in-game 3D gym/beach ped models & outfits with skin-tone-matched nipples, areolas, and genitals, while in-scene audio uses VISF's shared native VOFX voice pool and WhatUp! meetups use text-only replies.
-  - Only one companion (Pester, Fappages, or Mandy) is active at a time; running VISF alongside other mods may still cause occasional conflicts.
+  - Both guests must be nearby and on foot for a trio. Jason can start one with two women. Lucia can start one with two men or two women.
 
 ---
 
