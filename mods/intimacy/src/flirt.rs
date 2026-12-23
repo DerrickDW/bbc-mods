@@ -542,7 +542,7 @@ pub fn acceptance_chance_pct(diff: FlirtDifficulty, is_club: bool, approach: Fli
 
 /// Pure deterministic mixer producing `0..100` from live session entropy (`now_ms`, `handle`, `salt`).
 #[inline]
-fn roll_0_99(now_ms: u64, handle: u32, salt: u64) -> u32 {
+pub(super) fn roll_0_99(now_ms: u64, handle: u32, salt: u64) -> u32 {
     let mut x = now_ms
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
         .wrapping_add((handle as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9))

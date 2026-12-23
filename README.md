@@ -353,6 +353,7 @@ icon = https://example.com/lofi-logo.png
   - **Keyboard:** **`T`** *(release `Shift` / `Ctrl` / `Alt` first)*
   - **Controller:** **`LB + D-Pad Down`** *(note: **VI OBody** also defaults to `LB + D-Pad Down` — rebind OBody under **Mod Settings → OBody** if running both)*
 - **Not the Emotes Wheel:** The **Lucia Emotes** radial tab (`WEAPONS | ITEMS | EMOTES | CLOTHES`) plays solo animations only — always press **`T`** / **`LB + D-Pad Down`** to start street solicitation.
+- **Attracting clients** — You can stay fully clothed. Taking off your top or stripping fully makes passing drivers more likely to notice you sooner. Changing outfits keeps the time you’ve already spent dancing. If no driver qualifies, a client can appear in a nearby parked car after a longer wait.
 - **In-Encounter Prompts:** **`[Y / E]`** Next Twerk Style / Negotiate (`$200` Keep Outfit or `$350` Nude) / Get In Passenger Seat / Start Outdoor Spot (Car Hood, Trunk, Wall, Street); **`[X / G]`** Strip Top → Naked → Restore / Wave Client Off / Tell Client to Park Here / Front Seat; **`[B]`** Stop Twerking / Backseat or Truck Bed. Make sure **Pole Dance & Street Twerk (Lucia)** and **Street Escort Solicitation** are enabled in **Pause Menu → Mod Settings → Intimacy**.
 
 ### VISF — Pester & Fappages UI Art Patch & Honest Limitations
