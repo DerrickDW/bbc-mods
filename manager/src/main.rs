@@ -1391,6 +1391,14 @@ const BUNDLED_INTIMACY_PACKS: &[&str] = &[
     "lucia_pleasure_bed",
     "lucia_table_pleasure",
     "lucia_wall_pleasure",
+    "sfm_pov_pack",
+    "foot_furniture",
+    "foot_pleasure",
+    "foot_worship",
+    "pair_ff",
+    "threesome_fff",
+    "threesome_mff",
+    "threesome_mmf",
 ];
 
 const CLIMAX_FILES: &[&str] = &[
@@ -3945,6 +3953,18 @@ mod tests {
             install_zip(&progress, &layout, &cat, &make_universal_zip(&dir, "old.zip", b"OLD")).unwrap();
             install_zip(&progress, &layout, &cat, &zip).unwrap();
             assert!(intimacy_packs_present(&layout));
+            for pack in BUNDLED_INTIMACY_PACKS {
+                let folder = dir.join("mods/intimacy/packs").join(pack);
+                let manifest: serde_json::Value = serde_json::from_slice(
+                    &fs::read(folder.join("pack.json")).unwrap()
+                ).unwrap();
+                let stages = manifest["stages"].as_array().unwrap();
+                assert!(!stages.is_empty(), "empty VISF pack {pack}");
+                for stage in stages {
+                    let clip = folder.join(stage["file"].as_str().unwrap());
+                    assert!(clip.is_file(), "missing VISF clip {}", clip.display());
+                }
+            }
             assert!(bin.join("mods/vi_body.dll").is_file());
             let spec = cat.universal.as_ref().unwrap();
             assert!(spec.plugins.contains_key("mods/BBCVIHook.dll"));
@@ -4426,6 +4446,9 @@ mod tests {
         assert_eq!(mode2, Some("universal"));
         assert!(up2, "expected present packs to mark install as up-to-date");
         assert_eq!(ver2.as_deref(), Some(cat.version.as_str()));
+
+        fs::remove_file(dir.join("mods/intimacy/packs/threesome_mff/pack.json")).unwrap();
+        assert!(!detect_install(&app, &layout, &cat).2, "missing trio pack requires an update");
 
         fs::remove_dir_all(&dir).unwrap();
     }

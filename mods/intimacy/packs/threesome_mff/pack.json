@@ -1,0 +1,73 @@
+{
+  "id": "threesome_mff",
+  "name": "Trio MFF",
+  "version": 1,
+  "anchor_type": "trio_mff",
+  "stages": [
+    {
+      "id": "01_reclining_kiss",
+      "label": "Reclining Kiss",
+      "file": "01_reclining_kiss.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "3PLyingTogetherIdleKissF1"
+    },
+    {
+      "id": "02_holding_hands",
+      "label": "Holding Hands",
+      "file": "02_holding_hands.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "3PLyingHandholdingDoubleHJ_S2"
+    },
+    {
+      "id": "03_face_to_face",
+      "label": "Face to Face",
+      "file": "03_face_to_face.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "3PMissionaryF1_S3"
+    },
+    {
+      "id": "04_prone",
+      "label": "Prone",
+      "file": "04_prone.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "3PProneSexF1GropingF2_S3"
+    },
+    {
+      "id": "05_three_way_kiss",
+      "label": "Three-Way Kiss",
+      "file": "05_three_way_kiss.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "3PTripleKiss"
+    }
+  ]
+}

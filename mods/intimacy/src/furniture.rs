@@ -435,6 +435,212 @@ fn probe_down_surface(x: f32, y: f32, z_top: f32, z_bot: f32) -> Option<f32> {
         .map(|h| h.z)
 }
 
+const TRIO_HALF_WIDTH: f32 = 0.78;
+const TRIO_HALF_LENGTH: f32 = 1.10;
+
+// Props are covered by the native rays. Vehicles have their own pool and
+// collision mask, so also test their oriented bounds against the whole group.
+fn overlaps_trio_area(hit: &ObbHit, anchor: Vec3, yaw: f32) -> bool {
+    let across = Vec3::new(1.0, 0.0, 0.0).rotate_z(yaw);
+    let along = Vec3::new(0.0, 1.0, 0.0).rotate_z(yaw);
+    let mid = hit.bb_min.add(hit.bb_max).scale(0.5);
+    let half = hit.bb_max.sub(hit.bb_min).scale(0.5);
+    let delta = hit.pos.add(hit.r.scale(mid.x)).add(hit.f.scale(mid.y)).sub(anchor);
+    [across, along, hit.r, hit.f].into_iter().all(|axis| {
+        let scene = TRIO_HALF_WIDTH * across.dot(axis).abs() + TRIO_HALF_LENGTH * along.dot(axis).abs();
+        let car = half.x * hit.r.dot(axis).abs() + half.y * hit.f.dot(axis).abs();
+        delta.dot(axis).abs() <= scene + car
+    })
+}
+
+// A room floor may be a prop above the map or may have no map-only hit.
+// Use the same nearest physical surface as normal on-foot placement. Check
+// its height against the standing player, then check the full rotated area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GroundBlock {
+    NoFloor,
+    Step,
+    Obstacle,
+    Vehicle,
+}
+
+impl GroundBlock {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::NoFloor => "Could not find a continuous floor under the group.",
+            Self::Step => "The group would cross a step or ledge.",
+            Self::Obstacle => "A wall, ceiling or object is in the way.",
+            Self::Vehicle => "A vehicle is in the way.",
+        }
+    }
+}
+
+fn ground_footprint(
+    origin: Vec3, yaw: f32,
+    mut surface: impl FnMut(Vec3) -> Option<f32>,
+    mut obstructed: impl FnMut(Vec3, Vec3) -> bool,
+) -> Result<Vec3, GroundBlock> {
+    let floor = surface(origin).filter(|h| h.is_finite()).ok_or(GroundBlock::NoFloor)?;
+    if !yaw.is_finite() || !origin.z.is_finite() || (origin.z - floor - PED_STANDING_HALF_HEIGHT).abs() > 0.22 {
+        return Err(GroundBlock::Step);
+    }
+    let center = Vec3::new(origin.x, origin.y, floor);
+    for x in [0.0, -TRIO_HALF_WIDTH, TRIO_HALF_WIDTH] {
+        for y in [0.0, -TRIO_HALF_LENGTH, TRIO_HALF_LENGTH, -TRIO_HALF_LENGTH * 0.5, TRIO_HALF_LENGTH * 0.5] {
+            let point = center.add(Vec3::new(x, y, 0.0).rotate_z(yaw));
+            let middle = x == 0.0 && y == 0.0;
+            let height = if middle { floor } else {
+                surface(Vec3::new(point.x, point.y, origin.z))
+                    .filter(|h| h.is_finite()).ok_or(GroundBlock::NoFloor)?
+            };
+            if (height - floor).abs() > 0.09 { return Err(GroundBlock::Step); }
+            if obstructed(Vec3::new(point.x, point.y, height + 0.10),
+                          Vec3::new(point.x, point.y, floor + 1.94)) {
+                return Err(GroundBlock::Obstacle);
+            }
+            if !middle {
+                for z in [0.19, 0.85] {
+                    let up = Vec3::new(0.0, 0.0, z);
+                    if obstructed(center.add(up), point.add(up)) { return Err(GroundBlock::Obstacle); }
+                }
+            }
+        }
+    }
+    Ok(center.add(Vec3::new(0.0, 0.0, PED_STANDING_HALF_HEIGHT)))
+}
+
+// Only run on confirmation. Try turning in place before moving at most
+// 0.60 m. The original player position remains inside every candidate.
+fn find_trio_space(
+    pos: Vec3, yaw: f32,
+    mut surface: impl FnMut(Vec3) -> Option<f32>,
+    mut obstructed: impl FnMut(Vec3, Vec3) -> bool,
+    mut vehicle: impl FnMut(Vec3, f32) -> bool,
+) -> Result<(Vec3, f32), GroundBlock> {
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+    if !yaw.is_finite() || !pos.z.is_finite() { return Err(GroundBlock::NoFloor); }
+    let floor = surface(pos).filter(|h| h.is_finite()).ok_or(GroundBlock::NoFloor)?;
+    if (pos.z - floor - PED_STANDING_HALF_HEIGHT).abs() > 0.22 {
+        return Err(GroundBlock::Step);
+    }
+    let reference = Vec3::new(pos.x, pos.y, floor + PED_STANDING_HALF_HEIGHT);
+    let mut first_block = None;
+    for i in 0..=8 {
+        let offset = if i == 0 { Vec3::ZERO } else {
+            Vec3::new(0.60, 0.0, 0.0).rotate_z(yaw + (i - 1) as f32 * FRAC_PI_4)
+        };
+        let candidate = reference.add(offset);
+        if i != 0 {
+            // Never shift through a divider or across an unsupported gap.
+            let mid = reference.add(offset.scale(0.5));
+            if !surface(mid).is_some_and(|h| (h - floor).abs() <= 0.09)
+                || [0.19, 0.85, 1.55].iter().any(|height| {
+                    let start = Vec3::new(pos.x, pos.y, floor + height);
+                    obstructed(start, start.add(offset))
+                }) {
+                continue;
+            }
+        }
+        for turn in [0.0, FRAC_PI_2, FRAC_PI_4, -FRAC_PI_4] {
+            let facing = yaw + turn;
+            let result = if vehicle(candidate, facing) {
+                Err(GroundBlock::Vehicle)
+            } else {
+                ground_footprint(candidate, facing, &mut surface, &mut obstructed)
+            };
+            match result {
+                Ok(anchor) if (anchor.z - reference.z).abs() <= 0.09 => return Ok((anchor, facing)),
+                Ok(_) => { first_block.get_or_insert(GroundBlock::Step); }
+                Err(reason) => { first_block.get_or_insert(reason); }
+            }
+        }
+    }
+    Err(first_block.unwrap_or(GroundBlock::NoFloor))
+}
+
+pub(crate) fn trio_ground_anchor(pos: Vec3, yaw: f32) -> Result<(Vec3, f32), GroundBlock> {
+    let mut nearby = Vec::new();
+    for_each_live_vehicle(|veh, center| {
+        if center.dist_2d(pos) > COARSE_VEH_SCAN_RADIUS_M
+            || (center.z - pos.z).abs() > COARSE_SCAN_DZ_M || !entity_is_visible(veh) { return; }
+        let Some((_, min, max)) = entity_model_key64_and_aabb(veh) else { return };
+        let Some((r, f, u, p)) = entity_basis_and_pos(veh) else { return };
+        if let Some(hit) = compute_obb_hit(r, f, u, p, min, max, pos) {
+            nearby.push(hit);
+        }
+    });
+    let result = find_trio_space(
+        pos, yaw,
+        |p| crate::rva::probe_surface_z(p.x, p.y, p.z),
+        |a, b| probe_world_ray(a, b, WORLD_PROBE_FLAGS_MAP_AND_PROPS).is_some(),
+        |p, facing| nearby.iter().any(|hit| overlaps_trio_area(hit, p, facing)),
+    );
+    tracing::info!("intimacy[trio]: position={pos:?} yaw={yaw:.2} placement={result:?}");
+    result
+}
+
+#[cfg(test)]
+mod ground_tests {
+    use super::*;
+
+    #[test]
+    fn parked_vehicle_clearance_rotates_with_the_group() {
+        let pos = Vec3::new(0.0, 0.0, 0.965);
+        let hit = compute_obb_hit(
+            Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.9, 0.0, 0.0), Vec3::new(-1.0, -2.0, 0.0), Vec3::new(1.0, 2.0, 1.5), pos,
+        ).unwrap();
+        assert!(!overlaps_trio_area(&hit, pos, 0.0));
+        assert!(overlaps_trio_area(&hit, pos, std::f32::consts::FRAC_PI_2));
+    }
+
+    #[test]
+    fn clear_ground_accepts_the_full_rotated_trio_area() {
+        let origin = Vec3::new(0.0, 0.0, 2.95);
+        let mut extent = Vec3::ZERO;
+        let anchor = ground_footprint(origin, std::f32::consts::FRAC_PI_2,
+            |p| { extent.x = extent.x.max(p.x.abs()); extent.y = extent.y.max(p.y.abs()); Some(2.0) },
+            |_, _| false).unwrap();
+        assert!((anchor.z - 2.965).abs() < 0.001);
+        assert!((extent.x - 1.10).abs() < 0.001 && (extent.y - 0.78).abs() < 0.001);
+    }
+
+    #[test]
+    fn reject_missing_floor_drop_off_step_ceiling_and_wall() {
+        let pos = Vec3::new(0.0, 0.0, 0.95);
+        for h in [None, Some(-0.35), Some(0.45), Some(f32::NAN)] {
+            assert!(ground_footprint(pos, 0.0, |p| if p.y > 1.0 { h } else { Some(0.0) }, |_, _| false).is_err());
+        }
+        assert!(ground_footprint(pos, 0.0, |_| Some(0.0), |_, b| b.z > 1.8).is_err());
+        assert!(ground_footprint(pos, 0.0, |_| Some(0.0), |a, b| a.x == 0.0 && b.x > 0.7).is_err());
+    }
+
+    #[test]
+    fn indoor_floor_uses_actual_surface_at_recorded_position() {
+        let player = Vec3::new(-2352.07, -5532.35, 7.01);
+        let (p, yaw) = find_trio_space(player, 2.85, |_| Some(5.99), |_, _| false, |_, _| false).unwrap();
+        assert!(p.dist_2d(player) < 0.001 && (p.z - 6.955).abs() < 0.001);
+        assert_eq!(yaw, 2.85);
+    }
+
+    #[test]
+    fn indoor_placement_turns_then_shifts_only_with_clear_access() {
+        let player = Vec3::new(0.0, 0.0, 0.965);
+        let (p, yaw) = find_trio_space(player, 0.0, |_| Some(0.0),
+            |_, end| end.y.abs() > 0.86, |_, _| false).unwrap();
+        assert_eq!(p.dist_2d(player), 0.0);
+        assert_eq!(yaw, std::f32::consts::FRAC_PI_2);
+        let (p, _) = find_trio_space(player, 0.0, |_| Some(0.0),
+            |_, end| end.x < -0.45, |_, _| false).unwrap();
+        assert!(p.x > 0.33 && p.dist_2d(player) <= 0.601);
+        assert!(find_trio_space(player, 0.0, |_| Some(0.0),
+            |_, end| end.x < -0.45 || (end.x > 0.3 && end.z > 1.50), |_, _| false).is_err());
+        assert!(find_trio_space(player, 0.0, |_| Some(0.0), |_, _| false, |_, _| true).is_err());
+        assert!(find_trio_space(player, 0.0, |_| Some(0.7), |_, _| false, |_, _| false).is_err());
+        assert!(find_trio_space(player, 0.0, |_| None, |_, _| false, |_, _| false).is_err());
+    }
+}
+
 fn resolve_anchor_with_world_probe(
     hit: &ObbHit,
     kind: FurnitureKind,

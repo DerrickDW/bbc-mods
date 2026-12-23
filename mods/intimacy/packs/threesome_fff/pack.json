@@ -1,0 +1,47 @@
+{
+  "id": "threesome_fff",
+  "name": "Trio FFF",
+  "version": 1,
+  "anchor_type": "trio_fff",
+  "stages": [
+    {
+      "id": "01_entwined",
+      "label": "Entwined",
+      "file": "01_entwined.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "FlufyfoxOstim3girlssleep_1"
+    },
+    {
+      "id": "02_three_together",
+      "label": "Three Together",
+      "file": "02_three_together.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "BillyyExt_B_B_L3pOrgy2_2"
+    },
+    {
+      "id": "03_close_embrace",
+      "label": "Close Embrace",
+      "file": "03_close_embrace.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "BillyyExt_B_B_L3pOrgy1_2"
+    }
+  ]
+}

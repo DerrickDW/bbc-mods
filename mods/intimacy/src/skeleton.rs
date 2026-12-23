@@ -81,21 +81,23 @@ static VAGINAL_ENTRY_W: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), 
 static VAGINAL_DEEP_W: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 static VAGINAL_TARGET_VALID: AtomicBool = AtomicBool::new(false);
 // Report once per actor from the actual write path, after the entry blend.
-static FINISH_SAMPLED: [AtomicBool; 2] = [AtomicBool::new(false),AtomicBool::new(false)];
+static FINISH_SAMPLED: [AtomicBool; MAX_ACTORS] = [const { AtomicBool::new(false) }; MAX_ACTORS];
 static VAGINAL_LOCK_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
 static LAST_THRUST_IMPACT_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_THRUST_IMPACT_STRENGTH_BITS: AtomicU32 = AtomicU32::new(0);
-static ACTOR_PED: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
-static ACTOR_SKEL: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
-static ACTOR_HEAD_IDX: [AtomicI32; 2] = [AtomicI32::new(-1), AtomicI32::new(-1)];
-static ACTOR_PELVIS_IDX: [AtomicI32; 2] = [AtomicI32::new(-1), AtomicI32::new(-1)];
+const MAX_ACTORS: usize = 3;
+static ACTOR_PED: [AtomicUsize; MAX_ACTORS] = [const { AtomicUsize::new(0) }; MAX_ACTORS];
+static ACTOR_SKEL: [AtomicUsize; MAX_ACTORS] = [const { AtomicUsize::new(0) }; MAX_ACTORS];
+static ACTOR_HEAD_IDX: [AtomicI32; MAX_ACTORS] = [const { AtomicI32::new(-1) }; MAX_ACTORS];
+static ACTOR_PELVIS_IDX: [AtomicI32; MAX_ACTORS] = [const { AtomicI32::new(-1) }; MAX_ACTORS];
 const MAX_GROOMS_PER_ACTOR: usize = 32;
-static ACTIVE_GROOMS: [[AtomicUsize; MAX_GROOMS_PER_ACTOR]; 2] = [
+static ACTIVE_GROOMS: [[AtomicUsize; MAX_GROOMS_PER_ACTOR]; MAX_ACTORS] = [
+    [const { AtomicUsize::new(0) }; MAX_GROOMS_PER_ACTOR],
     [const { AtomicUsize::new(0) }; MAX_GROOMS_PER_ACTOR],
     [const { AtomicUsize::new(0) }; MAX_GROOMS_PER_ACTOR],
 ];
-static RESET_GROOMS: [AtomicUsize; MAX_GROOMS_PER_ACTOR * 2] =
-    [const { AtomicUsize::new(0) }; MAX_GROOMS_PER_ACTOR * 2];
+static RESET_GROOMS: [AtomicUsize; MAX_GROOMS_PER_ACTOR * MAX_ACTORS] =
+    [const { AtomicUsize::new(0) }; MAX_GROOMS_PER_ACTOR * MAX_ACTORS];
 static ORAL_MOUTH_OPEN_BITS: AtomicU32 = AtomicU32::new(0);
 static ORAL_MOUTH_TARGET_W: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 static ORAL_MOUTH_TARGET_VALID: AtomicBool = AtomicBool::new(false);
@@ -103,19 +105,22 @@ static ORAL_LOCK_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
 static ORAL_VAGINA_TARGET_W: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 static ORAL_VAGINA_TARGET_VALID: AtomicBool = AtomicBool::new(false);
 static MALE_ORAL_TRACK_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
-static ACTOR_TORSO_A_W: [[AtomicU32; 3]; 2] = [
+static ACTOR_TORSO_A_W: [[AtomicU32; 3]; MAX_ACTORS] = [
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
-    [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
-];
-static ACTOR_TORSO_B_W: [[AtomicU32; 3]; 2] = [
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
 ];
-static ACTOR_HEAD_W: [[AtomicU32; 3]; 2] = [
+static ACTOR_TORSO_B_W: [[AtomicU32; 3]; MAX_ACTORS] = [
+    [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
 ];
-static ACTOR_TORSO_VALID: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+static ACTOR_HEAD_W: [[AtomicU32; 3]; MAX_ACTORS] = [
+    [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
+    [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
+    [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
+];
+static ACTOR_TORSO_VALID: [AtomicBool; MAX_ACTORS] = [const { AtomicBool::new(false) }; MAX_ACTORS];
 /// Full anatomical partner bone snapshot published per actor for Round 3 skin-exact multi-capsule
 /// arm/hand/thumb/leg clearance (torso, morphed hip sides, buttocks, tapered breasts, lateral flanks,
 /// thighs, calves, feet, neck, trapezius/shoulders, head, upper arms, AND forearms).
@@ -136,8 +141,7 @@ struct PartnerBodySnapshot {
     forearm: [Option<Vec3>; 2],
     hand: [Option<Vec3>; 2],
 }
-static PARTNER_BODY_SNAP: Mutex<[Option<PartnerBodySnapshot>; 2]> = Mutex::new([None, None]);
-
+static PARTNER_BODY_SNAP: Mutex<[Option<PartnerBodySnapshot>; MAX_ACTORS]> = Mutex::new([const { None }; MAX_ACTORS]);
 pub(crate) fn foreground_body() -> Option<[Vec3; 3]> {
     if !ACTOR_TORSO_VALID[0].load(Ordering::Acquire) { return None; }
     let snap = PARTNER_BODY_SNAP.lock().ok()?[0]?;
@@ -147,24 +151,24 @@ pub(crate) fn foreground_body() -> Option<[Vec3; 3]> {
 static ARM_CLEARANCE_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
 static LEG_CLEARANCE_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
 static SURFACE_CLEARANCE_LOG_BUDGET: AtomicU64 = AtomicU64::new(0);
-static POSE_HITS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
-static UPDATE_HITS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
-static UNREMAPPED_PARENTS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
-static SMH_HITS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
-static SMH_MISMATCHES: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
-static SMH_LOG_BUDGET: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
-static SMH_SIM_SUPPRESSED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
-static SMH_SIM_WAS_ON: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
-static SMH_COL_CLEARED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
-static SMH_SIM_LOG_BUDGET: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static POSE_HITS: [AtomicU64; MAX_ACTORS] = [const { AtomicU64::new(0) }; MAX_ACTORS];
+static UPDATE_HITS: [AtomicU64; MAX_ACTORS] = [const { AtomicU64::new(0) }; MAX_ACTORS];
+static UNREMAPPED_PARENTS: [AtomicU64; MAX_ACTORS] = [const { AtomicU64::new(0) }; MAX_ACTORS];
+static SMH_HITS: [AtomicU64; MAX_ACTORS] = [const { AtomicU64::new(0) }; MAX_ACTORS];
+static SMH_MISMATCHES: [AtomicU64; MAX_ACTORS] = [const { AtomicU64::new(0) }; MAX_ACTORS];
+static SMH_LOG_BUDGET: [AtomicU64; MAX_ACTORS] = [const { AtomicU64::new(0) }; MAX_ACTORS];
+static SMH_SIM_SUPPRESSED: [AtomicU64; MAX_ACTORS] = [const { AtomicU64::new(0) }; MAX_ACTORS];
+static SMH_SIM_WAS_ON: [AtomicU64; MAX_ACTORS] = [const { AtomicU64::new(0) }; MAX_ACTORS];
+static SMH_COL_CLEARED: [AtomicU64; MAX_ACTORS] = [const { AtomicU64::new(0) }; MAX_ACTORS];
+static SMH_SIM_LOG_BUDGET: [AtomicU64; MAX_ACTORS] = [const { AtomicU64::new(0) }; MAX_ACTORS];
 static SMH_SIM_RESETS: AtomicU64 = AtomicU64::new(0);
 static SECMO_SUPPRESSED: AtomicU64 = AtomicU64::new(0);
 static EXPR_HITS: AtomicU64 = AtomicU64::new(0);
-static EXPR_DOF_MATCHES: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static EXPR_DOF_MATCHES: [AtomicU64; MAX_ACTORS] = [const { AtomicU64::new(0) }; MAX_ACTORS];
 static BLEND_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 fn track_active_groom(actor_idx: usize, groom: usize) {
-    if groom == 0 || actor_idx >= 2 {
+    if groom == 0 || actor_idx >= MAX_ACTORS {
         return;
     }
     let table = &ACTIVE_GROOMS[actor_idx];
@@ -193,7 +197,7 @@ fn find_active_groom_actor(groom: usize) -> Option<usize> {
     if groom == 0 {
         return None;
     }
-    for actor_idx in 0..2 {
+    for actor_idx in 0..MAX_ACTORS {
         if ACTIVE_GROOMS[actor_idx]
             .iter()
             .any(|s| s.load(Ordering::Acquire) == groom)
@@ -205,7 +209,7 @@ fn find_active_groom_actor(groom: usize) -> Option<usize> {
 }
 
 fn active_groom_count(actor_idx: usize) -> usize {
-    if actor_idx >= 2 {
+    if actor_idx >= MAX_ACTORS {
         return 0;
     }
     ACTIVE_GROOMS[actor_idx]
@@ -823,11 +827,12 @@ struct DriverState {
     oral_role: OralRole,
     contact_mode: ContactMode,
     depth_limit_m: f32,
+    baked_alignment: bool,
     last_dt_secs: f32,
     sim_frame: u64,
     breast_phys: BreastPhysicsState,
     butt_phys: ButtPhysicsState,
-    actors: [Option<ActorPoseSlot>; 2],
+    actors: [Option<ActorPoseSlot>; MAX_ACTORS],
 }
 
 impl DriverState {
@@ -884,11 +889,12 @@ static DRIVER: Mutex<DriverState> = Mutex::new(DriverState {
     oral_role: OralRole::None,
     contact_mode: ContactMode::Vaginal,
     depth_limit_m: 0.145,
+    baked_alignment: false,
     last_dt_secs: 0.016,
     sim_frame: 0,
     breast_phys: BreastPhysicsState::new(),
     butt_phys: ButtPhysicsState::new(),
-    actors: [None, None],
+    actors: [const { None }; MAX_ACTORS],
 });
 
 // --- Live body-shape base (preserves VICBBE / OBody / native `LOD0_Body_Shapes_*` morphs) ---
@@ -917,7 +923,7 @@ struct ActorLiveBase {
     bones: std::collections::HashMap<i32, LiveBase>,
 }
 
-static LIVE_BASE: Mutex<[Option<ActorLiveBase>; 2]> = Mutex::new([None, None]);
+static LIVE_BASE: Mutex<[Option<ActorLiveBase>; MAX_ACTORS]> = Mutex::new([const { None }; MAX_ACTORS]);
 
 #[inline]
 fn ts_bits(t: Vec3, s: Vec3) -> [u32; 6] {
@@ -976,7 +982,7 @@ unsafe fn capture_one_live_bone(
 /// Snapshots the freshly posed local translation/scale of all driven & jiggle bones on `actor`
 /// right after RAGE's `PoseAndUpdateFused` (zero per-frame heap allocation, single mutex lock).
 unsafe fn capture_live_base_for_actor(skel: usize, actor_idx: usize, actor: &ActorPoseSlot) {
-    if !PRESERVE_BODY_MORPHS.load(Ordering::Relaxed) || actor_idx >= 2 {
+    if !PRESERVE_BODY_MORPHS.load(Ordering::Relaxed) || actor_idx >= MAX_ACTORS {
         return;
     }
     let (Some(pose_buf), Some(total), Some(active)) = (
@@ -1090,8 +1096,7 @@ fn note_written_in_map(
 
 fn clear_live_base() {
     if let Ok(mut guard) = LIVE_BASE.lock() {
-        guard[0] = None;
-        guard[1] = None;
+        guard.fill_with(|| None);
     }
 }
 
@@ -1520,26 +1525,71 @@ pub fn adjust_penis_bend(delta_deg: f32) -> f32 {
     st.penis_bend_deg
 }
 
-/// Re-queries attached drawable bones (such as `MH_C_Penis*` after Jason's pants/underwear stream off).
+fn publish_actor_binding(i: usize, slot: &ActorPoseSlot) {
+    let head_idx = bone_index_from_tag(slot.skel, SKEL_HEAD_TAG).unwrap_or(-1);
+    ACTOR_HEAD_IDX[i].store(head_idx, Ordering::Release);
+    let pelvis_idx = bone_index_from_tag(slot.skel, SKEL_PELVIS_TAG).unwrap_or(-1);
+    ACTOR_PELVIS_IDX[i].store(pelvis_idx, Ordering::Release);
+    if i == 0 {
+        let pbase = slot.penis_bones.first().map_or(-1, |pb| pb.bone_idx);
+        SCALE_PROBE_IDX[0].store(pbase, Ordering::Release);
+        SCALE_PROBE_IDX[9].store(bone_index_from_tag(slot.skel, joaat32("BM_L_Pectoralis")).unwrap_or(-1), Ordering::Release);
+        SCALE_PROBE_IDX[10].store(bone_index_from_tag(slot.skel, joaat32("BM_L_DeltoidMid")).unwrap_or(-1), Ordering::Release);
+        SCALE_PROBE_IDX[11].store(bone_index_from_tag(slot.skel, joaat32("BM_StomachUpper")).unwrap_or(-1), Ordering::Release);
+        SCALE_PROBE_IDX[12].store(bone_index_from_tag(slot.skel, joaat32("BM_L_Thigh")).unwrap_or(-1), Ordering::Release);
+    } else if i == 1 {
+        SCALE_PROBE_IDX[1].store(bone_index_from_tag(slot.skel, BM_L_BUTT_TAG).unwrap_or(-1), Ordering::Release);
+        SCALE_PROBE_IDX[2].store(bone_index_from_tag(slot.skel, joaat32("BM_L_Thigh")).unwrap_or(-1), Ordering::Release);
+        SCALE_PROBE_IDX[3].store(bone_index_from_tag(slot.skel, joaat32("BM_Stomach")).unwrap_or(-1), Ordering::Release);
+        SCALE_PROBE_IDX[4].store(bone_index_from_tag(slot.skel, BM_L_BREAST_TAG).unwrap_or(-1), Ordering::Release);
+        SCALE_PROBE_IDX[5].store(bone_index_from_tag(slot.skel, joaat32("RB_L_Thigh02")).unwrap_or(-1), Ordering::Release);
+        SCALE_PROBE_IDX[6].store(bone_index_from_tag(slot.skel, joaat32("BM_L_Spine0")).unwrap_or(-1), Ordering::Release);
+        SCALE_PROBE_IDX[7].store(bone_index_from_tag(slot.skel, SEC_L_FULL_BREAST_TAG).unwrap_or(-1), Ordering::Release);
+        SCALE_PROBE_IDX[8].store(bone_index_from_tag(slot.skel, joaat32("BM_L_Pelvis")).unwrap_or(-1), Ordering::Release);
+    }
+    ACTOR_PED[i].store(slot.ped, Ordering::Release);
+    ACTOR_SKEL[i].store(slot.skel, Ordering::Release);
+}
+
+// Streaming an outfit can replace a guest's skeleton. Keep the clip, clock,
+// blend and nudges, but rebuild indices for the new skeleton in every slot.
 pub fn refresh_attached_bones() {
     let Ok(mut st) = DRIVER.lock() else { return };
-    if let Some(slot) = st.actors[0].as_mut() {
-        if slot.penis_bones.len() < PENIS_CHAIN.len() && is_ped_live(slot.ped) {
-            if let Some(skel) = entity_skeleton(slot.ped) {
-                slot.skel = skel;
-                ACTOR_SKEL[0].store(skel, Ordering::Release);
-                let found = resolve_penis_chain(skel);
-                if let Some(first_pb) = found.first() {
-                    SCALE_PROBE_IDX[0].store(first_pb.bone_idx, Ordering::Release);
-                }
-                if found.len() > slot.penis_bones.len() {
-                    tracing::info!(
-                        "intimacy: resolved {}/{} male genital rig bones (MH_C_PenisBase..Tip)",
-                        found.len(),
-                        PENIS_CHAIN.len()
-                    );
-                    slot.penis_bones = found;
-                }
+    for (i, actor) in st.actors.iter_mut().enumerate() {
+        let Some(slot) = actor.as_mut() else { continue };
+        if !is_ped_live(slot.ped) { continue; }
+        let Some(skel) = entity_skeleton(slot.ped).filter(|&v| v != 0) else { continue };
+        if skel != slot.skel {
+            if ACTOR_SKEL.iter().enumerate().any(|(j, s)| j != i && s.load(Ordering::Acquire) == skel) {
+                continue;
+            }
+            let resolved = resolve_tracks(skel, &slot.clip);
+            if !has_body_tracks(&resolved) { continue; }
+            let previous = slot.skel;
+            slot.skel = skel;
+            slot.resolved = resolved;
+            slot.prev_resolved = slot.prev_clip.as_ref().map(|clip| resolve_tracks(skel, clip)).unwrap_or_default();
+            if slot.clip.rig_kind == 0 { slot.penis_bones = resolve_penis_chain(skel); }
+            if i == 1 {
+                slot.breast_rig = resolve_breast_rig(skel);
+                slot.butt_rig = resolve_butt_rig(skel);
+            }
+            slot.limb_helpers = resolve_limb_helpers(skel);
+            slot.oral_rig = resolve_oral_mouth_rig(skel);
+            slot.spine_chain = resolve_spine_chain(skel);
+            slot.arm_rig = resolve_arm_clearance_rig(skel);
+            ACTOR_PELVIS_VALID[i].store(false, Ordering::Release);
+            ACTOR_TORSO_VALID[i].store(false, Ordering::Release);
+            publish_actor_binding(i, slot);
+            tracing::info!("intimacy: rebound actor{i} skeleton {previous:#x} -> {skel:#x}, {} tracks", slot.resolved.len());
+        } else if slot.clip.rig_kind == 0 && slot.penis_bones.len() < PENIS_CHAIN.len() {
+            let found = resolve_penis_chain(skel);
+            if let Some(first_pb) = found.first().filter(|_| i == 0) {
+                SCALE_PROBE_IDX[0].store(first_pb.bone_idx, Ordering::Release);
+            }
+            if found.len() > slot.penis_bones.len() {
+                tracing::info!("intimacy: resolved {}/{} attached bones for actor{i}", found.len(), PENIS_CHAIN.len());
+                slot.penis_bones = found;
             }
         }
     }
@@ -1595,6 +1645,10 @@ pub fn log_diagnostics(tag: &str) {
     }
 }
 
+fn has_body_tracks(tracks: &[ResolvedBone]) -> bool {
+    [SKEL_PELVIS_TAG, SKEL_HEAD_TAG].iter().all(|tag| tracks.iter().any(|r| r.bone_hash == *tag))
+}
+
 /// Resolves all track bone hashes in `clip` against `skel` once when a stage starts.
 fn resolve_tracks(skel: usize, clip: &ActorClip) -> Vec<ResolvedBone> {
     let mut out = Vec::with_capacity(clip.tracks.len());
@@ -1634,7 +1688,7 @@ fn compute_stage_floor_lift_z(actor_clips: &[ActorClip]) -> f32 {
     let h_root = joaat32("SKEL_ROOT");
     let mut lowest_z = 0.0f32;
     let mut found_any = false;
-    for clip in actor_clips.iter().take(2) {
+    for clip in actor_clips {
         if let Some(tr) = clip.tracks.iter().find(|t| t.bone_hash == h_root) {
             if let Some(trans) = tr.trans.as_ref() {
                 for v in trans {
@@ -1810,7 +1864,7 @@ fn resolve_spine_chain(skel: usize) -> [i32; 5] {
 pub fn set_stage(
     anchor: Vec3,
     anchor_yaw: f32,
-    peds: [usize; 2],
+    peds: &[usize],
     fps: f32,
     frame_count: u32,
     looping: bool,
@@ -1820,15 +1874,34 @@ pub fn set_stage(
     oral_role: OralRole,
     contact_mode: ContactMode,
     depth_limit_m: f32,
+    baked_alignment: bool,
     car_constraint: Option<CarSceneConstraint>,
     crossfade: bool,
 ) -> bool {
-    if actor_clips.len() < 2 {
+    if !(2..=MAX_ACTORS).contains(&peds.len()) || actor_clips.len() != peds.len()
+        || (peds.len() == 3 && car_constraint.is_some()) {
         return false;
     }
-    let Some(s0) = entity_skeleton(peds[0]) else { return false };
-    let Some(s1) = entity_skeleton(peds[1]) else { return false };
-    let skels = [s0, s1];
+    let mut skels = [0usize; MAX_ACTORS];
+    let mut bindings = Vec::with_capacity(peds.len());
+    for (i, &ped) in peds.iter().enumerate() {
+        if ped == 0 || peds[..i].contains(&ped) || !is_ped_live(ped) { return false; }
+        let Some(skel) = entity_skeleton(ped) else { return false };
+        if skel == 0 || skels[..i].contains(&skel)
+            || bone_index_from_tag(skel, SKEL_PELVIS_TAG).is_none()
+            || bone_index_from_tag(skel, SKEL_HEAD_TAG).is_none() {
+            return false;
+        }
+        // Resolve every guest before editing the driver. Never start a trio
+        // with an unbound participant, even if that ped has a valid skeleton.
+        let resolved = resolve_tracks(skel, &actor_clips[i]);
+        if peds.len() == 3 && !has_body_tracks(&resolved) {
+            tracing::warn!("intimacy[trio]: actor{i} ped={ped:#x} missing body tracks");
+            return false;
+        }
+        bindings.push(resolved);
+        skels[i] = skel;
+    }
 
     let Ok(mut st) = DRIVER.lock() else { return false };
     // Freeze the outgoing pose with its own FPS, frame count and wrap mode.
@@ -1901,7 +1974,9 @@ pub fn set_stage(
             (0.0, off)
         }
         _ => {
-            let lift = compute_stage_floor_lift_z(actor_clips);
+            // A measured full-body bind already accounts for each joint's radius.
+            // The older pelvis-only estimate would lift a reclined group twice.
+            let lift = if baked_alignment { 0.0 } else { compute_stage_floor_lift_z(actor_clips) };
             if lift > 0.001 {
                 tracing::info!("intimacy[floor]: applied stage floor-clearance lift +{lift:.3}m");
             }
@@ -1923,6 +1998,13 @@ pub fn set_stage(
     st.oral_mouth_open = oral_mouth_open;
     st.oral_role = oral_role;
     st.contact_mode = contact_mode;
+    st.baked_alignment = baked_alignment;
+    if baked_alignment || peds.len() == 3 {
+        MORPH_LIFT_Z_BITS.store(0, Ordering::Relaxed);
+        for offset in &MORPH_SEP_WORLD_BITS {
+            offset.store(0, Ordering::Relaxed);
+        }
+    }
     st.depth_limit_m = depth_limit_m.clamp(0.06, 0.24);
     st.blend = if crossfade { 0.0 } else { 1.0 };
     let initial_open = if crossfade { cur_oral } else { oral_mouth_open };
@@ -1950,7 +2032,13 @@ pub fn set_stage(
 
     let h_root = joaat32("SKEL_ROOT");
     let mut max_root_jump = 0.0f32;
-    for i in 0..2 {
+    for i in peds.len()..MAX_ACTORS {
+        st.actors[i] = None;
+        ACTOR_SKEL[i].store(0, Ordering::Release);
+        ACTOR_PED[i].store(0, Ordering::Release);
+        ACTOR_PELVIS_VALID[i].store(false, Ordering::Release);
+    }
+    for (i, resolved) in bindings.into_iter().enumerate() {
         let clip = actor_clips[i].clone();
         let (prev_clip, prev_res, prev_off, prev_yaw, nudge_xyz, nudge_yaw) =
             if let Some(old) = st.actors[i].take() {
@@ -1984,8 +2072,7 @@ pub fn set_stage(
             } else {
                 (None, Vec::new(), clip.root_offset, clip.root_yaw, Vec3::ZERO, 0.0)
             };
-        let resolved = resolve_tracks(skels[i], &clip);
-        let penis_bones = if i == 0 { resolve_penis_chain(skels[i]) } else { Vec::new() };
+        let penis_bones = if clip.rig_kind == 0 { resolve_penis_chain(skels[i]) } else { Vec::new() };
         let breast_rig = if i == 1 { resolve_breast_rig(skels[i]) } else { [None, None] };
         let butt_rig = if i == 1 { resolve_butt_rig(skels[i]) } else { ButtRig::empty() };
         let limb_helpers = resolve_limb_helpers(skels[i]);
@@ -2011,31 +2098,8 @@ pub fn set_stage(
             nudge_xyz,
             nudge_yaw,
         });
-        ACTOR_PED[i].store(peds[i], Ordering::Release);
-        ACTOR_SKEL[i].store(skels[i], Ordering::Release);
-        let head_idx = bone_index_from_tag(skels[i], SKEL_HEAD_TAG).unwrap_or(-1);
-        ACTOR_HEAD_IDX[i].store(head_idx, Ordering::Release);
-        let pelvis_idx = bone_index_from_tag(skels[i], SKEL_PELVIS_TAG).unwrap_or(-1);
-        ACTOR_PELVIS_IDX[i].store(pelvis_idx, Ordering::Release);
-        if i == 0 {
-            let pbase = st.actors[0]
-                .as_ref()
-                .and_then(|a| a.penis_bones.first())
-                .map_or(-1, |pb| pb.bone_idx);
-            SCALE_PROBE_IDX[0].store(pbase, Ordering::Release);
-            SCALE_PROBE_IDX[9].store(bone_index_from_tag(skels[0], joaat32("BM_L_Pectoralis")).unwrap_or(-1), Ordering::Release);
-            SCALE_PROBE_IDX[10].store(bone_index_from_tag(skels[0], joaat32("BM_L_DeltoidMid")).unwrap_or(-1), Ordering::Release);
-            SCALE_PROBE_IDX[11].store(bone_index_from_tag(skels[0], joaat32("BM_StomachUpper")).unwrap_or(-1), Ordering::Release);
-            SCALE_PROBE_IDX[12].store(bone_index_from_tag(skels[0], joaat32("BM_L_Thigh")).unwrap_or(-1), Ordering::Release);
-        } else {
-            SCALE_PROBE_IDX[1].store(bone_index_from_tag(skels[1], BM_L_BUTT_TAG).unwrap_or(-1), Ordering::Release);
-            SCALE_PROBE_IDX[2].store(bone_index_from_tag(skels[1], joaat32("BM_L_Thigh")).unwrap_or(-1), Ordering::Release);
-            SCALE_PROBE_IDX[3].store(bone_index_from_tag(skels[1], joaat32("BM_Stomach")).unwrap_or(-1), Ordering::Release);
-            SCALE_PROBE_IDX[4].store(bone_index_from_tag(skels[1], BM_L_BREAST_TAG).unwrap_or(-1), Ordering::Release);
-            SCALE_PROBE_IDX[5].store(bone_index_from_tag(skels[1], joaat32("RB_L_Thigh02")).unwrap_or(-1), Ordering::Release);
-            SCALE_PROBE_IDX[6].store(bone_index_from_tag(skels[1], joaat32("BM_L_Spine0")).unwrap_or(-1), Ordering::Release);
-            SCALE_PROBE_IDX[7].store(bone_index_from_tag(skels[1], SEC_L_FULL_BREAST_TAG).unwrap_or(-1), Ordering::Release);
-            SCALE_PROBE_IDX[8].store(bone_index_from_tag(skels[1], joaat32("BM_L_Pelvis")).unwrap_or(-1), Ordering::Release);
+        if let Some(slot) = &st.actors[i] {
+            publish_actor_binding(i, slot);
         }
     }
     st.blend_duration = if crossfade {
@@ -2048,39 +2112,29 @@ pub fn set_stage(
     ARM_CLEARANCE_LOG_BUDGET.store(4, Ordering::Relaxed);
     LEG_CLEARANCE_LOG_BUDGET.store(4, Ordering::Relaxed);
     SURFACE_CLEARANCE_LOG_BUDGET.store(4, Ordering::Relaxed);
-    SMH_LOG_BUDGET[0].store(2, Ordering::Relaxed);
-    SMH_LOG_BUDGET[1].store(2, Ordering::Relaxed);
+    for budget in &SMH_LOG_BUDGET { budget.store(2, Ordering::Relaxed); }
 
     if !crossfade {
-        ACTOR_TORSO_VALID[0].store(false, Ordering::Release);
-        ACTOR_TORSO_VALID[1].store(false, Ordering::Release);
+        for slot in &ACTOR_TORSO_VALID { slot.store(false, Ordering::Release); }
         if let Ok(mut snaps) = PARTNER_BODY_SNAP.lock() {
-            *snaps = [None, None];
+            *snaps = [const { None }; MAX_ACTORS];
         }
         clear_groom_tables();
-        POSE_HITS[0].store(0, Ordering::Relaxed);
-        POSE_HITS[1].store(0, Ordering::Relaxed);
-        UPDATE_HITS[0].store(0, Ordering::Relaxed);
-        UPDATE_HITS[1].store(0, Ordering::Relaxed);
-        UNREMAPPED_PARENTS[0].store(0, Ordering::Relaxed);
-        UNREMAPPED_PARENTS[1].store(0, Ordering::Relaxed);
-        SMH_HITS[0].store(0, Ordering::Relaxed);
-        SMH_HITS[1].store(0, Ordering::Relaxed);
-        SMH_MISMATCHES[0].store(0, Ordering::Relaxed);
-        SMH_MISMATCHES[1].store(0, Ordering::Relaxed);
-        SMH_SIM_SUPPRESSED[0].store(0, Ordering::Relaxed);
-        SMH_SIM_SUPPRESSED[1].store(0, Ordering::Relaxed);
-        SMH_SIM_WAS_ON[0].store(0, Ordering::Relaxed);
-        SMH_SIM_WAS_ON[1].store(0, Ordering::Relaxed);
-        SMH_COL_CLEARED[0].store(0, Ordering::Relaxed);
-        SMH_COL_CLEARED[1].store(0, Ordering::Relaxed);
+        for slot in &POSE_HITS { slot.store(0, Ordering::Relaxed); }
+        for slot in &UPDATE_HITS { slot.store(0, Ordering::Relaxed); }
+        for slot in &UNREMAPPED_PARENTS { slot.store(0, Ordering::Relaxed); }
+        for slot in &SMH_HITS { slot.store(0, Ordering::Relaxed); }
+        for slot in &SMH_MISMATCHES { slot.store(0, Ordering::Relaxed); }
+        for slot in &SMH_SIM_SUPPRESSED { slot.store(0, Ordering::Relaxed); }
+        for slot in &SMH_SIM_WAS_ON { slot.store(0, Ordering::Relaxed); }
+        for slot in &SMH_COL_CLEARED { slot.store(0, Ordering::Relaxed); }
         SMH_SIM_LOG_BUDGET[0].store(2, Ordering::Relaxed);
         SMH_SIM_LOG_BUDGET[1].store(6, Ordering::Relaxed);
+        SMH_SIM_LOG_BUDGET[2].store(2, Ordering::Relaxed);
         SMH_SIM_RESETS.store(0, Ordering::Relaxed);
         SECMO_SUPPRESSED.store(0, Ordering::Relaxed);
         EXPR_HITS.store(0, Ordering::Relaxed);
-        EXPR_DOF_MATCHES[0].store(0, Ordering::Relaxed);
-        EXPR_DOF_MATCHES[1].store(0, Ordering::Relaxed);
+        for slot in &EXPR_DOF_MATCHES { slot.store(0, Ordering::Relaxed); }
     }
 
     ACTIVE.store(true, Ordering::Release);
@@ -2121,7 +2175,7 @@ pub fn is_blending() -> bool {
     BLEND_ACTIVE.load(Ordering::Acquire)
 }
 
-/// Returns the current world `(ped, pos, yaw_rad)` for `actor_idx` (`0` or `1`) while active.
+/// Returns the current world `(ped, pos, yaw_rad)` for an active cast slot, including the third guest.
 pub fn actor_world_transform(actor_idx: usize) -> Option<(usize, Vec3, f32)> {
     let Ok(st) = DRIVER.lock() else { return None };
     let actor = st.actors.get(actor_idx)?.as_ref()?;
@@ -2238,7 +2292,7 @@ pub fn current_scene_anchor() -> Option<(Vec3, f32)> {
     Some((st.anchor, st.anchor_yaw))
 }
 
-static ACTOR_PELVIS_VALID: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+static ACTOR_PELVIS_VALID: [AtomicBool; MAX_ACTORS] = [const { AtomicBool::new(false) }; MAX_ACTORS];
 static CABIN_AUTO_DIRTY: AtomicBool = AtomicBool::new(false);
 
 /// Returns `true` once whenever live inside-car headroom adjustment (`cabin_auto_dz`) moved the
@@ -2247,7 +2301,8 @@ static CABIN_AUTO_DIRTY: AtomicBool = AtomicBool::new(false);
 pub fn take_cabin_auto_dirty() -> bool {
     CABIN_AUTO_DIRTY.swap(false, Ordering::AcqRel)
 }
-static ACTOR_PELVIS_WORLD: [[AtomicU32; 3]; 2] = [
+static ACTOR_PELVIS_WORLD: [[AtomicU32; 3]; MAX_ACTORS] = [
+    [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
     [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
 ];
@@ -2262,7 +2317,7 @@ pub fn last_thrust_impact() -> (u64, f32) {
 
 /// Returns jitter-free sampled `.panim` pelvis world position for actor `0` or `1`.
 pub fn actor_pelvis_world(idx: usize) -> Option<Vec3> {
-    if idx >= 2 || !ACTOR_PELVIS_VALID[idx].load(Ordering::Acquire) {
+    if idx >= MAX_ACTORS || !ACTOR_PELVIS_VALID[idx].load(Ordering::Acquire) {
         return None;
     }
     Some(Vec3::new(
@@ -2275,25 +2330,13 @@ pub fn actor_pelvis_world(idx: usize) -> Option<Vec3> {
 /// Returns the jitter-free midpoint of both active actors' sampled `.panim` pelvis world positions
 /// (computed directly from `st.anchor`, immune to any `CPed` task/physics drift between frames).
 pub fn scene_look_center() -> Option<Vec3> {
-    let p0 = ACTOR_PELVIS_VALID[0].load(Ordering::Acquire).then(|| {
-        Vec3::new(
-            f32::from_bits(ACTOR_PELVIS_WORLD[0][0].load(Ordering::Relaxed)),
-            f32::from_bits(ACTOR_PELVIS_WORLD[0][1].load(Ordering::Relaxed)),
-            f32::from_bits(ACTOR_PELVIS_WORLD[0][2].load(Ordering::Relaxed)),
-        )
-    });
-    let p1 = ACTOR_PELVIS_VALID[1].load(Ordering::Acquire).then(|| {
-        Vec3::new(
-            f32::from_bits(ACTOR_PELVIS_WORLD[1][0].load(Ordering::Relaxed)),
-            f32::from_bits(ACTOR_PELVIS_WORLD[1][1].load(Ordering::Relaxed)),
-            f32::from_bits(ACTOR_PELVIS_WORLD[1][2].load(Ordering::Relaxed)),
-        )
-    });
-    match (p0, p1) {
-        (Some(a), Some(b)) => Some(a.lerp(b, 0.5).add(Vec3::new(0.0, 0.0, 0.12))),
-        (Some(p), None) | (None, Some(p)) => Some(p.add(Vec3::new(0.0, 0.0, 0.12))),
-        (None, None) => None,
+    let mut sum = Vec3::ZERO;
+    let mut count = 0;
+    for p in (0..MAX_ACTORS).filter_map(actor_pelvis_world) {
+        sum = sum.add(p);
+        count += 1;
     }
+    (count > 0).then(|| sum.scale(1.0 / count as f32).add(Vec3::new(0.0, 0.0, 0.12)))
 }
 
 /// Returns the live 3D world distance (in meters) between both active actors' sampled `.panim`
@@ -2323,16 +2366,13 @@ pub fn clear() {
     ACTIVE.store(false, Ordering::Release);
     arm_post_exit_groom_resets();
     BLEND_ACTIVE.store(false, Ordering::Release);
-    ACTOR_PELVIS_VALID[0].store(false, Ordering::Release);
-    ACTOR_PELVIS_VALID[1].store(false, Ordering::Release);
-    ACTOR_PED[0].store(0, Ordering::Release);
-    ACTOR_PED[1].store(0, Ordering::Release);
-    ACTOR_SKEL[0].store(0, Ordering::Release);
-    ACTOR_SKEL[1].store(0, Ordering::Release);
-    ACTOR_HEAD_IDX[0].store(-1, Ordering::Release);
-    ACTOR_HEAD_IDX[1].store(-1, Ordering::Release);
-    ACTOR_PELVIS_IDX[0].store(-1, Ordering::Release);
-    ACTOR_PELVIS_IDX[1].store(-1, Ordering::Release);
+    for i in 0..MAX_ACTORS {
+        ACTOR_PELVIS_VALID[i].store(false, Ordering::Release);
+        ACTOR_PED[i].store(0, Ordering::Release);
+        ACTOR_SKEL[i].store(0, Ordering::Release);
+        ACTOR_HEAD_IDX[i].store(-1, Ordering::Release);
+        ACTOR_PELVIS_IDX[i].store(-1, Ordering::Release);
+    }
     ORAL_MOUTH_OPEN_BITS.store(0, Ordering::Release);
     ORAL_MOUTH_TARGET_VALID.store(false, Ordering::Release);
     ORAL_VAGINA_TARGET_VALID.store(false, Ordering::Release);
@@ -2360,7 +2400,7 @@ pub fn clear() {
         s.store(-1, Ordering::Release);
     }
     if let Ok(mut st) = DRIVER.lock() {
-        st.actors = [None, None];
+        st.actors = [const { None }; MAX_ACTORS];
         st.prev_stage_lift_z = 0.0;
         st.stage_lift_z = 0.0;
         st.prev_stage_offset = Vec3::ZERO;
@@ -2377,6 +2417,7 @@ pub fn clear() {
         st.oral_mouth_open = 0.0;
         st.oral_role = OralRole::None;
         st.contact_mode = ContactMode::Vaginal;
+        st.baked_alignment = false;
         st.depth_limit_m = 0.145;
         st.breast_phys.reset();
         st.butt_phys.reset();
@@ -2936,6 +2977,11 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
     let split = part0.clamp(0, total);
     let u0 = unsafe { rebuild_object_matrices_range(skel, 0, split) };
     if let Ok(mut st) = DRIVER.lock() {
+        if !st.actors[idx].as_ref().is_some_and(|a| a.skel == skel) {
+            drop(st);
+            let _ = unsafe { rebuild_object_matrices_range(skel, split, total) };
+            return;
+        }
         if matches!(st.car_constraint, Some(CarSceneConstraint::Cabin(_))) {
             unsafe { apply_cabin_headroom_tuck(skel, idx, &mut st, split) };
         } else {
@@ -2981,7 +3027,7 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
                 unsafe { apply_oral_penis_lock(skel, &st) };
             } else if st.contact_mode.is_pelvic_penetration() && VAGINAL_TARGET_VALID.load(Ordering::Acquire) {
                 unsafe { apply_live_vaginal_penis_lock(skel, &st) };
-            } else if matches!(st.contact_mode, ContactMode::Foreplay | ContactMode::None)
+            } else if !st.baked_alignment && st.actors[2].is_none() && matches!(st.contact_mode, ContactMode::Foreplay | ContactMode::None)
                 && ACTOR_TORSO_VALID[1].load(Ordering::Acquire)
             {
                 unsafe { apply_foreplay_penis_tuck(skel, &st) };
@@ -3031,7 +3077,7 @@ fn sample_resolved_bone(
 /// Keeps `SKEL_ROOT` (`idx 0`) at its vanilla bind pose and transfers root motion onto its only
 /// two children (`SKEL_Pelvis` + `SKEL_Spine_Root`) so `SKEL_ROOT`-referenced systems never detach.
 unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize, from_fresh_pose: bool) {
-    let Some(actor) = st.actors[actor_idx].as_ref() else { return };
+    let Some(actor) = st.actors[actor_idx].as_ref().filter(|a| a.skel == skel) else { return };
     if actor.skel != skel || !is_ped_live(actor.ped) {
         return;
     }
@@ -3042,7 +3088,7 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
     let interp_off = actor.prev_root_offset.lerp(actor.clip.root_offset, sblend);
     let interp_yaw = actor.prev_root_yaw + (actor.clip.root_yaw - actor.prev_root_yaw) * sblend;
     let local_off = interp_off.add(actor.nudge_xyz).rotate_z(st.anchor_yaw);
-    let morph_sep_w = if actor_idx == 0 {
+    let morph_sep_w = if st.baked_alignment || st.actors[2].is_some() { Vec3::ZERO } else if actor_idx == 0 {
         compute_morph_separation_world(st)
     } else {
         actor_morph_offset_world(actor_idx)
@@ -3099,7 +3145,7 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
         root_t_rel = q_def_inv.rotate_vec(t_anim.sub(root_t_def));
     }
 
-    let preserve_morphs = PRESERVE_BODY_MORPHS.load(Ordering::Relaxed) && actor_idx < 2;
+    let preserve_morphs = PRESERVE_BODY_MORPHS.load(Ordering::Relaxed) && actor_idx < MAX_ACTORS;
     let mut live_guard = if preserve_morphs { LIVE_BASE.lock().ok() } else { None };
     let mut live_map = live_guard
         .as_mut()
@@ -3145,7 +3191,7 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
             q_final = q_final.mul(Quat::from_axis_angle(axis_z, breath_rad * 0.45)).normalize();
         }
 
-        if rb.bone_hash == h_pelvis && actor_idx < 2 {
+        if rb.bone_hash == h_pelvis && actor_idx < MAX_ACTORS {
             // `t_final` is in `SKEL_ROOT`-rotated local space; transform through `SKEL_ROOT`'s
             // bind pose `(root_q_def, root_t_def)` into actor Z-up object space first!
             let pelv_obj = root_t_def.add(root_q_def.rotate_vec(t_final));
@@ -3233,7 +3279,7 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
     // Apply male erection pose directly onto attached drawable `MH_C_PenisBase..Tip` part bones:
     // right after `0x144DA5740` fills `[pose_buf + slot*0x30]` with `bodygenitalsgen_mr1`'s fresh
     // bind pose, rotate each shaft bone around sagittal `+Z` and apply length/girth scale.
-    if from_fresh_pose && actor_idx == 0 && ERECT_ENABLED.load(Ordering::Relaxed) && !actor.penis_bones.is_empty() {
+    if from_fresh_pose && actor.clip.rig_kind == 0 && ERECT_ENABLED.load(Ordering::Relaxed) && !actor.penis_bones.is_empty() {
         let z_axis = Vec3::new(0.0, 0.0, 1.0);
         for (pi, pb) in actor.penis_bones.iter().enumerate() {
             if pb.bone_idx < 0 || pb.bone_idx >= total_bones {
@@ -3252,7 +3298,7 @@ unsafe fn apply_pose_to_skeleton(skel: usize, st: &DriverState, actor_idx: usize
             let deg = pb.lift_deg + if pb.takes_bend { total_bend } else { 0.0 };
             let q_erect = q_cur.mul(Quat::from_axis_angle(z_axis, deg.to_radians())).normalize();
             let written_sx = s_cur_raw[0] * pb.scale[0];
-            if pi == 0 && written_sx.is_finite() && written_sx > 0.25 {
+            if actor_idx == 0 && pi == 0 && written_sx.is_finite() && written_sx > 0.25 {
                 LAST_WRITTEN_PENIS_SX_BITS.store(written_sx.to_bits(), Ordering::Release);
             }
             unsafe {
@@ -3765,7 +3811,7 @@ fn compute_morph_separation_world(st: &DriverState) -> Vec3 {
         0.020
     } else if st.oral_role.female_gives_oral() || st.contact_mode == ContactMode::Oral {
         0.012
-    } else if matches!(st.contact_mode, ContactMode::Foreplay | ContactMode::None) {
+    } else if st.actors[2].is_none() && matches!(st.contact_mode, ContactMode::Foreplay | ContactMode::None) {
         0.040
     } else {
         0.032
@@ -7279,6 +7325,12 @@ unsafe fn apply_arm_torso_clearance(skel: usize, idx: usize, st: &DriverState, p
     }
 }
 
+#[inline]
+fn active_slot(skel: usize) -> Option<usize> {
+    if skel == 0 { return None; }
+    ACTOR_SKEL.iter().position(|s| s.load(Ordering::Acquire) == skel)
+}
+
 /// Detour of `crSkeleton::PoseAndUpdateFused(crSkeleton*, crFrameData*, u16*)` (`0x144DA5740`).
 /// This is the actual per-frame ped animation worker path (`0x142BB4390` & `0x1448AB3F0`).
 /// Lets RAGE populate all 560/596+ bones (preserving facial `FB_*`, hair, and `bodygenitalsgen_mr1`
@@ -7300,10 +7352,7 @@ pub extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usi
     }
 
     if ACTIVE.load(Ordering::Acquire) {
-        let a0 = ACTOR_SKEL[0].load(Ordering::Relaxed);
-        let a1 = ACTOR_SKEL[1].load(Ordering::Relaxed);
-        if skel == a0 || skel == a1 {
-            let idx = usize::from(skel == a1);
+        if let Some(idx) = active_slot(skel) {
             POSE_HITS[idx].fetch_add(1, Ordering::Relaxed);
             if let Ok(st) = DRIVER.lock() {
                 if let Some(actor) = st.actors[idx].as_ref().filter(|a| a.skel == skel) {
@@ -7319,10 +7368,7 @@ pub extern "system" fn hook_pose_update(skel: usize, frame_data: usize, map: usi
 /// Detour of `crSkeleton::Update(crSkeleton*)` (`0x144DA4DB0`).
 pub extern "C" fn hook_skel_update(skel: usize) {
     if ACTIVE.load(Ordering::Acquire) {
-        let a0 = ACTOR_SKEL[0].load(Ordering::Relaxed);
-        let a1 = ACTOR_SKEL[1].load(Ordering::Relaxed);
-        if skel == a0 || skel == a1 {
-            let idx = usize::from(skel == a1);
+        if let Some(idx) = active_slot(skel) {
             UPDATE_HITS[idx].fetch_add(1, Ordering::Relaxed);
             if let Ok(st) = DRIVER.lock() {
                 unsafe { apply_pose_to_skeleton(skel, &st, idx, false) };
@@ -7426,16 +7472,7 @@ pub extern "system" fn hook_update_groom_bbox(
         return;
     }
 
-    let a0 = ACTOR_SKEL[0].load(Ordering::Relaxed);
-    let a1 = ACTOR_SKEL[1].load(Ordering::Relaxed);
-    let mut actor_idx: Option<usize> = if skel == a0 && a0 != 0 {
-        Some(0)
-    } else if skel == a1 && a1 != 0 {
-        Some(1)
-    } else {
-        None
-    };
-
+    let mut actor_idx = active_slot(skel);
     let mut skel_mismatch = false;
     if actor_idx.is_none() {
         let skel_parent = unsafe { rd::<usize>(skel + 0x08) }.unwrap_or(0);
@@ -7444,7 +7481,7 @@ pub extern "system" fn hook_update_groom_bbox(
         } else {
             None
         };
-        for i in 0..2 {
+        for i in 0..MAX_ACTORS {
             let ped = ACTOR_PED[i].load(Ordering::Relaxed);
             let askel = ACTOR_SKEL[i].load(Ordering::Relaxed);
             let askel_parent = if is_valid_ptr(askel) { unsafe { rd::<usize>(askel + 0x08) }.unwrap_or(0) } else { 0 };
@@ -7695,9 +7732,7 @@ fn secmo_active_actor_comp(ctx: usize) -> Option<usize> {
     if ent == 0 {
         return None;
     }
-    let p0 = ACTOR_PED[0].load(Ordering::Relaxed);
-    let p1 = ACTOR_PED[1].load(Ordering::Relaxed);
-    if (p0 != 0 && ent == p0) || (p1 != 0 && ent == p1) {
+    if ACTOR_PED.iter().any(|p| p.load(Ordering::Acquire) == ent) {
         Some(comp)
     } else {
         None
@@ -7776,12 +7811,19 @@ mod tests {
         let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let library=load_pack_dir(&here.join("climax")).unwrap();
         let mut seen=0;
+        let mut retained=0;
         for entry in std::fs::read_dir(here.join("packs")).unwrap().flatten() {
             if !entry.path().join("pack.json").is_file(){continue}
             let pack=load_pack_dir(&entry.path()).unwrap();
             if pack.anchor_type.starts_with("car_"){continue}
             for stage in &pack.stages {
                 let id=format!("{}__{}",pack.id,stage.id);
+                if !stage.uses_paired_finish() {
+                    assert!(stage.baked_alignment && stage.clip.looping, "invalid retained loop {id}");
+                    assert!(!library.stages.iter().any(|s| s.id == id), "unused finish {id}");
+                    retained += 1;
+                    continue;
+                }
                 let shot=&library.stages.iter().find(|st|st.id==id).unwrap_or_else(||panic!("missing {id}")).clip;
                 assert!(!shot.looping && shot.actors.len()==2);
                 let last=shot.frame_count as usize-1;
@@ -7802,6 +7844,7 @@ mod tests {
             }
         }
         assert_eq!(seen,126);
+        assert_eq!(retained,20);
     }
 
     #[test]

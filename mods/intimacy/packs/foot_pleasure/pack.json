@@ -1,0 +1,47 @@
+{
+  "id": "foot_pleasure",
+  "name": "Foot Play",
+  "version": 1,
+  "anchor_type": "bed",
+  "stages": [
+    {
+      "id": "01_reclined",
+      "label": "Reclined",
+      "file": "01_reclined.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "_FJ-DragoLayingFootjob_S2"
+    },
+    {
+      "id": "02_holding_feet",
+      "label": "Holding Feet",
+      "file": "02_holding_feet.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "_FJ-DragoHoldingFeet_S2"
+    },
+    {
+      "id": "03_lying_together",
+      "label": "Lying Together",
+      "file": "03_lying_together.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "BillyyExt_B_B_FJ_3"
+    }
+  ]
+}

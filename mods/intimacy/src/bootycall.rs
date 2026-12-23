@@ -396,7 +396,7 @@ pub(crate) fn is_on_player_side_of_door(door_pos: Vec3, stand: Vec3, player_pos:
 
 /// Finds a guaranteed open same-interior floor spot `2.5..5.5m` from `ppos` with unobstructed
 /// chest-height line-of-sight (`probe_world_ray`), used for interior stuck-spawn auto-rescue.
-fn resolve_open_same_room_spot(ppos: Vec3, player_int: i32) -> Option<Vec3> {
+fn resolve_open_same_room_spot(ppos: Vec3, player_int: i32, occupied: &[Vec3]) -> Option<Vec3> {
     if player_int <= 0 {
         return None;
     }
@@ -420,6 +420,7 @@ fn resolve_open_same_room_spot(ppos: Vec3, player_int: i32) -> Option<Vec3> {
             if crate::rva::probe_world_ray(p_chest, s_chest, crate::rva::WORLD_PROBE_FLAGS_MAP).is_some() {
                 continue;
             }
+            if occupied.iter().any(|p| p.dist(stand) < 0.85) { continue; }
             let dist = stand.dist_2d(ppos);
             if dist >= 2.2 && best.map_or(true, |(bd, _)| dist > bd) {
                 best = Some((dist, stand));
@@ -776,6 +777,8 @@ struct PendingClientCashVerify {
 }
 
 struct BootycallState {
+    focused: bool,
+    look_response: Option<crate::undress::GuestLook>,
     phase: Phase,
     owner_protagonist: ActiveProtagonist,
     active_spec: CompanionSpec,
@@ -827,6 +830,8 @@ struct BootycallState {
 impl BootycallState {
     const fn new() -> Self {
         Self {
+            focused: true,
+            look_response: None,
             phase: Phase::Idle,
             owner_protagonist: ActiveProtagonist::Jason,
             active_spec: CompanionSpec::mandy(),
@@ -892,7 +897,74 @@ fn is_companion_fleeing_away(
     (fleeing, away_comp)
 }
 
-static STATE: Mutex<BootycallState> = Mutex::new(BootycallState::new());
+// Each accepted guest owns the complete original streaming, follow, billing and
+// dismissal lifecycle. Only the focused guest may write shared prompts and GPS.
+struct Guests {
+    current: BootycallState,
+    others: Vec<BootycallState>,
+}
+
+impl std::ops::Deref for Guests {
+    type Target = BootycallState;
+    fn deref(&self) -> &Self::Target { &self.current }
+}
+impl std::ops::DerefMut for Guests {
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.current }
+}
+
+impl BootycallState {
+    fn has_tasks(&self) -> bool {
+        !matches!(self.phase, Phase::Idle) || self.pending_start || self.pending_adopt.is_some()
+            || self.pending_cash_verify.is_some() || self.pending_client_cash_verify.is_some()
+            || !self.pending_client_credits.is_empty()
+    }
+
+    fn matches_invite(&self, spec: CompanionSpec) -> bool {
+        let guest = if self.pending_start { self.pending_spec }
+            else if !matches!(self.phase, Phase::Idle) { Some(self.active_spec) }
+            else { None };
+        guest.is_some_and(|g| g.model_key == spec.model_key &&
+            (g.outfit_id == spec.outfit_id || matches!(g.model_key, JASON_MODEL_KEY | LUCIA_MODEL_KEY | MANDY_MODEL_KEY)))
+    }
+}
+
+impl Guests {
+    const fn new() -> Self {
+        Self { current: BootycallState::new(), others: Vec::new() }
+    }
+
+    fn accept(&mut self, spec: CompanionSpec) -> bool {
+        if self.matches_invite(spec) || self.others.iter().any(|g| g.matches_invite(spec)) {
+            return false;
+        }
+        if self.has_tasks() {
+            let mut previous = std::mem::replace(&mut self.current, BootycallState::new());
+            previous.focused = false;
+            self.others.push(previous);
+        }
+        self.current.pending_spec = Some(spec);
+        self.current.pending_start = true;
+        true
+    }
+
+    fn promote(&mut self) {
+        self.others.retain(BootycallState::has_tasks);
+        if !matches!(self.phase, Phase::Idle | Phase::Dismissing { .. }) || self.pending_start {
+            return;
+        }
+        if let Some(i) = self.others.iter().rposition(|g| !matches!(g.phase, Phase::Idle | Phase::Dismissing { .. }) || g.pending_start) {
+            let mut next = self.others.remove(i);
+            next.focused = true;
+            let mut previous = std::mem::replace(&mut self.current, next);
+            if previous.has_tasks() {
+                previous.focused = false;
+                self.others.push(previous);
+            }
+        }
+    }
+}
+
+static STATE: Mutex<Guests> = Mutex::new(Guests::new());
 static HAS_SCRIPT_WORK: AtomicBool = AtomicBool::new(false);
 static SAFEHOUSE_INTERACTIONS: AtomicBool = AtomicBool::new(true);
 static PARTNER_PROMPTS: AtomicBool = AtomicBool::new(true);
@@ -995,6 +1067,10 @@ pub fn has_script_work() -> bool {
 }
 
 #[inline]
+pub fn in_companion_scene() -> bool {
+    IN_BOOTYCALL_SCENE.load(Ordering::Acquire)
+}
+
 pub fn is_dismiss_all_pending() -> bool {
     DISMISS_ALL_PENDING.load(Ordering::Acquire)
 }
@@ -1002,6 +1078,7 @@ pub fn is_dismiss_all_pending() -> bool {
 /// Queues a full script-thread sweep that dismisses the active companion AND removes every
 /// non-story NPC follower from the player's `CPedGroup` (exposed in Mod Settings -> Intimacy).
 pub fn request_dismiss_all_followers() {
+    crate::phone::clear_accepted_invites();
     crate::flirt::request_abort("dismiss all followers");
     DISMISS_ALL_PENDING.store(true, Ordering::Release);
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
@@ -1016,7 +1093,8 @@ pub fn is_dismissing_ped(ped: usize, handle: u32) -> bool {
     STATE
         .try_lock()
         .ok()
-        .is_some_and(|st| matches!(st.phase, Phase::Dismissing { mandy, mandy_handle, .. } if mandy == ped && mandy_handle == handle))
+        .is_some_and(|st| std::iter::once(&st.current).chain(&st.others).any(|g|
+            matches!(g.phase, Phase::Dismissing { mandy, mandy_handle, .. } if mandy == ped && mandy_handle == handle)))
 }
 
 #[inline]
@@ -1155,6 +1233,11 @@ pub fn active_mandy_ped() -> Option<usize> {
     active_companion_ped()
 }
 
+pub fn is_female_guest(ped: usize) -> bool {
+    STATE.lock().is_ok_and(|st| !st.active_spec.is_male() &&
+        st.phase.tracked_mandy().is_some_and(|(p, h)| p == ped && is_tracked_companion(p, h, st.active_spec.model_key)))
+}
+
 /// Returns the currently live world partner protagonist ped (`Lucia` when playing Jason,
 /// `Jason` when playing Lucia) if standing nearby or sharing a vehicle in free-roam (`Phase::Idle`).
 pub fn live_partner_protag_ped() -> Option<usize> {
@@ -1203,11 +1286,15 @@ pub fn active_companion_name() -> &'static str {
 /// Queues summoning any companion (`CompanionSpec::mandy()` or a Fappages stripper).
 pub fn request_start_companion(spec: CompanionSpec) {
     if let Ok(mut st) = STATE.lock() {
-        st.pending_spec = Some(spec);
-        st.pending_start = true;
-        st.pending_adopt = None;
-        st.pending_abort = false;
-        st.pending_dismiss = false;
+        if !st.accept(spec) {
+            tracing::info!("intimacy: already invited '{}'", spec.display_name);
+            return;
+        }
+        ACTIVE_MANDY_PED.store(0, Ordering::Release);
+        ACTIVE_MANDY_HANDLE.store(0, Ordering::Release);
+        ACTIVE_PAYING_CLIENT.store(false, Ordering::Release);
+        clear_partner_visibility();
+        crate::furniture::clear_active_target();
         HAS_SCRIPT_WORK.store(true, Ordering::Release);
         tracing::info!(
             "intimacy/bootycall: queued companion '{}' (model={:#018x}, pickup={})",
@@ -1226,8 +1313,7 @@ pub fn request_adopt_live_companion(ped: usize, display_name: &'static str, is_c
         return;
     }
     if let Ok(mut st) = STATE.lock() {
-        st.pending_start = false;
-        st.pending_spec = None;
+        if st.has_tasks() || !st.others.is_empty() { return; }
         st.pending_adopt = Some((ped, display_name, is_club));
         st.pending_abort = false;
         st.pending_dismiss = false;
@@ -1238,8 +1324,156 @@ pub fn request_adopt_live_companion(ped: usize, display_name: &'static str, is_c
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuestId {
+    pub ped: usize,
+    handle: u32,
+    key: u64,
+    pub male: bool,
+    pub name: &'static str,
+}
+
+impl GuestId {
+    pub(crate) fn matches_dialog(self, ped: usize, target: crate::choice::Target) -> bool {
+        self.ped == ped && target.matches(self.handle, false)
+    }
+
+    pub fn live(self) -> bool {
+        is_tracked_companion(self.ped, self.handle, self.key) && !is_ped_dead_or_dying(self.ped)
+    }
+
+    fn ready(st: &BootycallState, player: Vec3) -> Option<Self> {
+        let Phase::Following { mandy, mandy_handle, .. } = st.phase else { return None };
+        let g = Self {
+            ped: mandy, handle: mandy_handle, key: st.active_spec.model_key,
+            male: st.active_spec.is_male(), name: st.active_spec.display_name,
+        };
+        if st.pending_dismiss || st.pending_abort || st.pending_exit_scene || !g.live()
+            || ped_current_vehicle(mandy).is_some() || entity_world_pos(mandy)?.dist(player) > CRIB_PROMPT_DIST_M {
+            return None;
+        }
+        Some(g)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneGuests {
+    pub first: GuestId,
+    pub second: GuestId,
+    pub anchor: &'static str,
+    pub player: usize,
+    handle: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuestStart {
+    Bed,
+    SpendTime,
+    Quick { keep_outfit: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuestAction {
+    Cancel,
+    PairMenu,
+    Start { trio: bool, keep_outfit: bool },
+}
+
+impl GuestStart {
+    pub fn action(self, choice: crate::native_ui::KitchenChoice) -> GuestAction {
+        use crate::native_ui::KitchenChoice;
+        // The native feed reports confirm, option and back using the original
+        // two outfit buttons. Only the Invited Guests modal maps them this way.
+        match (self, choice) {
+            (_, KitchenChoice::Decline) => GuestAction::Cancel,
+            (Self::Quick { keep_outfit }, KitchenChoice::Bikini) =>
+                GuestAction::Start { trio: false, keep_outfit },
+            (_, KitchenChoice::Bikini) => GuestAction::PairMenu,
+            (_, KitchenChoice::Nude) => GuestAction::Start {
+                trio: true, keep_outfit: matches!(self, Self::Quick { keep_outfit: true }),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GuestSelection {
+    pub guests: SceneGuests,
+    pub start: GuestStart,
+}
+
+static GUEST_CHOICE: Mutex<Option<GuestSelection>> = Mutex::new(None);
+
+fn trio_anchor(female_player: bool, first_male: bool, second_male: bool) -> Option<&'static str> {
+    match (female_player, first_male, second_male) {
+        (false, false, false) => Some("trio_mff"),
+        (true, true, true) => Some("trio_mmf"),
+        (true, false, false) => Some("trio_fff"),
+        _ => None,
+    }
+}
+
+impl SceneGuests {
+    pub fn live(self) -> bool {
+        local_player_ped() == Some(self.player) && entity_handle(self.player) == Some(self.handle)
+            && !is_ped_dead_or_dying(self.player) && !is_on_mission()
+            && self.first.live() && self.second.live()
+    }
+    pub fn pair_ready(self) -> bool {
+        if local_player_ped() != Some(self.player) || entity_handle(self.player) != Some(self.handle)
+            || is_ped_dead_or_dying(self.player) || is_on_mission() || is_dismiss_all_pending()
+            || ped_current_vehicle(self.player).is_some() {
+            return false;
+        }
+        let Some(pos) = entity_world_pos(self.player) else { return false };
+        STATE.lock().is_ok_and(|st| GuestId::ready(&st, pos) == Some(self.first))
+    }
+
+    pub fn current() -> Option<Self> {
+        let player = local_player_ped()?;
+        if !is_ped_live(player) || is_on_mission() || is_ped_dead_or_dying(player)
+            || ped_current_vehicle(player).is_some() || is_dismiss_all_pending() {
+            return None;
+        }
+        let pos = entity_world_pos(player)?;
+        let female = active_protagonist()? == ActiveProtagonist::Lucia;
+        let st = STATE.lock().ok()?;
+        Self::from_followers(player, pos, female, &st.current, &st.others)
+    }
+
+    // The script pump already owns STATE. Use the same selection rules there
+    // and at confirmation without taking the roster lock recursively.
+    fn from_followers(
+        player: usize, pos: Vec3, female: bool, focused: &BootycallState, others: &[BootycallState],
+    ) -> Option<Self> {
+        let first = GuestId::ready(focused, pos)?;
+        others.iter().rev().find_map(|guest| {
+            let second = GuestId::ready(guest, pos)?;
+            let anchor = trio_anchor(female, first.male, second.male)?;
+            if first.ped == second.ped || first.handle == second.handle { return None; }
+            Some(Self { first, second, anchor, player, handle: entity_handle(player)? })
+        })
+    }
+}
+
+pub fn open_guest_selection(start: GuestStart) -> bool {
+    let Some(guests) = SceneGuests::current() else { return false };
+    // Two ready guests own this input. Never run the one-guest shortcut if
+    // the chooser is busy. Missing packs are reported on Trio confirmation.
+    let Ok(mut slot) = GUEST_CHOICE.lock() else { return true };
+    if !crate::native_ui::open_guest_choice(guests.first.name, guests.second.name) { return true; }
+    if start != GuestStart::Bed { crate::furniture::clear_pending_scene(); }
+    *slot = Some(GuestSelection { guests, start });
+    true
+}
+
+pub fn take_guest_selection() -> Option<GuestSelection> {
+    let chosen = GUEST_CHOICE.lock().ok()?.take()?;
+    (Some(chosen.guests) == SceneGuests::current()).then_some(chosen)
+}
+
 /// Called from `lib.rs::start_scene` when launching a crib hangout scene with the active companion.
-pub fn on_scene_started() {
+pub fn on_scene_started(trio: Option<SceneGuests>) {
     IN_BOOTYCALL_SCENE.store(true, Ordering::Release);
     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
     DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
@@ -1247,6 +1481,13 @@ pub fn on_scene_started() {
     crate::furniture::clear_active_target();
     if let Ok(mut st) = STATE.lock() {
         st.pending_enter_scene = true;
+        if let Some(selection) = trio {
+            for guest in &mut st.others {
+                if guest.phase.tracked_mandy() == Some((selection.second.ped, selection.second.handle)) {
+                    guest.pending_enter_scene = true;
+                }
+            }
+        }
     }
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
@@ -1257,44 +1498,13 @@ pub fn on_scene_stopped(completed_normally: bool) {
         return;
     }
     let is_mandy = if let Ok(mut st) = STATE.lock() {
-        st.pending_exit_scene = true;
-        let upsell_pending = st.client_upsell_scene_pending;
-        st.client_upsell_scene_pending = false;
-        if completed_normally && st.active_spec.is_paying_client {
-            let (amt, mark_base, mark_upsell) = compute_paying_client_visf_payout(
-                st.active_spec.rate_usd,
-                st.client_paid_base,
-                st.client_paid_upsell,
-                upsell_pending,
-            );
-            if amt > 0 {
-                if mark_base {
-                    st.client_paid_base = true;
-                }
-                if mark_upsell {
-                    st.client_paid_upsell = true;
-                }
-                let title = if upsell_pending || (!mark_base && mark_upsell) {
-                    "VIP UPSELL PAYOUT"
-                } else {
-                    "CLIENT PAYOUT"
-                };
-                let client_name = st.active_spec.display_name;
-                st.pending_client_credits.push(PendingClientCredit {
-                    amount_usd: amt,
-                    toast_title: title,
-                    client_name,
-                    is_tip: false,
-                });
-                tracing::info!(
-                    "intimacy/bootycall: paying client '{}' completed VISF scene -> crediting +${amt} (title='{title}', paid_base={}, paid_upsell={})",
-                    st.active_spec.display_name,
-                    st.client_paid_base,
-                    st.client_paid_upsell
-                );
+        let mut mandy = finish_guest(&mut st.current, completed_normally);
+        for guest in &mut st.others {
+            if guest.pending_enter_scene || matches!(guest.phase, Phase::InScene { .. }) {
+                mandy |= finish_guest(guest, completed_normally);
             }
         }
-        st.active_spec.is_mandy_bootycall
+        mandy
     } else {
         true
     };
@@ -1309,7 +1519,49 @@ pub fn on_scene_stopped(completed_normally: bool) {
 }
 
 /// Called when the user disables the Intimacy mod or Mandy Bootycall toggle.
+fn finish_guest(st: &mut BootycallState, completed_normally: bool) -> bool {
+    st.pending_exit_scene = true;
+    let upsell_pending = st.client_upsell_scene_pending;
+    st.client_upsell_scene_pending = false;
+    if completed_normally && st.active_spec.is_paying_client {
+        let (amt, mark_base, mark_upsell) = compute_paying_client_visf_payout(
+            st.active_spec.rate_usd,
+            st.client_paid_base,
+            st.client_paid_upsell,
+            upsell_pending,
+        );
+        if amt > 0 {
+            if mark_base {
+                st.client_paid_base = true;
+            }
+            if mark_upsell {
+                st.client_paid_upsell = true;
+            }
+            let title = if upsell_pending || (!mark_base && mark_upsell) {
+                "VIP UPSELL PAYOUT"
+            } else {
+                "CLIENT PAYOUT"
+            };
+            let client_name = st.active_spec.display_name;
+            st.pending_client_credits.push(PendingClientCredit {
+                amount_usd: amt,
+                toast_title: title,
+                client_name,
+                is_tip: false,
+            });
+            tracing::info!(
+                "intimacy/bootycall: paying client '{}' completed VISF scene -> crediting +${amt} (title='{title}', paid_base={}, paid_upsell={})",
+                st.active_spec.display_name,
+                st.client_paid_base,
+                st.client_paid_upsell
+            );
+        }
+    }
+    st.active_spec.is_mandy_bootycall
+}
+
 pub fn request_abort() {
+    crate::phone::clear_accepted_invites();
     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
     DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
@@ -1317,7 +1569,7 @@ pub fn request_abort() {
     crate::furniture::clear_pending_scene();
     IN_BOOTYCALL_SCENE.store(false, Ordering::Release);
     if let Ok(mut st) = STATE.lock() {
-        if !matches!(st.phase, Phase::Idle) || st.pending_start {
+        if st.has_tasks() || !st.others.is_empty() {
             st.pending_start = false;
             st.pending_abort = true;
             HAS_SCRIPT_WORK.store(true, Ordering::Release);
@@ -1345,8 +1597,14 @@ pub fn tick_frame(
     }
 
     // 1. Consume completed WhatUp! bootycall invite from `phone.rs` (Mandy, Lucia, Story Males, Fappages, Pester)
-    if let Some(spec) = crate::phone::take_companion_invite_accepted() {
-        request_start_companion(spec);
+    if !crate::is_scene_active() && !crate::native_ui::is_modal_open()
+        && !crate::native_ui::has_unconsumed_choice()
+        && !crate::strip_club::is_lap_dancing_fast() && !crate::escort::is_active_dance_or_solicit_fast()
+        && !is_dismiss_all_pending()
+    {
+        if let Some(spec) = crate::phone::take_companion_invite_accepted() {
+            request_start_companion(spec);
+        }
     }
 
     // 1a. Consume native 3-choice Apartment Couch/Chair modal for Lucia's paying incall clients!
@@ -1534,6 +1792,11 @@ pub fn tick_frame(
                 let Some(identity) = active_scene_partner_ped().and_then(choice_identity) else { return; };
                 let name = identity.name;
                 crate::furniture::arm_pending_scene(target);
+                if target.kind == crate::furniture_catalog::FurnitureKind::Bed
+                    && open_guest_selection(GuestStart::Bed)
+                {
+                    return;
+                }
                 crate::native_ui::open_companion_crib_choice_modal(identity);
                 tracing::info!(
                     "intimacy/bootycall: player selected 'Use {} with {name}' (anchor_type='{}', key={:#018x}, anchor=({:.2},{:.2},{:.2}), yaw={:.2}) -> opening native modal",
@@ -1556,20 +1819,10 @@ pub fn tick_frame(
             CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
             DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
             crate::furniture::clear_pending_scene();
-            if ACTIVE_PAYING_CLIENT.load(Ordering::Acquire) && ACTIVE_MANDY_PED.load(Ordering::Acquire) != 0 {
-                if let Ok(st) = STATE.lock() {
-                    if st.active_spec.is_paying_client {
-                        let name = st.active_spec.display_name;
-                        let rate = st.active_spec.rate_usd;
-                        let paid_base = st.client_paid_base;
-                        drop(st);
-                        crate::native_ui::open_incall_standing_modal(name, rate, paid_base, 250);
-                        tracing::info!(
-                            "intimacy/bootycall: player selected 'Spend Time With {name}' (paying client) -> opening Incall Standing Show modal"
-                        );
-                        return;
-                    }
-                }
+            if open_guest_selection(GuestStart::SpendTime) { return; }
+            if let Some((_, name, rate, _, paid)) = active_paying_client() {
+                crate::native_ui::open_incall_standing_modal(name, rate, paid, 250);
+                return;
             }
             let Some(identity) = active_scene_partner_ped().and_then(choice_identity) else { return; };
             let name = identity.name;
@@ -1610,11 +1863,11 @@ pub fn tick_frame(
 // Script-Thread Pump (Runs Exclusively Inside `undress::hook_unlock` Under `RVA_NATIVES_LOCK`)
 // ============================================================================
 
-unsafe fn create_companion_pickup_blip_locked(pos: Vec3, display_name: &str) -> i32 {
+unsafe fn create_companion_pickup_blip_locked(pos: Vec3, display_name: &str, focused: bool) -> i32 {
     let blip_id = unsafe {
         create_native_blip_at_coords_locked(pos, BLIP_STYLE_OBJECTIVE, BLIP_SPRITE_PARTNER, display_name)
     };
-    if blip_id != 0 {
+    if focused && blip_id != 0 {
         unsafe {
             add_native_blip_modifier_locked(blip_id, BLIP_MODIFIER_GPS_WAYPOINT);
             set_native_gps_blip_locked(blip_id);
@@ -1769,26 +2022,30 @@ unsafe fn leave_player_group_locked(
 unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason: &str) {
     let model_key = st.active_spec.model_key;
     let effective_destroy = destroy_ped && !st.adopted_world_ped;
-    crate::undress::set_protected_companion_ped(0);
-    let prev_ped = ACTIVE_MANDY_PED.swap(0, Ordering::AcqRel);
-    if prev_ped != 0 {
-        crate::undress::clear_ped_nude_profile(prev_ped);
+    if let Some((ped, handle)) = st.phase.tracked_mandy() {
+        if is_ped_live(ped) && entity_handle(ped) == Some(handle) {
+            crate::undress::clear_ped_nude_profile(ped);
+        }
     }
-    crate::prompt::hide_all();
-    CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
-    DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
-    FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
-    crate::furniture::clear_active_target();
-    crate::furniture::clear_pending_scene();
-    IN_BOOTYCALL_SCENE.store(false, Ordering::Release);
-    ACTIVE_MANDY_HANDLE.store(0, Ordering::Release);
-    ACTIVE_PAYING_CLIENT.store(false, Ordering::Release);
+    if st.focused {
+        crate::undress::set_protected_companion_ped(0);
+        ACTIVE_MANDY_PED.store(0, Ordering::Release);
+        crate::prompt::hide_all();
+        CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+        DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
+        FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
+        crate::furniture::clear_active_target();
+        crate::furniture::clear_pending_scene();
+        IN_BOOTYCALL_SCENE.store(false, Ordering::Release);
+        ACTIVE_MANDY_HANDLE.store(0, Ordering::Release);
+        ACTIVE_PAYING_CLIENT.store(false, Ordering::Release);
 
-    unsafe {
-        clear_native_blip_route_locked();
-        set_native_gps_blip_locked(0);
+        unsafe {
+            clear_native_blip_route_locked();
+            set_native_gps_blip_locked(0);
+        }
+
     }
-
     match st.phase {
         Phase::PickupWait { mandy, mandy_handle, blip_id, .. } => {
             if blip_id != 0 {
@@ -1876,6 +2133,7 @@ unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason:
         unsafe { req.release_locked() };
     }
     st.model_req = None;
+    st.look_response = None;
     st.apt_exit_door = None;
     st.interior_spawn_guard = None;
     st.floor_mismatch_since_ms = 0;
@@ -1909,24 +2167,28 @@ unsafe fn cleanup_all_locked(st: &mut BootycallState, destroy_ped: bool, reason:
 /// native blip, task, or ped-destroy calls on a half-torn-down world (while still unlinking any
 /// active `CModelRequest` from `CStreaming` before dropping the pinned `Box`).
 unsafe fn reset_state_for_world_teardown_locked(st: &mut BootycallState, reason: &str) {
-    crate::undress::set_protected_companion_ped(0);
-    let prev_ped = ACTIVE_MANDY_PED.swap(0, Ordering::AcqRel);
-    if prev_ped != 0 {
-        crate::undress::clear_ped_nude_profile(prev_ped);
+    // A world reload invalidates entity pointers. Only forget the local mapping.
+    if let Some((ped, _)) = st.phase.tracked_mandy() {
+        crate::undress::clear_ped_nude_profile(ped);
     }
-    crate::prompt::hide_all();
-    CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
-    DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
-    FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
-    crate::furniture::clear_active_target();
-    crate::furniture::clear_pending_scene();
-    IN_BOOTYCALL_SCENE.store(false, Ordering::Release);
-    ACTIVE_MANDY_HANDLE.store(0, Ordering::Release);
-    ACTIVE_PAYING_CLIENT.store(false, Ordering::Release);
+    if st.focused {
+        crate::undress::set_protected_companion_ped(0);
+        ACTIVE_MANDY_PED.store(0, Ordering::Release);
+        crate::prompt::hide_all();
+        CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
+        DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
+        FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
+        crate::furniture::clear_active_target();
+        crate::furniture::clear_pending_scene();
+        IN_BOOTYCALL_SCENE.store(false, Ordering::Release);
+        ACTIVE_MANDY_HANDLE.store(0, Ordering::Release);
+        ACTIVE_PAYING_CLIENT.store(false, Ordering::Release);
+    }
     if let Some(ref mut req) = st.model_req {
         unsafe { req.release_locked() };
     }
     st.model_req = None;
+    st.look_response = None;
     st.apt_exit_door = None;
     st.interior_spawn_guard = None;
     st.floor_mismatch_since_ms = 0;
@@ -1951,8 +2213,10 @@ unsafe fn reset_state_for_world_teardown_locked(st: &mut BootycallState, reason:
     st.pending_rejoin_after_apt_activity = false;
     st.pending_cash_verify = None;
     st.recruited_history.clear();
-    DISMISS_ALL_PENDING.store(false, Ordering::Release);
-    HAS_SCRIPT_WORK.store(false, Ordering::Release);
+    if st.focused {
+        DISMISS_ALL_PENDING.store(false, Ordering::Release);
+        HAS_SCRIPT_WORK.store(false, Ordering::Release);
+    }
     tracing::info!("intimacy/bootycall: world teardown reset -> Idle ({reason})");
 }
 
@@ -1978,6 +2242,63 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     }
     LAST_PUMP_MS.store(now_ms, Ordering::Relaxed);
 
+    // Both older and newer guests may finish streaming first.
+    let mut occupied: Vec<Vec3> = st.others.iter().chain(std::iter::once(&st.current))
+        .filter_map(|g| {
+            let (ped, handle) = g.phase.tracked_mandy()?;
+            if !is_tracked_companion(ped, handle, g.active_spec.model_key) { return None; }
+            entity_world_pos(ped)
+        }).collect();
+    let mut dismissed = Vec::new();
+    let abort = st.pending_abort || !crate::is_enabled() || !crate::phone::is_bootycall_enabled();
+    // The frame tick stops the scene first. Wait for the native unlock.
+    if is_dismiss_all_pending() && !abort && (in_companion_scene() || crate::undress::has_pending_entity_cmds()) {
+        return;
+    }
+    let dismiss = DISMISS_ALL_PENDING.swap(false, Ordering::AcqRel);
+    let Guests { current, others } = &mut *st;
+    for guest in others.iter_mut() {
+        if dismiss && !abort {
+            if let Some((ped, handle)) = guest.phase.tracked_mandy() {
+                if is_tracked_companion(ped, handle, guest.active_spec.model_key) {
+                    dismissed.push(ped);
+                }
+            }
+            unsafe { cleanup_all_locked(guest, true, "dismiss all followers") };
+        } else {
+            guest.pending_abort |= abort;
+            unsafe { pump_guest_locked(guest, now_ms, None, &occupied, &[]) };
+            if let Some((ped, handle)) = guest.phase.tracked_mandy() {
+                if is_tracked_companion(ped, handle, guest.active_spec.model_key) {
+                    if let Some(pos) = entity_world_pos(ped) {
+                        occupied.push(pos);
+                    }
+                }
+            }
+        }
+    }
+    unsafe { pump_guest_locked(current, now_ms, dismiss.then_some(dismissed), &occupied, others) };
+    st.promote();
+    if let Some((ped, handle)) = st.phase.tracked_mandy() {
+        if !matches!(st.phase, Phase::Dismissing { .. }) && is_tracked_companion(ped, handle, st.active_spec.model_key) {
+            ACTIVE_MODEL_KEY.store(st.active_spec.model_key, Ordering::Release);
+            ACTIVE_MANDY_HANDLE.store(handle, Ordering::Release);
+            ACTIVE_PAYING_CLIENT.store(st.active_spec.is_paying_client, Ordering::Release);
+            ACTIVE_MANDY_PED.store(ped, Ordering::Release);
+            if st.adopted_world_ped {
+                crate::undress::set_protected_companion_ped(ped);
+            }
+        }
+    }
+    if st.has_tasks() || !st.others.is_empty() {
+        HAS_SCRIPT_WORK.store(true, Ordering::Release);
+    }
+}
+
+unsafe fn pump_guest_locked(
+    mut st: &mut BootycallState, now_ms: u64, dismissed: Option<Vec<usize>>,
+    occupied: &[Vec3], other_guests: &[BootycallState],
+) {
     // 0. Handle explicit abort or mod-disabled shutdown first.
     if st.pending_abort || !crate::is_enabled() || !crate::phone::is_bootycall_enabled() {
         st.pending_cash_verify = None;
@@ -2087,8 +2408,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     // 0c. Handle "Dismiss All Followers" from Pause Menu -> Mod Settings -> Intimacy.
     // Works even from `Phase::Idle` and sweeps EVERY non-story follower in the player's `CPedGroup`
     // plus any previously recruited companion ped still alive in `CPedPool`.
-    if DISMISS_ALL_PENDING.swap(false, Ordering::AcqRel) {
-        let mut dismissed_peds: Vec<usize> = Vec::new();
+    if let Some(mut dismissed_peds) = dismissed {
         if let Some((tracked_ped, tracked_h)) = st.phase.tracked_mandy() {
             if tracked_ped != 0 && is_ped_live(tracked_ped) && entity_handle(tracked_ped) == Some(tracked_h) {
                 dismissed_peds.push(tracked_ped);
@@ -2220,9 +2540,6 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         st.flee_sample_ms = 0;
         st.flee_sample_dist = 0.0;
         st.last_flee_recover_ms = 0;
-        ACTIVE_MODEL_KEY.store(model_key, Ordering::Release);
-        ACTIVE_MANDY_PED.store(ped, Ordering::Release);
-        ACTIVE_MANDY_HANDLE.store(mandy_handle, Ordering::Release);
 
         unsafe {
             crate::rva::clear_ped_tasks_real_locked(ped);
@@ -2234,7 +2551,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         let crib_blip_id = if !at_safe {
             let (home_lbl, home_pos) = nearest_safehouse_for_gps(ppos, protag);
             let cid = unsafe { create_native_blip_at_coords_locked(home_pos, BLIP_STYLE_OBJECTIVE, 0, home_lbl) };
-            if cid != 0 {
+            if st.focused && cid != 0 {
                 unsafe {
                     add_native_blip_modifier_locked(cid, BLIP_MODIFIER_GPS_WAYPOINT);
                     set_native_gps_blip_locked(cid);
@@ -2266,11 +2583,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         st.pending_start = false;
         st.adopted_world_ped = false;
         let next_spec = st.pending_spec.take().unwrap_or_else(CompanionSpec::mandy);
-        // Clean up any previous companion session first so we never leak blips or duplicate peds.
-        if !matches!(st.phase, Phase::Idle) {
-            unsafe { cleanup_all_locked(&mut st, true, "restarting for new invite") };
-            HAS_SCRIPT_WORK.store(true, Ordering::Release);
-        }
+        debug_assert!(matches!(st.phase, Phase::Idle));
         st.active_spec = next_spec;
         st.paid = false;
         st.client_paid_base = false;
@@ -2278,8 +2591,6 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         st.client_upsell_scene_pending = false;
         st.pending_incall_couch_target = None;
         st.pending_rejoin_after_apt_activity = false;
-        ACTIVE_MODEL_KEY.store(next_spec.model_key, Ordering::Release);
-        ACTIVE_PAYING_CLIENT.store(next_spec.is_paying_client, Ordering::Release);
 
         let Some(player) = local_player_ped() else {
             unsafe { cleanup_all_locked(&mut st, false, "no player ped on invite") };
@@ -2333,9 +2644,6 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 } else {
                     crate::undress::register_ped_nude_profile(ped, next_spec.nude_profile);
                 }
-                crate::undress::set_protected_companion_ped(ped);
-                ACTIVE_MANDY_PED.store(ped, Ordering::Release);
-                ACTIVE_MANDY_HANDLE.store(mandy_handle, Ordering::Release);
                 unsafe { crate::rva::clear_ped_tasks_real_locked(ped) };
                 let (group, rel_before) = unsafe { join_player_group_locked(player, ped, "protag_whatup_adopt") };
                 record_recruited_ped(&mut st.recruited_history, ped, rel_before);
@@ -2351,7 +2659,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 let crib_blip_id = if !at_safe {
                     let (home_lbl, home_pos) = nearest_safehouse_for_gps(ppos, protag);
                     let cid = unsafe { create_native_blip_at_coords_locked(home_pos, BLIP_STYLE_OBJECTIVE, 0, home_lbl) };
-                    if cid != 0 {
+                    if st.focused && cid != 0 {
                         unsafe {
                             add_native_blip_modifier_locked(cid, BLIP_MODIFIER_GPS_WAYPOINT);
                             set_native_gps_blip_locked(cid);
@@ -2388,7 +2696,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 || (next_spec.is_paying_client && mode == SpawnMode::PickupAtMandyHouse)
             {
                 let blip_id = unsafe {
-                    create_companion_pickup_blip_locked(next_spec.pickup_pos, next_spec.display_name)
+                    create_companion_pickup_blip_locked(next_spec.pickup_pos, next_spec.display_name, st.focused)
                 };
                 let toast_msg = if next_spec.is_paying_client {
                     let req = next_spec
@@ -2449,6 +2757,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
     // 2. Global runtime abort guards while active (except Idle).
     if matches!(st.phase, Phase::Idle) {
+        if !st.focused { return; }
         let live_partner = LIVE_PARTNER_PED.load(Ordering::Acquire);
         let partner_is_male = LIVE_PARTNER_IS_MALE.load(Ordering::Acquire);
         let mut keep_work = st.pending_cash_verify.is_some()
@@ -2597,8 +2906,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         if let Phase::Following { mandy, mandy_handle, blip_id, crib_blip_id, group, .. } = st.phase {
             if crib_blip_id != 0 {
                 unsafe {
-                    clear_native_blip_route_locked();
-                    set_native_gps_blip_locked(0);
+                    if st.focused {
+                        clear_native_blip_route_locked();
+                        set_native_gps_blip_locked(0);
+                    }
                     remove_native_blip_locked(crib_blip_id);
                 }
             }
@@ -2652,8 +2963,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             Phase::PickupWait { mandy, mandy_handle, blip_id, .. } => {
                 if blip_id != 0 {
                     unsafe {
-                        clear_native_blip_route_locked();
-                        set_native_gps_blip_locked(0);
+                        if st.focused {
+                            clear_native_blip_route_locked();
+                            set_native_gps_blip_locked(0);
+                        }
                         remove_native_blip_locked(blip_id);
                     }
                 }
@@ -2661,8 +2974,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
             Phase::Following { mandy, mandy_handle, blip_id, crib_blip_id, group, .. } => {
                 unsafe {
-                    clear_native_blip_route_locked();
-                    set_native_gps_blip_locked(0);
+                    if st.focused {
+                        clear_native_blip_route_locked();
+                        set_native_gps_blip_locked(0);
+                    }
                     if blip_id != 0 {
                         remove_native_blip_locked(blip_id);
                     }
@@ -2701,8 +3016,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 if is_in_any_safehouse_live(ppos) && ped_current_vehicle(player).is_none() {
                     if blip_id != 0 {
                         unsafe {
-                            clear_native_blip_route_locked();
-                            set_native_gps_blip_locked(0);
+                            if st.focused {
+                                clear_native_blip_route_locked();
+                                set_native_gps_blip_locked(0);
+                            }
                             remove_native_blip_locked(blip_id);
                         }
                     }
@@ -2779,9 +3096,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             // Resolve & pre-stream the companion's exact 12-byte look descriptor on the streaming-safe
             // main-thread window (`hook_every_frame_stream` calls `RVA_LOAD_LOOK(..., 0x22)` synchronously
             // on the main thread and returns the mutated/resolved 12-byte descriptor!).
-            // Wait until the main-thread `RVA_LOAD_LOOK` completes (and up to 1.5s after if `has_look_loaded`
-            // is still transitioning) so `CreatePedDirect` NEVER hits an unloaded look on the script thread
-            // and NEVER times out waiting on a stale un-mutated look descriptor!
+            // Spawn only after the streaming thread confirms the resolved descriptor is loaded.
             if !look_checked {
                 look_checked = true;
                 pipework_look = spec
@@ -2790,7 +3105,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     .or_else(|| default_model_look(model_idx, 0));
                 if let Some(l) = pipework_look {
                     if !has_look_loaded(model_idx, &l) {
-                        crate::undress::request_preload_look(model_idx, l);
+                        st.look_response = crate::undress::queue_guest_look(model_idx, l);
                         // `look_wait_start_ms == 0` means still waiting for main-thread `RVA_LOAD_LOOK` to run.
                         look_wait_start_ms = 0;
                         st.phase = Phase::StreamingModel {
@@ -2820,10 +3135,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             } else if let Some(l) = pipework_look {
                 if look_wait_start_ms == 0 {
                     // Waiting for `hook_every_frame_stream` to finish `RVA_LOAD_LOOK(..., 0x22)` on main thread.
-                    if let Some((resolved, loaded_now)) = crate::undress::take_preloaded_look(model_idx) {
+                    if let Some((resolved, loaded_now)) = st.look_response.as_ref().and_then(|reply| reply.lock().ok()?.take()) {
+                        st.look_response = None;
                         pipework_look = Some(resolved);
+                        look_wait_start_ms = now_ms.max(1);
                         if !loaded_now {
-                            look_wait_start_ms = now_ms.max(1);
                             st.phase = Phase::StreamingModel {
                                 mode,
                                 spawn_pos,
@@ -2838,7 +3154,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     } else {
                         return;
                     }
-                } else if !has_look_loaded(model_idx, &l) && now_ms.saturating_sub(look_wait_start_ms) < 1500 {
+                } else if !has_look_loaded(model_idx, &l) {
                     return;
                 }
             } else {
@@ -2846,11 +3162,24 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 return;
             }
 
-            let final_spawn_pos = if mode == SpawnMode::PickupAtMandyHouse {
+            let mut final_spawn_pos = if mode == SpawnMode::PickupAtMandyHouse {
                 probe_floor_stand_pos(spawn_pos.x, spawn_pos.y, spawn_pos.z).unwrap_or(spawn_pos)
             } else {
                 spawn_pos
             };
+            // Preserve the resolved descriptor while waiting on a busy doorway.
+            st.phase = Phase::StreamingModel {
+                mode, spawn_pos, blip_id: existing_blip_id, started_ms,
+                look_checked, pipework_look, look_wait_start_ms: look_wait_start_ms.max(1),
+            };
+            // Keep the original pickup location outdoors. Indoors the existing
+            // same-room rescue probe can verify a second clear arrival spot.
+            if occupied.iter().any(|p| p.dist(final_spawn_pos) < 0.85) {
+                if mode == SpawnMode::PickupAtMandyHouse { return; }
+                let Some(open) = resolve_open_same_room_spot(ppos, get_interior_at_coords(ppos), occupied)
+                    else { return };
+                final_spawn_pos = open;
+            }
             let yaw = (-(ppos.x - final_spawn_pos.x)).atan2(ppos.y - final_spawn_pos.y);
             let Some(mandy) = (unsafe { spawn_world_ped_stock_locked(model_idx, final_spawn_pos, yaw, pipework_look) }) else {
                 tracing::warn!("intimacy/bootycall: spawn_world_ped_stock_locked failed (model_idx={model_idx})");
@@ -2872,20 +3201,19 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 crate::undress::register_ped_male_nude_profile(mandy, male_prof);
                 crate::undress::request_preload_male_files(mandy);
             } else {
-                crate::undress::register_ped_nude_profile(mandy, spec.nude_profile);
+                crate::undress::register_companion_profile(
+                    mandy, spec.nude_profile, spec.model_key, spec.outfit_id,
+                );
                 crate::undress::request_preload_mandy_files(mandy);
             }
             crate::undress::log_worn_summary("companion spawn", mandy);
             crate::strangers::on_companion_spawned(mandy, &spec);
             let (rel_before, rel_after, block_ok) = unsafe { configure_companion_ped_locked(mandy, true) };
 
-            ACTIVE_MANDY_PED.store(mandy, Ordering::Release);
-            ACTIVE_MANDY_HANDLE.store(mandy_handle, Ordering::Release);
-            ACTIVE_PAYING_CLIENT.store(spec.is_paying_client, Ordering::Release);
             let blip_id = match mode {
                 SpawnMode::PickupAtMandyHouse if existing_blip_id != 0 => existing_blip_id,
                 SpawnMode::PickupAtMandyHouse => unsafe {
-                    create_companion_pickup_blip_locked(spawn_pos, spec.display_name)
+                    create_companion_pickup_blip_locked(spawn_pos, spec.display_name, st.focused)
                 },
                 SpawnMode::WalkUpAtJasonsCrib => unsafe {
                     create_native_blip_at_coords_locked(
@@ -2988,8 +3316,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             }
             if dist <= PICKUP_ENGAGE_DIST_M {
                 unsafe {
-                    clear_native_blip_route_locked();
-                    set_native_gps_blip_locked(0);
+                    if st.focused {
+                        clear_native_blip_route_locked();
+                        set_native_gps_blip_locked(0);
+                    }
                 }
                 let at_safe_now = is_in_any_safehouse_live(ppos);
                 let crib_blip_id = if spec.is_paying_client && at_safe_now {
@@ -3003,7 +3333,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             0,
                             gps_label,
                         );
-                        if id != 0 {
+                        if st.focused && id != 0 {
                             add_native_blip_modifier_locked(id, BLIP_MODIFIER_GPS_WAYPOINT);
                             set_native_gps_blip_locked(id);
                             let _ = set_native_blip_route_locked(id);
@@ -3117,7 +3447,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 {
                     st.interior_spawn_guard = None;
                     let player_int = get_interior_at_coords(ppos);
-                    if let Some(open_pos) = resolve_open_same_room_spot(ppos, player_int) {
+                    if let Some(open_pos) = resolve_open_same_room_spot(ppos, player_int, occupied) {
                         let yaw = (-(ppos.x - open_pos.x)).atan2(ppos.y - open_pos.y);
                         unsafe {
                             let _ = clear_ped_tasks_primary_locked(mandy, true, true, true, true);
@@ -3281,16 +3611,29 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
 
             if at_safehouse && crib_blip_id != 0 {
                 unsafe {
-                    clear_native_blip_route_locked();
-                    set_native_gps_blip_locked(0);
+                    if st.focused {
+                        clear_native_blip_route_locked();
+                        set_native_gps_blip_locked(0);
+                    }
                     remove_native_blip_locked(crib_blip_id);
                 }
                 crib_blip_id = 0;
             }
 
+            if !st.focused {
+                st.phase = Phase::Following {
+                    mandy, mandy_handle, blip_id, crib_blip_id, group, last_blip_ms, last_log_ms,
+                };
+                return;
+            }
             let actions_allowed = allow_partner_actions(partner_prompts_enabled(), Some(spec.model_key));
+            let group_nearby = actions_allowed && !other_guests.is_empty()
+                && !phone_open && !modal_open && !scene_active && jason_veh.is_none()
+                && SceneGuests::from_followers(
+                    player, ppos, st.owner_protagonist == ActiveProtagonist::Lucia, st, other_guests,
+                ).is_some();
             let show_base_crib_prompts = actions_allowed && should_show_crib_prompts_at(
-                at_safehouse,
+                at_safehouse || group_nearby,
                 ppos,
                 mpos,
                 jason_veh.is_some(),
@@ -3342,6 +3685,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     }
                     None
                 };
+                let pair_ff = st.owner_protagonist == ActiveProtagonist::Lucia && !spec.is_male();
+                let target = target.filter(|(prim, _)| !pair_ff || prim.kind == crate::furniture_catalog::FurnitureKind::Bed);
                 if let Some((prim, sec)) = target {
                     let show_dismiss = on_foot_near && !prim.kind.is_car();
                     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
@@ -3355,7 +3700,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
                     CRIB_PROMPTS_VISIBLE.store(true, Ordering::Release);
                     DISMISS_PROMPT_VISIBLE.store(true, Ordering::Release);
-                    let p_lbl = if spec.is_paying_client {
+                    let p_lbl = if group_nearby {
+                        "Spend Time (Pair / Trio)".to_owned()
+                    } else if spec.is_paying_client {
                         format!("Entertain {} (Dance / VIP)", spec.display_name)
                     } else {
                         format!("Spend Time With {}", spec.display_name)
@@ -3661,6 +4008,80 @@ fn start_dismissal_locked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fappages_then_pester_keeps_both_and_restores_the_paid_guest() {
+        let mut guests = Guests::new();
+        let paid = crate::fappages::FAPPAGES_ADS[0].to_companion_spec(0);
+        let date = crate::pester::PESTER_PROFILES[0].to_companion_spec(0);
+        assert!(guests.accept(paid));
+        guests.current.active_spec = guests.current.pending_spec.take().unwrap();
+        guests.current.pending_start = false;
+        guests.current.phase = Phase::Following {
+            mandy: 10, mandy_handle: 100, blip_id: 1, crib_blip_id: 2,
+            group: None, last_blip_ms: 1, last_log_ms: 1,
+        };
+        assert!(guests.accept(date));
+        assert!(!guests.accept(paid));
+        assert!(!guests.accept(date));
+        assert_eq!(guests.others.len(), 1);
+        assert_eq!(guests.others[0].phase.tracked_mandy(), Some((10, 100)));
+        assert!(!guests.others[0].focused);
+        assert_eq!(guests.current.pending_spec.unwrap().rate_usd, 0);
+        guests.current = BootycallState::new();
+        guests.promote();
+        assert!(guests.current.focused);
+        assert_eq!(guests.current.active_spec.rate_usd, paid.rate_usd);
+        assert!(paid.rate_usd > 0 && !guests.current.paid);
+        assert_eq!(guests.current.phase.tracked_mandy(), Some((10, 100)));
+        assert!(guests.others.is_empty());
+    }
+
+    #[test]
+    fn three_rapid_invites_remain_distinct_before_streaming() {
+        let mut g = Guests::new();
+        for i in 0..3 {
+            assert!(g.accept(crate::pester::PESTER_PROFILES[i].to_companion_spec(i)));
+        }
+        assert_eq!(g.others.len(), 2);
+        assert!(g.others.iter().all(|s| s.pending_start && !s.focused));
+        assert_eq!(g.current.pending_spec.unwrap().display_name, crate::pester::PESTER_PROFILES[2].display_name);
+    }
+
+    #[test]
+    fn pair_confirmation_is_bound_to_the_guest_and_handle_generation() {
+        let guest = GuestId { ped: 10, handle: 0x10007, key: 42, male: false, name: "Valeria" };
+        let target = crate::choice::Target::identify(guest.handle, false, Some((guest.name, guest.male))).unwrap();
+        assert!(guest.matches_dialog(10, target));
+        assert!(!guest.matches_dialog(11, target));
+        assert!(!guest.matches_dialog(10, crate::choice::Target { handle: 0x20007, ..target }));
+    }
+
+    #[test]
+    fn guest_controls_preserve_quick_start_and_spend_time() {
+        use crate::native_ui::KitchenChoice::{Bikini as Pair, Decline, Nude as Trio};
+        use GuestAction::{Cancel, PairMenu, Start};
+        for origin in [GuestStart::Bed, GuestStart::SpendTime] {
+            assert_eq!(origin.action(Decline), Cancel);
+            assert_eq!(origin.action(Pair), PairMenu);
+            assert_eq!(origin.action(Trio), Start { trio: true, keep_outfit: false });
+        }
+        for keep_outfit in [false, true] {
+            let quick = GuestStart::Quick { keep_outfit };
+            assert_eq!(quick.action(Decline), Cancel);
+            assert_eq!(quick.action(Pair), Start { trio: false, keep_outfit });
+            assert_eq!(quick.action(Trio), Start { trio: true, keep_outfit });
+        }
+    }
+
+    #[test]
+    fn trio_selection_requires_matching_rigs() {
+        assert_eq!(trio_anchor(false, false, false), Some("trio_mff"));
+        assert_eq!(trio_anchor(true, true, true), Some("trio_mmf"));
+        assert_eq!(trio_anchor(true, false, false), Some("trio_fff"));
+        assert_eq!(trio_anchor(false, true, true), None);
+        assert_eq!(trio_anchor(true, false, true), None);
+    }
 
     #[test]
     fn recruited_history_tracks_orig_rel_and_dedups_with_cap() {

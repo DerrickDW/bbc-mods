@@ -1436,10 +1436,14 @@ pub fn active_profiles() -> std::sync::Arc<[PesterProfile]> {
 
 pub fn standard_profiles() -> std::sync::Arc<[PesterProfile]> {
     use std::sync::{Arc, OnceLock};
-    static MEN: OnceLock<Arc<[PesterProfile]>> = OnceLock::new();
+    static LUCIA_DATES: OnceLock<Arc<[PesterProfile]>> = OnceLock::new();
     static WOMEN: OnceLock<Arc<[PesterProfile]>> = OnceLock::new();
     if is_lucia_mode() {
-        MEN.get_or_init(|| Arc::from(PESTER_MALE_PROFILES)).clone()
+        // Keep the existing men's chat indices stable. New rows use the same
+        // female profiles, portraits and native WhatUp! flow as the first roster.
+        LUCIA_DATES.get_or_init(|| {
+            PESTER_MALE_PROFILES.iter().chain(PESTER_PROFILES.iter()).copied().collect()
+        }).clone()
     } else {
         WOMEN.get_or_init(|| Arc::from(PESTER_PROFILES)).clone()
     }
@@ -1450,7 +1454,7 @@ pub fn active_profile_to_companion_spec(idx: usize) -> CompanionSpec {
     let list = standard_profiles();
     let i = idx.min(list.len() - 1);
     let mut spec = list[i].to_companion_spec(i);
-    if lucia {
+    if lucia && i < MALE_PROFILE_COUNT {
         spec.male_nude_profile = Some(PESTER_MALE_NUDE_PROFILES[i]);
     }
     spec
@@ -2094,7 +2098,7 @@ fn sync_roster_for_protagonist(is_lucia: bool) {
     LUCIA_MODE.store(is_lucia, Ordering::Release);
     STRANGERS_MODE.store(false, Ordering::Release);
     ACTIVE_PROFILE_IDX.store(0, Ordering::Release);
-    register_profile_labels(if is_lucia { &PESTER_MALE_PROFILES[..] } else { &PESTER_PROFILES[..] });
+    register_profile_labels(&standard_profiles());
     load_profile_into_card(0);
 }
 
@@ -2654,7 +2658,7 @@ pub fn tick() {
             sync_roster_for_protagonist(want_lucia);
             tracing::info!(
                 "intimacy/pester: switched active roster -> {} ({} profiles)",
-                if want_lucia { "Lucia (Men)" } else { "Jason (Women)" },
+                if want_lucia { "Lucia (Men and Women)" } else { "Jason (Women)" },
                 active_profiles().len(),
             );
         }

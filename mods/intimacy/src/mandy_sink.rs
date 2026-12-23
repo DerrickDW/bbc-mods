@@ -107,7 +107,7 @@ static SECMO_COLLIDER_LOG_BUDGET: AtomicU64 = AtomicU64::new(6);
 
 /// Live `CPed*` pointers whose `aiTaskTree::UpdateTask` is frozen (`FSM_Continue`) while the
 /// Pipework choice modal is open or an intimacy scene is running (never deletes/aborts tasks).
-static FROZEN_TASK_PEDS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+static FROZEN_TASK_PEDS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 
 static TRIGGER_ENABLED: AtomicBool = AtomicBool::new(true);
 /// Epoch ms of the last time we automatically opened the kitchen modal dialog.
@@ -164,10 +164,11 @@ fn is_engine_paused() -> bool {
     MISSION_PAUSED.load(Ordering::Acquire) || WAS_PAUSED.load(Ordering::Acquire)
 }
 
-/// Freezes `aiTaskTree::UpdateTask` (`0x14044BE70`) for the 2 active scene/modal actors (`0` = none).
-pub fn set_frozen_task_peds(a0: usize, a1: usize) {
+/// Freezes `aiTaskTree::UpdateTask` (`0x14044BE70`) for active scene/modal actors (`0` = none).
+pub fn set_frozen_task_peds(a0: usize, a1: usize, a2: usize) {
     FROZEN_TASK_PEDS[0].store(a0, Ordering::Release);
     FROZEN_TASK_PEDS[1].store(a1, Ordering::Release);
+    FROZEN_TASK_PEDS[2].store(a2, Ordering::Release);
     if a0 != 0 || a1 != 0 {
         SECMO_COLLIDERS_CLEARED.store(0, Ordering::Relaxed);
         SECMO_COLLIDER_LOG_BUDGET.store(6, Ordering::Relaxed);
@@ -179,14 +180,12 @@ pub fn clear_frozen_task_ped(ped: usize) {
     if ped == 0 {
         return;
     }
-    let _ = FROZEN_TASK_PEDS[0].compare_exchange(ped, 0, Ordering::AcqRel, Ordering::Acquire);
-    let _ = FROZEN_TASK_PEDS[1].compare_exchange(ped, 0, Ordering::AcqRel, Ordering::Acquire);
+    for slot in &FROZEN_TASK_PEDS { let _ = slot.compare_exchange(ped, 0, Ordering::AcqRel, Ordering::Acquire); }
 }
 
 /// Clears all frozen task peds immediately.
 pub fn clear_all_frozen_task_peds() {
-    FROZEN_TASK_PEDS[0].store(0, Ordering::Release);
-    FROZEN_TASK_PEDS[1].store(0, Ordering::Release);
+    for slot in &FROZEN_TASK_PEDS { slot.store(0, Ordering::Release); }
 }
 
 /// Returns `(events_stage, entity_stage, ai_tasks, anim_dir_motion)` skip counts since last pause start.
@@ -447,6 +446,7 @@ pub extern "win64" fn hook_audio_unpause() {
 fn freeze_mandy_block_entities() -> (usize, usize) {
     let p0 = FROZEN_TASK_PEDS[0].load(Ordering::Acquire);
     let p1 = FROZEN_TASK_PEDS[1].load(Ordering::Acquire);
+    let p2 = FROZEN_TASK_PEDS[2].load(Ordering::Acquire);
     let mut vehs = Vec::new();
     let mut peds = Vec::new();
     for_each_live_vehicle(|veh, pos| {
@@ -455,7 +455,7 @@ fn freeze_mandy_block_entities() -> (usize, usize) {
         }
     });
     for_each_live_ped(0, |ped, pos, _| {
-        if ped != p0 && ped != p1 && is_in_mandy_block(pos) {
+        if ped != p0 && ped != p1 && ped != p2 && is_in_mandy_block(pos) {
             peds.push(ped);
         }
     });
@@ -490,6 +490,7 @@ fn unfreeze_mandy_block_entities() -> (usize, usize) {
     }
     let p0 = FROZEN_TASK_PEDS[0].load(Ordering::Acquire);
     let p1 = FROZEN_TASK_PEDS[1].load(Ordering::Acquire);
+    let p2 = FROZEN_TASK_PEDS[2].load(Ordering::Acquire);
     let mut nv = 0usize;
     let mut np = 0usize;
     crate::undress::with_natives_lock(|| {
@@ -500,7 +501,7 @@ fn unfreeze_mandy_block_entities() -> (usize, usize) {
             }
         }
         for p in peds {
-            if p != p0 && p != p1 && is_ped_live(p) {
+            if p != p0 && p != p1 && p != p2 && is_ped_live(p) {
                 unsafe { freeze_entity_locked(p, false) };
                 np += 1;
             }
@@ -679,8 +680,9 @@ pub extern "win64" fn hook_ai_task_update(tree: usize, task: usize, dt: f32) -> 
         if ent != 0 {
             let p0 = FROZEN_TASK_PEDS[0].load(Ordering::Acquire);
             let p1 = FROZEN_TASK_PEDS[1].load(Ordering::Acquire);
+            let p2 = FROZEN_TASK_PEDS[2].load(Ordering::Acquire);
             let should_freeze = ent == p0
-                || ent == p1
+                || ent == p1 || ent == p2
                 || (is_engine_paused()
                     && is_valid_ptr(ent)
                     && entity_world_pos(ent).is_some_and(is_in_mandy_block));
@@ -763,7 +765,8 @@ pub extern "win64" fn hook_anim_dir_update_motion(anim_dir: usize, dt: f32, arg2
         if ent != 0 {
             let p0 = FROZEN_TASK_PEDS[0].load(Ordering::Acquire);
             let p1 = FROZEN_TASK_PEDS[1].load(Ordering::Acquire);
-            let is_scene_actor = ent == p0 || ent == p1;
+            let p2 = FROZEN_TASK_PEDS[2].load(Ordering::Acquire);
+            let is_scene_actor = ent == p0 || ent == p1 || ent == p2;
             let should_freeze = is_scene_actor
                 || (is_engine_paused()
                     && is_valid_ptr(ent)

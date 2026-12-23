@@ -1,0 +1,47 @@
+{
+  "id": "foot_worship",
+  "name": "Foot Worship",
+  "version": 1,
+  "anchor_type": "bed",
+  "stages": [
+    {
+      "id": "01_tickling",
+      "label": "Tickling",
+      "file": "01_tickling.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "AnubsDeltafeet_1"
+    },
+    {
+      "id": "02_kissing_and_caressing",
+      "label": "Kissing and Caressing",
+      "file": "02_kissing_and_caressing.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "AnubsAdultFootjob_3"
+    },
+    {
+      "id": "03_feet_on_chest",
+      "label": "Feet on Chest",
+      "file": "03_feet_on_chest.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "_HJ-DragoFeetonChestHandjob_S2"
+    }
+  ]
+}

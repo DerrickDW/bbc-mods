@@ -659,7 +659,25 @@ static MANDY_CHAT_OPEN: AtomicBool = AtomicBool::new(false);
 /// `-1` = Mandy's stock Bootycall chatroom; `0..AD_COUNT` = Fappages escort WhatUp! booking chatroom.
 static ACTIVE_ESCORT_IDX: AtomicI32 = AtomicI32::new(-1);
 static MANDY_AVATAR_TEX_ID: AtomicU64 = AtomicU64::new(0);
-static PENDING_COMPANION_INVITE: Mutex<Option<crate::bootycall::CompanionSpec>> = Mutex::new(None);
+#[derive(Default)]
+struct PendingInvites(std::collections::VecDeque<(u64, bool, crate::bootycall::CompanionSpec)>);
+
+impl PendingInvites {
+    fn push(&mut self, now: u64, female: bool, spec: crate::bootycall::CompanionSpec) {
+        self.0.push_back((now.saturating_add(1500), female, spec));
+    }
+
+    fn take_due(&mut self, now: u64, female: bool) -> Option<crate::bootycall::CompanionSpec> {
+        while self.0.front().is_some_and(|&(due, _, _)| due <= now) {
+            let (_, owner, spec) = self.0.pop_front()?;
+            if owner == female { return Some(spec); }
+        }
+        None
+    }
+}
+
+static INVITES: Mutex<PendingInvites> = Mutex::new(PendingInvites(std::collections::VecDeque::new()));
+
 static IN_CONTACTS_SCREEN: AtomicBool = AtomicBool::new(false);
 static ENTERED_CHAT_FROM_CONTACTS: AtomicBool = AtomicBool::new(false);
 static LAST_FOCUSED_OBJ_ID: AtomicU32 = AtomicU32::new(0);
@@ -674,7 +692,6 @@ static PENDING_TRANSITION_HASH: AtomicU32 = AtomicU32::new(0);
 static PENDING_TRANSITION2_HASH: AtomicU32 = AtomicU32::new(0);
 static PENDING_TRANSITION_RETRIES: AtomicU8 = AtomicU8::new(0);
 static PENDING_CHAT_REFRESH: AtomicBool = AtomicBool::new(false);
-static BOOTYCALL_INVITE_PENDING: AtomicBool = AtomicBool::new(false);
 static LOGGED_PHONE_EVENTS: AtomicU32 = AtomicU32::new(0);
 static LOGGED_CHAT_REDIRECTS: AtomicU32 = AtomicU32::new(0);
 
@@ -701,28 +718,25 @@ pub fn set_enabled(on: bool) {
         UNLOCKED_CACHED.store(false, Ordering::Release);
         JASON_FREEROAM_UNLOCKED.store(false, Ordering::Release);
         LUCIA_UNLOCKED_CACHED.store(false, Ordering::Release);
+        clear_accepted_invites();
         crate::bootycall::request_abort();
     }
 }
 
-/// Returns true if Mandy has accepted a WhatUp! bootycall invite and is waiting to be picked up / spawned.
-#[allow(dead_code)]
-pub fn take_invite_accepted() -> bool {
-    BOOTYCALL_INVITE_PENDING.swap(false, Ordering::AcqRel)
+/// Preserve every completed app reply until the companion manager accepts it.
+pub fn take_companion_invite_accepted() -> Option<crate::bootycall::CompanionSpec> {
+    let player = local_player_ped().filter(|&p| is_ped_live(p))?;
+    if is_on_mission() {
+        clear_accepted_invites();
+        return None;
+    }
+    INVITES.lock().ok()?.take_due(crate::now_ms(), is_lucia_ped(player))
 }
 
-/// Returns the next accepted companion invite (`CompanionSpec::mandy()` or a booked Fappages stripper).
-pub fn take_companion_invite_accepted() -> Option<crate::bootycall::CompanionSpec> {
-    if let Ok(mut slot) = PENDING_COMPANION_INVITE.lock() {
-        if let Some(spec) = slot.take() {
-            BOOTYCALL_INVITE_PENDING.store(false, Ordering::Release);
-            return Some(spec);
-        }
+pub(crate) fn clear_accepted_invites() {
+    if let Ok(mut queue) = INVITES.lock() {
+        queue.0.clear();
     }
-    if BOOTYCALL_INVITE_PENDING.swap(false, Ordering::AcqRel) {
-        return Some(crate::bootycall::CompanionSpec::mandy());
-    }
-    None
 }
 
 #[inline]
@@ -1115,7 +1129,7 @@ pub fn on_hangout_completed() {
 fn reset_chat_for_save_switch() {
     CHAT_STATE.store(ChatState::ReadyToInvite as u8, Ordering::Release);
     TYPING_DONE_AT_MS.store(0, Ordering::Release);
-    BOOTYCALL_INVITE_PENDING.store(false, Ordering::Release);
+    clear_accepted_invites();
     MANDY_CHAT_OPEN.store(false, Ordering::Release);
     ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
     LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
@@ -3297,17 +3311,27 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
                 return;
             }
             let now = crate::now_ms();
-            // Snapshot the active escort index BEFORE the 1.5 s typing timer so backing out of
-            // WhatUp! (which clears `ACTIVE_ESCORT_IDX = -1`) still dispatches the texted escort
-            // instead of falling back to Mandy.
-            TYPING_ESCORT_IDX.store(ACTIVE_ESCORT_IDX.load(Ordering::Acquire), Ordering::Release);
+            // Keep the accepted contact independent of the single on-screen typing
+            // indicator. Changing apps before the reply must not replace its owner.
+            let slot = ACTIVE_ESCORT_IDX.load(Ordering::Acquire);
+            let spec = if slot < 0 {
+                crate::bootycall::CompanionSpec::mandy()
+            } else if let Some(info) = active_partner_info(slot) {
+                info.companion_spec
+            } else { return };
+            let Some(player) = local_player_ped().filter(|&p| is_ped_live(p)) else { return };
+            if is_on_mission() { return; }
+            if let Ok(mut queue) = INVITES.lock() {
+                queue.push(now, is_lucia_ped(player), spec);
+            } else { return; }
+            TYPING_ESCORT_IDX.store(slot, Ordering::Release);
             TYPING_DONE_AT_MS.store(now.saturating_add(1500), Ordering::Release);
             CHAT_STATE.store(ChatState::MandyTyping as u8, Ordering::Release);
             // Defer DataModel notifications to main-thread `tick()` so `NotifyPropertyChanged` takes
             // `ui_mgr`'s thread-safe deferred queue (`0x140787ABD`) instead of synchronously calling
             // `ClearUIItems` while the input handler is still on the UI thread stack!
             PENDING_CHAT_REFRESH.store(true, Ordering::Release);
-            tracing::info!("intimacy/phone: Jason sent bootycall text to Mandy -> Mandy typing (1.5s)...");
+            tracing::info!("intimacy/phone: queued invitation to {}", spec.display_name);
         }
     }
 }
@@ -3414,7 +3438,7 @@ pub fn tick() {
             PENDING_CHAT_REFRESH.store(false, Ordering::Release);
             TYPING_ESCORT_IDX.store(-1, Ordering::Release);
             TYPING_DONE_AT_MS.store(0, Ordering::Release);
-            BOOTYCALL_INVITE_PENDING.store(false, Ordering::Release);
+            clear_accepted_invites();
         }
     }
 
@@ -3515,9 +3539,6 @@ pub fn tick() {
                 return;
             }
             if let Some(partner) = partner {
-                if let Ok(mut slot) = PENDING_COMPANION_INVITE.lock() {
-                    *slot = Some(partner.companion_spec);
-                }
                 let near_crib = local_player_ped()
                     .and_then(crate::rva::entity_world_pos)
                     .is_some_and(|p| crate::bootycall::select_spawn_mode_live(p) == crate::bootycall::SpawnMode::WalkUpAtJasonsCrib);
@@ -3543,10 +3564,6 @@ pub fn tick() {
                     partner.companion_spec.rate_usd
                 );
             } else {
-                BOOTYCALL_INVITE_PENDING.store(true, Ordering::Release);
-                if let Ok(mut slot) = PENDING_COMPANION_INVITE.lock() {
-                    *slot = Some(crate::bootycall::CompanionSpec::mandy());
-                }
                 unsafe {
                     let root = &mut *ROOT_DATA.get();
                     root.conv.body_label = TXT_PREVIEW_INVITED;
@@ -3567,7 +3584,7 @@ pub fn tick() {
                     notify_datamodel_property(&[HASH_ROOT_MANDY, HASH_FIELD_CHAT, HASH_CONVERSATION_VIEW_DATA_LIST]);
                 }
                 tracing::info!(
-                    "intimacy/phone: Mandy replied (Text_Alert played, BOOTYCALL_INVITE_PENDING=true)!"
+                    "intimacy/phone: Mandy replied (Text_Alert played, invite queued)!"
                 );
             }
         }
@@ -3601,6 +3618,22 @@ mod tests {
 
     fn joaat_ci(s: &str) -> u32 {
         joaat_cs(&s.to_ascii_lowercase())
+    }
+
+    #[test]
+    fn quick_app_switch_does_not_replace_a_pending_invitation() {
+        let mut q = PendingInvites::default();
+        let first = crate::fappages::FAPPAGES_ADS[2].to_companion_spec(2);
+        let next = crate::pester::PESTER_PROFILES[3].to_companion_spec(3);
+        q.push(100, false, first);
+        q.push(150, false, next);
+        assert!(q.take_due(1599, false).is_none());
+        assert_eq!(q.take_due(1600, false).unwrap().display_name, first.display_name);
+        assert!(q.take_due(1649, false).is_none());
+        assert_eq!(q.take_due(1650, false).unwrap().display_name, next.display_name);
+        assert!(q.take_due(2000, false).is_none());
+        q.push(2000, false, first);
+        assert!(q.take_due(3500, true).is_none());
     }
 
     #[test]

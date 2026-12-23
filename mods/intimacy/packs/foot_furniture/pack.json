@@ -1,0 +1,21 @@
+{
+  "id": "foot_furniture",
+  "name": "Couch Foot Play",
+  "version": 1,
+  "anchor_type": "couch",
+  "stages": [
+    {
+      "id": "01_feet_in_lap",
+      "label": "Feet in Lap",
+      "file": "01_feet_in_lap.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "_Ap-BenchFeetonlapIdle"
+    }
+  ]
+}

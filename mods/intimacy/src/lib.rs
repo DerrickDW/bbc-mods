@@ -266,7 +266,7 @@ fn apply_scene_nudge(dxyz_world: Vec3, dyaw: f32, reset: bool, immediate_move: b
             s.anchor_yaw = new_yaw;
         }
     }
-    for i in 0..2 {
+    for i in 0..3 {
         if let Some((ped, pos, wyaw)) = skeleton::actor_world_transform(i) {
             if immediate_move {
                 undress::request_move_actor(ped, pos, wyaw);
@@ -346,6 +346,7 @@ pub(crate) fn is_kbm_input_active() -> bool {
 
 struct SceneSession {
     outfits: outfit::Controls,
+    guests: Option<bootycall::SceneGuests>,
     active: bool,
     from_mandy_sink: bool,
     bikini_mode: bool,
@@ -367,6 +368,7 @@ struct SceneSession {
 
 static SESSION: Mutex<SceneSession> = Mutex::new(SceneSession {
     outfits: outfit::Controls::new(),
+    guests: None,
     active: false,
     from_mandy_sink: false,
     bikini_mode: false,
@@ -682,9 +684,22 @@ fn climax_pack() -> Option<&'static AnimPack> {
 ///   so furniture-specific couch/chair/table poses never play on an empty floor.
 #[inline]
 fn pack_matches_anchor(pack: &AnimPack, anchor_filter: Option<&str>) -> bool {
-    match anchor_filter {
+    let location_matches = match anchor_filter {
         Some(want) => pack.anchor_type.eq_ignore_ascii_case(want),
         None => pack.anchor_type.is_empty() || pack.anchor_type.eq_ignore_ascii_case("bed"),
+    };
+    location_matches && !pack.stages.is_empty() && pack.stages.iter().all(|stage| {
+        pack::check_cast(anchor_filter.unwrap_or("bed"), &stage.clip.actors)
+    })
+}
+
+// Derive the playlist from the confirmed roster, including on stage and pack
+// changes. A missing/stale anchor must never turn a trio into a normal scene.
+fn roster_matches(trio: Option<&str>, requested: Option<&str>) -> bool {
+    match trio {
+        Some(required @ ("trio_mff" | "trio_mmf" | "trio_fff")) => requested == Some(required),
+        Some(_) => false,
+        None => !requested.is_some_and(|a| a.starts_with("trio_")),
     }
 }
 
@@ -734,12 +749,12 @@ fn step_stage_across_packs(
     let matching: Vec<usize> = packs
         .iter()
         .enumerate()
-        .filter_map(|(i, p)| (pack_matches_anchor(p, anchor_filter) && !p.stages.is_empty()).then_some(i))
+        .filter_map(|(i, p)| pack_matches_anchor(p, anchor_filter).then_some(i))
         .collect();
     if matching.is_empty() {
         return None;
     }
-    let mpos = matching.iter().position(|&i| i == cur_pack).unwrap_or(0);
+    let mpos = matching.iter().position(|&i| i == cur_pack)?;
     let actual_pack = matching[mpos];
     let n = packs[actual_pack].stages.len();
     let raw = cur_stage as isize + delta;
@@ -764,6 +779,7 @@ fn step_stage_across_packs(
 
 #[allow(clippy::too_many_arguments)]
 fn start_scene(
+    guests: Option<bootycall::SceneGuests>,
     actor0: usize,
     actor1: usize,
     player_is_actor1: bool,
@@ -776,6 +792,16 @@ fn start_scene(
     lock_veh: Option<usize>,
     car_constraint: Option<furniture::CarSceneConstraint>,
 ) -> bool {
+    let anchor_filter = if guests.is_none() && player_is_actor1 && bootycall::is_female_guest(actor0) {
+        if !matches!(anchor_filter, None | Some("bed")) || lock_veh.is_some() { return false; }
+        Some("pair_ff")
+    } else {
+        anchor_filter
+    };
+    if !roster_matches(guests.map(|g| g.anchor), anchor_filter) {
+        tracing::warn!("intimacy: rejected mismatched starting roster {anchor_filter:?}");
+        return false;
+    };
     let preferred_pack = SELECTED_PACK.load(Ordering::Relaxed);
     let manual_pack = PACK_MANUALLY_SELECTED.load(Ordering::Relaxed);
     let (
@@ -795,6 +821,7 @@ fn start_scene(
         oral_role,
         contact_mode,
         depth_limit_m,
+        baked_alignment,
         clips,
     ) = {
         let Ok(guard) = packs().lock() else { return false };
@@ -847,6 +874,7 @@ fn start_scene(
             stage.oral_role,
             stage.contact_mode,
             stage.depth_limit_m,
+            stage.baked_alignment,
             stage.clip.actors.clone(),
         )
     };
@@ -859,10 +887,23 @@ fn start_scene(
     let mandy_pre_pos = entity_world_pos(actor1).unwrap_or(anchor);
     let mandy_pre_yaw = entity_yaw(actor1);
 
+    // Capture all three exit transforms before any pose or lock can move a guest.
+    let third_exit = if let Some(g) = guests {
+        if !g.live() || anchor_filter != Some(g.anchor) || clips.len() != 3
+            || (actor0, actor1) != if player_is_actor1 { (g.first.ped, g.player) } else { (g.player, g.first.ped) } {
+            return false;
+        }
+        let Some(pos) = entity_world_pos(g.second.ped) else { return false };
+        Some((pos, entity_yaw(g.second.ped)))
+    } else {
+        if clips.len() != 2 { return false; }
+        None
+    };
+    let peds = [actor0, actor1, guests.map_or(0, |g| g.second.ped)];
     if !skeleton::set_stage(
         anchor,
         anchor_yaw,
-        [actor0, actor1],
+        &peds[..clips.len()],
         fps,
         fc,
         looping,
@@ -872,6 +913,7 @@ fn start_scene(
         oral_role,
         contact_mode,
         depth_limit_m,
+        baked_alignment,
         car_constraint,
         false,
     ) {
@@ -891,7 +933,10 @@ fn start_scene(
     // clear of walls, furniture, and vehicles BEFORE re-enabling collision.
     let (_, pos0, yaw0) = skeleton::actor_world_transform(0).unwrap_or((actor0, anchor, anchor_yaw));
     let (_, pos1, yaw1) = skeleton::actor_world_transform(1).unwrap_or((actor1, anchor, anchor_yaw));
-    let (restore_a0, restore_a1) = if let Some((e0, e1)) = car_exit {
+    let (restore_a0, restore_a1) = if guests.is_some() {
+        // All guests already have individual standing locations before a trio.
+        (Some((jason_pre_pos, jason_pre_yaw)), Some((mandy_pre_pos, mandy_pre_yaw)))
+    } else if let Some((e0, e1)) = car_exit {
         // `car_exit` is ordered `(player_exit, companion_exit)`; keep each actor paired with its own exit spot!
         if player_is_actor1 { (Some(e1), Some(e0)) } else { (Some(e0), Some(e1)) }
     } else if from_mandy_sink {
@@ -907,6 +952,13 @@ fn start_scene(
         };
         (Some((jason_pre_pos, jason_pre_yaw)), Some(sep_a1))
     };
+    let third_lock = if let Some(pre) = third_exit {
+        let Some((ped, pos, yaw)) = skeleton::actor_world_transform(2) else {
+            skeleton::clear();
+            return false;
+        };
+        Some((ped, pos, yaw, pre))
+    } else { None };
     undress::request_lock_actors(
         actor0,
         pos0,
@@ -916,6 +968,7 @@ fn start_scene(
         yaw1,
         restore_a0,
         restore_a1,
+        third_lock,
         !from_mandy_sink,
     );
     if let Some(veh) = lock_veh {
@@ -941,36 +994,43 @@ fn start_scene(
         mandy_sink::set_mission_paused(true);
         mandy_sink::set_suppress_reject(true);
     } else if bootycall::active_companion_ped().is_some_and(|p| p == actor0 || p == actor1) {
-        bootycall::on_scene_started();
+        bootycall::on_scene_started(guests);
     }
 
+    let first_female = matches!(anchor_filter, Some("trio_fff" | "pair_ff"));
     let (bikini_mode, applied_strip) = match outfit_choice {
         OutfitChoice::MandyBikini => {
             if player_is_actor1 {
                 // Lucia + Male Partner ("Have Sex (Keep Outfits)"): keep Lucia's outfit intact and strip
                 // male partner's bottoms/underwear only so his shirt/jacket stays on while exposing genitals.
-                undress::request_strip(actor0, StripLevel::BottomsOnly, false);
+                undress::request_strip(actor0, if first_female { StripLevel::Bikini } else { StripLevel::BottomsOnly }, first_female);
                 undress::request_strip(actor1, StripLevel::Bikini, true);
             } else {
-                undress::request_strip(actor0, StripLevel::Full, false);
+                undress::request_strip(actor0, StripLevel::Full, first_female);
                 undress::request_strip(actor1, StripLevel::Bikini, true);
             }
             (true, StripLevel::Bikini)
         }
         OutfitChoice::FullNude => {
-            undress::request_strip(actor0, StripLevel::Full, false);
+            undress::request_strip(actor0, StripLevel::Full, first_female);
             undress::request_strip(actor1, StripLevel::Full, true);
             (false, StripLevel::Full)
         }
         OutfitChoice::Auto => {
             let lvl = if AUTO_UNDRESS.load(Ordering::Relaxed) { strip } else { StripLevel::None };
             if lvl != StripLevel::None {
-                undress::request_strip(actor0, lvl, false);
+                undress::request_strip(actor0, lvl, first_female);
                 undress::request_strip(actor1, lvl, true);
             }
             (false, lvl)
         }
     };
+    if let Some(g) = guests {
+        if applied_strip != StripLevel::None {
+            let level = if bikini_mode && g.second.male { StripLevel::BottomsOnly } else { applied_strip };
+            undress::request_strip(g.second.ped, level, !g.second.male);
+        }
+    }
     undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
 
     let speed = chosen_speed(speed);
@@ -986,6 +1046,7 @@ fn start_scene(
         *s = SceneSession {
             outfits: outfit::Controls::new(),
             active: true,
+            guests,
             from_mandy_sink,
             bikini_mode,
             player_is_actor1,
@@ -1009,7 +1070,8 @@ fn start_scene(
     haptics::ensure_started();
     haptics::trigger_scene_start();
     trigger_pad_rumble_fallback(130, 110.0);
-    audio::start_scene_audio(actor0, actor1, &stage_id, &stage_label, oral_mouth_open, oral_role, speed, now);
+    // The first voice bank is male-only. A zero handle disables that bank.
+    audio::start_scene_audio(if first_female { 0 } else { actor0 }, actor1, &stage_id, &stage_label, oral_mouth_open, oral_role, speed, now);
     face::start_scene(&stage_id, &stage_label, oral_mouth_open, oral_role, speed, now);
     climax::on_scene_start(contact_mode, oral_role, &stage_id, &stage_label, now);
     DIAG_FOLLOWUP_AT_MS.store(now + 4500, Ordering::Relaxed);
@@ -1037,7 +1099,7 @@ fn start_scene(
             let matching: Vec<usize> = guard
                 .iter()
                 .enumerate()
-                .filter_map(|(i, p)| (pack_matches_anchor(p, anchor_filter) && !p.stages.is_empty()).then_some(i))
+                .filter_map(|(i, p)| pack_matches_anchor(p, anchor_filter).then_some(i))
                 .collect();
             let pos = matching.iter().position(|&i| i == pack_idx).map_or(1, |idx| idx + 1);
             (pos, matching.len().max(1))
@@ -1048,11 +1110,15 @@ fn start_scene(
     } else {
         String::new()
     };
-    scene_toast(
-        "INTIMACY",
-        &format!("{anchor_tag}{pack_tag}{stage_label}{outfit_tag} [1/{stage_total}] | C: climax | [/]: stage | \\/Ins (L1/LB+X/A): pack | L1/LB+Circle/B: exit"),
-        6.0,
-    );
+    if guests.is_some() {
+        scene_toast("TRIO", &format!("{pack_name} | {stage_label} [1/{stage_total}]"), 4.5);
+    } else {
+        scene_toast(
+            "INTIMACY",
+            &format!("{anchor_tag}{pack_tag}{stage_label}{outfit_tag} [1/{stage_total}] | C: climax | [/]: stage | \\/Ins (L1/LB+X/A): pack | L1/LB+Circle/B: exit"),
+            6.0,
+        );
+    }
     tracing::info!(
         "intimacy: scene STARTED — pack='{pack_name}', stage='{stage_label}', outfit={outfit_choice:?}, anchor=({:.2}, {:.2}, {:.2}), yaw={:.2}, is_mandy={}, from_mandy_sink={from_mandy_sink}",
         anchor.x,
@@ -1064,6 +1130,11 @@ fn start_scene(
     skeleton::log_diagnostics("start");
     undress::log_worn_summary("start actor0", actor0);
     undress::log_worn_summary("start actor1", actor1);
+    if let Some(g) = guests {
+        tracing::info!("intimacy[trio]: started {} with {} and {}, actors={peds:x?}, outfit={applied_strip:?}",
+            g.anchor, g.first.name, g.second.name);
+        undress::log_worn_summary("start actor2", g.second.ped);
+    }
     true
 }
 
@@ -1079,6 +1150,7 @@ fn jump_to_pack(
 
 fn switch_stage(delta: isize, whole_pack: bool) {
     let (
+        guests,
         actor0,
         actor1,
         anchor,
@@ -1095,6 +1167,7 @@ fn switch_stage(delta: isize, whole_pack: bool) {
             return;
         }
         (
+            s.guests,
             s.actor0,
             s.actor1,
             s.anchor,
@@ -1128,9 +1201,14 @@ fn switch_stage(delta: isize, whole_pack: bool) {
         oral_role,
         contact_mode,
         depth_limit_m,
+        baked_alignment,
         clips,
     ) = {
         let Ok(guard) = packs().lock() else { return };
+        if !roster_matches(guests.map(|g| g.anchor), anchor_filter) {
+            tracing::warn!("intimacy: rejecting stage change for mismatched cast {anchor_filter:?}");
+            return;
+        };
         let selection = if whole_pack {
             jump_to_pack(&guard, pack_idx, anchor_filter, delta)
         } else {
@@ -1161,14 +1239,18 @@ fn switch_stage(delta: isize, whole_pack: bool) {
             st.oral_role,
             st.contact_mode,
             st.depth_limit_m,
+            st.baked_alignment,
             st.clip.actors.clone(),
         )
     };
 
+    if clips.len() != 2 + usize::from(guests.is_some()) { return; }
+    let peds = [actor0, actor1, guests.map_or(0, |g| g.second.ped)];
+    let first_female = matches!(anchor_filter, Some("trio_fff" | "pair_ff"));
     if skeleton::set_stage(
         anchor,
         anchor_yaw,
-        [actor0, actor1],
+        &peds[..clips.len()],
         fps,
         fc,
         looping,
@@ -1178,6 +1260,7 @@ fn switch_stage(delta: isize, whole_pack: bool) {
         oral_role,
         contact_mode,
         depth_limit_m,
+        baked_alignment,
         car_constraint,
         true,
     ) {
@@ -1191,19 +1274,21 @@ fn switch_stage(delta: isize, whole_pack: bool) {
             SELECTED_PACK.store(new_pack_idx, Ordering::Relaxed);
         }
         SELECTED_STAGE.store(new_idx, Ordering::Relaxed);
-        if let Some((ped0, pos0, yaw0)) = skeleton::actor_world_transform(0) {
-            undress::update_locked_target(ped0, pos0, yaw0);
-        }
-        if let Some((ped1, pos1, yaw1)) = skeleton::actor_world_transform(1) {
-            undress::update_locked_target(ped1, pos1, yaw1);
+        for i in 0..3 {
+            if let Some((ped, pos, yaw)) = skeleton::actor_world_transform(i) {
+                undress::update_locked_target(ped, pos, yaw);
+            }
         }
         // Never downgrade from Full Nude to Top when seamlessly flowing into another pack's Stage 0.
         let effective_strip = if cur_strip == StripLevel::Full { StripLevel::Full } else { strip };
         let auto_strip = !bikini_mode && !undress::scene::customized()
             && AUTO_UNDRESS.load(Ordering::Relaxed) && effective_strip != StripLevel::None;
         if auto_strip && effective_strip != cur_strip {
-            undress::request_strip(actor0, effective_strip, false);
+            undress::request_strip(actor0, effective_strip, first_female);
             undress::request_strip(actor1, effective_strip, true);
+            if let Some(g) = guests {
+                undress::request_strip(g.second.ped, effective_strip, !g.second.male);
+            }
         }
         camera::on_pack_stage_changed(first_person_pack, contact_mode, oral_role);
         undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
@@ -1216,7 +1301,9 @@ fn switch_stage(delta: isize, whole_pack: bool) {
                 s.strip_level = effective_strip;
             }
         }
-        let toast_body = if crossed_pack && pack_total > 1 {
+        let toast_body = if guests.is_some() {
+            format!("{pack_name} | {label} [{}/{stage_total}]", new_idx + 1)
+        } else if crossed_pack && pack_total > 1 {
             format!("{pack_name} (Pack {pack_pos}/{pack_total}) — {label} [{}/{stage_total}]", new_idx + 1)
         } else if pack_total > 1 {
             format!("{label} [{}/{stage_total}] (Pack {pack_pos}/{pack_total})", new_idx + 1)
@@ -1248,7 +1335,7 @@ fn activate_climax_body_clip(now: u64) {
     let Some(cpack) = climax_pack() else { return };
     let (actor0, actor1, anchor, anchor_yaw, pack_idx, stage_idx, speed, anchor_filter, car_constraint) = {
         let Ok(s) = SESSION.lock() else { return };
-        if !s.active {
+        if !s.active || s.guests.is_some() || s.anchor_filter == Some("pair_ff") {
             return;
         }
         (
@@ -1267,6 +1354,8 @@ fn activate_climax_body_clip(now: u64) {
         let Ok(guard) = packs().lock() else { return };
         let Some(pack) = guard.get(pack_idx) else { return };
         let Some(st) = pack.stages.get(stage_idx) else { return };
+        // No matching authored finale exists for the expansion. Retain its cast and loop.
+        if !st.uses_paired_finish() { return; }
         (
             format!("{}__{}", pack.id, st.id), st.id.clone(), st.label.clone(),
             st.contact_mode, st.oral_role, st.oral_mouth_open, st.penis_bend_deg, st.depth_limit_m,
@@ -1290,7 +1379,7 @@ fn activate_climax_body_clip(now: u64) {
     if skeleton::set_stage(
         live_anchor,
         live_yaw,
-        [actor0, actor1],
+        &[actor0, actor1],
         cst.clip.fps,
         cst.clip.frame_count,
         false,
@@ -1300,6 +1389,7 @@ fn activate_climax_body_clip(now: u64) {
         oral_role,
         contact_mode,
         depth,
+        cst.baked_alignment,
         car_constraint,
         true,
     ) {
@@ -1355,6 +1445,7 @@ fn restore_stage_after_climax(now: u64) {
         oral_role,
         contact_mode,
         depth_limit_m,
+        baked_alignment,
         clips,
     ) = {
         let Ok(guard) = packs().lock() else { return };
@@ -1370,6 +1461,7 @@ fn restore_stage_after_climax(now: u64) {
             st.oral_role,
             st.contact_mode,
             st.depth_limit_m,
+            st.baked_alignment,
             st.clip.actors.clone(),
         )
     };
@@ -1377,7 +1469,7 @@ fn restore_stage_after_climax(now: u64) {
     if skeleton::set_stage(
         live_anchor,
         live_yaw,
-        [actor0, actor1],
+        &[actor0, actor1],
         fps,
         fc,
         looping,
@@ -1387,6 +1479,7 @@ fn restore_stage_after_climax(now: u64) {
         oral_role,
         contact_mode,
         depth_limit_m,
+        baked_alignment,
         car_constraint,
         true,
     ) {
@@ -1417,6 +1510,7 @@ fn stop_scene(reason: &str) {
         let p1 = s.actor1;
         s.active = false;
         s.climax_clip_active = false;
+        s.guests = None;
         s.from_mandy_sink = false;
         s.bikini_mode = false;
         s.anchor_filter = None;
@@ -1525,6 +1619,7 @@ pub(crate) fn start_escort_scene(
         (adj, y, None, None, None, None, "Public")
     };
     let ok = start_scene(
+        None,
         roles.actor0,
         roles.actor1,
         roles.player_is_actor1,
@@ -1570,12 +1665,14 @@ fn tick_frame() {
     pester::tick();
 
     // Validate live actors while scene is running.
-    let (active, speed, actor0, actor1, clip_active) = {
+    let (active, speed, actor0, actor1, clip_active, guests, first_female) = {
         let Ok(s) = SESSION.lock() else { return };
-        (s.active, s.speed, s.actor0, s.actor1, s.climax_clip_active)
+        (s.active, s.speed, s.actor0, s.actor1, s.climax_clip_active, s.guests,
+            matches!(s.anchor_filter, Some("trio_fff" | "pair_ff")))
     };
     if active {
-        if !is_ped_live(actor0) || !is_ped_live(actor1) {
+        if !is_ped_live(actor0) || !is_ped_live(actor1) || guests.is_some_and(|g| !g.live())
+            || (bootycall::in_companion_scene() && bootycall::is_dismiss_all_pending()) {
             stop_scene("actor despawned");
             return;
         }
@@ -1605,11 +1702,10 @@ fn tick_frame() {
         camera::update_collision_probe();
         undress::sync_pov_hide_upper(actor0, camera::should_hide_actor0_upper_for_pov());
         if skeleton::take_cabin_auto_dirty() {
-            if let Some((ped0, pos0, yaw0)) = skeleton::actor_world_transform(0) {
-                undress::update_locked_target(ped0, pos0, yaw0);
-            }
-            if let Some((ped1, pos1, yaw1)) = skeleton::actor_world_transform(1) {
-                undress::update_locked_target(ped1, pos1, yaw1);
+            for i in 0..3 {
+                if let Some((ped, pos, yaw)) = skeleton::actor_world_transform(i) {
+                    undress::update_locked_target(ped, pos, yaw);
+                }
             }
         }
         if now.saturating_sub(LAST_REFRESH_MS.load(Ordering::Relaxed)) >= 1000 {
@@ -1619,14 +1715,17 @@ fn tick_frame() {
         let diag_at = DIAG_FOLLOWUP_AT_MS.load(Ordering::Relaxed);
         if diag_at != 0 && now >= diag_at && DIAG_FOLLOWUP_AT_MS.swap(0, Ordering::Relaxed) != 0 {
             skeleton::refresh_attached_bones();
-            skeleton::log_diagnostics("t+2.5s");
-            undress::log_worn_summary("t+2.5s actor0", actor0);
-            undress::log_worn_summary("t+2.5s actor1", actor1);
+            skeleton::log_diagnostics("t+4.5s");
+            undress::log_worn_summary("t+4.5s actor0", actor0);
+            undress::log_worn_summary("t+4.5s actor1", actor1);
+            if let Some(g) = guests {
+                undress::log_worn_summary("t+4.5s actor2", g.second.ped);
+            }
             let (ev_skips, ent_skips, task_skips, anim_skips) = mandy_sink::pause_skip_counts();
             let pos_blocks = undress::pos_block_count();
             let (del_blocks, qd_blocks, dp_blocks, dv_blocks) = undress::despawn_block_counts();
             tracing::info!(
-                "intimacy[diag] t+2.5s mission_lock: events_stage_skips={ev_skips} entity_stage_skips={ent_skips} ai_task_skips={task_skips} anim_dir_skips={anim_skips} pos_blocks={pos_blocks} despawn_blocks=(can_del={del_blocks}, queue_destroy={qd_blocks}, destroy_ped={dp_blocks}, destroy_veh={dv_blocks})"
+                "intimacy[diag] t+4.5s mission_lock: events_stage_skips={ev_skips} entity_stage_skips={ent_skips} ai_task_skips={task_skips} anim_dir_skips={anim_skips} pos_blocks={pos_blocks} despawn_blocks=(can_del={del_blocks}, queue_destroy={qd_blocks}, destroy_ped={dp_blocks}, destroy_veh={dv_blocks})"
             );
         }
     }
@@ -1853,7 +1952,74 @@ fn tick_frame() {
         mandy_sink::poll_pending_modal();
 
         // 1) Process any selection made on the game's native Modal Choice Dialog (works on KB+M & Controller).
-        if let Some((choice, from_mission, expected)) = native_ui::take_choice() {
+        if let Some(choice) = native_ui::take_guest_choice() {
+            use bootycall::{GuestAction, GuestStart};
+            let selection = bootycall::take_guest_selection();
+            let target = furniture::take_pending_scene();
+            let Some(selected) = selection else {
+                if choice != native_ui::KitchenChoice::Decline {
+                    undress::request_toast("INTIMACY", "Bring both guests closer and try again.", 3.0);
+                }
+                return;
+            };
+            let g = selected.guests;
+            let bed = match selected.start {
+                GuestStart::Bed => {
+                    let Some(bed) = target.filter(|t| t.kind == furniture_catalog::FurnitureKind::Bed)
+                        else { return };
+                    Some(bed)
+                }
+                GuestStart::SpendTime | GuestStart::Quick { .. } => None,
+            };
+            let action = selected.start.action(choice);
+            tracing::info!("intimacy[guests]: {:?} -> {action:?}, pair={}, additional={}, set={}",
+                selected.start, g.first.name, g.second.name, g.anchor);
+            let (trio, keep_outfit) = match action {
+                GuestAction::Cancel => return,
+                GuestAction::PairMenu => {
+                    let Some(identity) = bootycall::choice_identity(g.first.ped)
+                        .filter(|&id| g.first.matches_dialog(g.first.ped, id)) else { return };
+                    if let Some(bed) = bed {
+                        furniture::arm_pending_scene(bed);
+                    } else if let Some((_, name, rate, _, paid)) = bootycall::active_paying_client() {
+                        native_ui::open_incall_standing_modal(name, rate, paid, 250);
+                        return;
+                    }
+                    native_ui::open_companion_choice(identity, Some(selected));
+                    return;
+                }
+                GuestAction::Start { trio, keep_outfit } => (trio, keep_outfit),
+            };
+            let (anchor, yaw) = if let Some(bed) = bed {
+                (bed.anchor_pos, bed.anchor_yaw)
+            } else {
+                let Some(pos) = entity_world_pos(g.player) else { return };
+                let yaw = entity_yaw(g.player);
+                if trio {
+                    match furniture::trio_ground_anchor(pos, yaw) {
+                        Ok(placement) => placement,
+                        Err(reason) => {
+                            undress::request_toast("TRIO", reason.message(), 3.5);
+                            return;
+                        }
+                    }
+                } else {
+                    (rva::adjust_anchor_for_boundaries(pos, yaw), yaw)
+                }
+            };
+            let roles = resolve_scene_roles(g.player, g.first.ped);
+            let outfit = if keep_outfit { OutfitChoice::MandyBikini } else { OutfitChoice::Auto };
+            if !start_scene(
+                trio.then_some(g), roles.actor0, roles.actor1, roles.player_is_actor1,
+                anchor, yaw, false, outfit, trio.then_some(g.anchor), None, None, None,
+            ) {
+                undress::request_toast("INTIMACY", "Could not start with the selected guests.", 3.0);
+                tracing::warn!("intimacy: could not bind the selected guests at {:?}", selected.start);
+            }
+            return;
+        }
+
+        if let Some((choice, from_mission, expected, selected_pair)) = native_ui::take_choice() {
             match choice {
                 native_ui::KitchenChoice::Decline => {
                     furniture::clear_pending_scene();
@@ -1871,9 +2037,15 @@ fn tick_frame() {
                     };
                     if let Some(player) = local_player_ped() {
                         if let Some(ppos) = entity_world_pos(player) {
-                            let partner = dialog_partner(player,ppos,from_mission)
-                                .filter(|(_,identity)| identity.matches(expected,from_mission));
-                            if let Some((ped,_)) = partner {
+                            let partner = dialog_partner(player, ppos, from_mission)
+                                .filter(|(_, identity)| identity.matches(expected, from_mission))
+                                .filter(|&(ped, identity)| selected_pair.is_none_or(|selected| {
+                                    let needs_bed = selected.start == bootycall::GuestStart::Bed;
+                                    needs_bed == pending_furniture.is_some()
+                                        && selected.guests.first.matches_dialog(ped, identity)
+                                        && selected.guests.pair_ready()
+                                }));
+                            if let Some((ped, _)) = partner {
                                 let (anchor, yaw, anchor_filter, exit_spots, lock_veh, car_constraint) = if let Some(ft) = pending_furniture {
                                     let veh = (ft.kind.is_car() && ft.entity != 0).then_some(ft.entity);
                                     tracing::info!(
@@ -1900,6 +2072,7 @@ fn tick_frame() {
                                 };
                                 let roles = resolve_scene_roles(player, ped);
                                 if !start_scene(
+                                    None,
                                     roles.actor0,
                                     roles.actor1,
                                     roles.player_is_actor1,
@@ -2030,6 +2203,10 @@ fn tick_frame() {
         let quick_start = kb_act_ex(keybinds::Action::QuickStart, &freeroam_kb_mods)
             || pad_act_ex(keybinds::PadAction::QuickStart, freeroam_mods);
         if quick_start {
+            if bootycall::open_guest_selection(bootycall::GuestStart::Quick { keep_outfit: shift_held }) {
+                mute_dualsense_outputs();
+                return;
+            }
             if let Some(player) = local_player_ped() {
                 if let Some(ppos) = entity_world_pos(player) {
                     let partner = bootycall::active_scene_partner_ped()
@@ -2045,6 +2222,7 @@ fn tick_frame() {
                         let in_house = !roles.player_is_actor1 && mandy_sink::is_in_mandy_house(ppos);
                         let choice = if shift_held { OutfitChoice::MandyBikini } else { OutfitChoice::Auto };
                         start_scene(
+                            None,
                             roles.actor0,
                             roles.actor1,
                             roles.player_is_actor1,
@@ -2085,7 +2263,8 @@ fn tick_frame() {
         outfit::Event::Idle
     };
     match outfit_event {
-        outfit::Event::Menu(focus, toggle) => {
+        outfit::Event::Menu(mut focus, toggle) => {
+            if first_female { focus.female = true; }
             undress::scene::select(Some(focus), toggle);
             let _ = mouse::take_deltas();
             return;
@@ -2192,11 +2371,11 @@ fn tick_frame() {
         };
         let toast_label = if bikini_mode {
             if player_is_actor1 {
-                undress::request_strip(actor0, StripLevel::BottomsOnly, false);
+                undress::request_strip(actor0, if first_female { StripLevel::Bikini } else { StripLevel::BottomsOnly }, first_female);
                 undress::request_strip(actor1, StripLevel::Bikini, true);
                 "Keep Outfits"
             } else {
-                undress::request_strip(actor0, StripLevel::Full, false);
+                undress::request_strip(actor0, StripLevel::Full, first_female);
                 undress::request_strip(actor1, StripLevel::Bikini, true);
                 if is_mandy_ped(actor1) { "Mandy's Bikini" } else { "Partner's Outfit" }
             }
@@ -2204,14 +2383,20 @@ fn tick_frame() {
             undress::request_restore_all();
             "Original Outfits"
         } else if next == StripLevel::Top {
-            undress::request_strip(actor0, StripLevel::Top, false);
+            undress::request_strip(actor0, StripLevel::Top, first_female);
             undress::request_strip(actor1, StripLevel::Top, true);
             "Top Off"
         } else {
-            undress::request_strip(actor0, StripLevel::Full, false);
+            undress::request_strip(actor0, StripLevel::Full, first_female);
             undress::request_strip(actor1, StripLevel::Full, true);
             "Completely Nude"
         };
+        if let Some(g) = guests {
+            if next != StripLevel::None {
+                let level = if bikini_mode && g.second.male { StripLevel::BottomsOnly } else { next };
+                undress::request_strip(g.second.ped, level, !g.second.male);
+            }
+        }
         scene_toast("OUTFIT", toast_label, 2.5);
         tracing::info!("intimacy: outfit mode -> {toast_label} (level={next:?}, bikini_mode={bikini_mode})");
     }
@@ -3573,14 +3758,62 @@ pub fn install(base: usize) {
 mod anchor_filter_tests {
     use super::*;
 
+    fn stub_actor(rig_kind: u16) -> crate::pack::ActorClip {
+        crate::pack::ActorClip { root_offset: Vec3::ZERO, root_yaw: 0.0, rig_kind, tracks: vec![] }
+    }
+
     fn stub_pack(id: &str, anchor_type: &str) -> AnimPack {
         AnimPack {
             id: id.into(),
             name: id.into(),
             anchor_type: anchor_type.into(),
             first_person_pack: false,
-            stages: Vec::new(),
+            stages: vec![crate::pack::Stage {
+                id: "initial".into(),
+                label: "Initial".into(),
+                strip: crate::pack::StripLevel::Full,
+                default_speed: 1.0,
+                penis_bend_deg: 0.0,
+                oral_mouth_open: 0.0,
+                oral_role: crate::pack::OralRole::None,
+                contact_mode: crate::pack::ContactMode::Vaginal,
+                depth_limit_m: 0.145,
+                baked_alignment: false,
+                clip: crate::pack::PanimClip { fps: 30.0, frame_count: 1, duration: 0.0, looping: true, actors: vec![stub_actor(0), stub_actor(1)] },
+            }],
         }
+    }
+
+    #[test]
+    fn actual_guest_packs_stay_with_the_selected_cast() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("packs");
+        let mut packs: Vec<_> = ["foot_pleasure", "pair_ff", "threesome_mff",
+            "threesome_mmf", "threesome_fff", "foot_worship"].into_iter()
+            .map(|id| pack::load_pack_dir(&root.join(id)).unwrap()).collect();
+        for (index, anchor, count) in [(2, "trio_mff", 5), (3, "trio_mmf", 3), (4, "trio_fff", 3)] {
+            let filter = Some(anchor);
+            assert!(roster_matches(Some(anchor), filter));
+            assert!(!roster_matches(Some(anchor), None));
+            assert!(!roster_matches(Some(anchor), Some("bed")));
+            assert!(!roster_matches(None, Some(anchor)));
+            for preferred in 0..packs.len() {
+                assert_eq!(select_matching_pack_index(&packs, preferred, filter, true, true), Some(index));
+            }
+            for stage in 0..count {
+                for delta in [-1, 1] {
+                    let expected = (stage as isize + delta).rem_euclid(count as isize) as usize;
+                    assert_eq!(step_stage_across_packs(&packs, index, stage, filter, delta), Some((index, expected, 1, 1)));
+                    assert_eq!(jump_to_pack(&packs, index, filter, delta), None);
+                }
+            }
+            assert_eq!(step_stage_across_packs(&packs, 0, 0, filter, 1), None);
+        }
+        assert!(!roster_matches(Some("trio_mff"), Some("trio_fff")));
+        assert_eq!(select_matching_pack_index(&packs, 2, None, false, true), Some(0));
+        assert_eq!(jump_to_pack(&packs, 0, None, 1), Some((5, 0, 2, 2)));
+        assert_eq!(select_matching_pack_index(&packs, 4, Some("pair_ff"), true, true), Some(1));
+        packs[2].stages[1].clip.actors.pop();
+        assert_eq!(select_matching_pack_index(&packs, 2, Some("trio_mff"), false, false), None);
     }
 
     #[test]
@@ -3628,20 +3861,7 @@ mod anchor_filter_tests {
         // Seamless cross-pack stage cycling across matching bed packs (Lucia -> Jason bedroom packs).
         let stub_with_stages = |id: &str, anchor: &str, count: usize| {
             let mut p = stub_pack(id, anchor);
-            p.stages = (0..count)
-                .map(|i| crate::pack::Stage {
-                    id: format!("s{i}"),
-                    label: format!("Stage {i}"),
-                    strip: crate::pack::StripLevel::Full,
-                    default_speed: 1.0,
-                    penis_bend_deg: 0.0,
-                    oral_mouth_open: 0.0,
-                    oral_role: crate::pack::OralRole::None,
-                    contact_mode: crate::pack::ContactMode::Vaginal,
-                    depth_limit_m: 0.145,
-                    clip: crate::pack::PanimClip { fps: 30.0, frame_count: 1, duration: 0.0, looping: true, actors: Vec::new() },
-                })
-                .collect();
+            p.stages.resize(count, p.stages[0].clone());
             p
         };
         let multi = vec![

@@ -1,0 +1,34 @@
+{
+  "id": "pair_ff",
+  "name": "Pair FF",
+  "version": 1,
+  "anchor_type": "pair_ff",
+  "stages": [
+    {
+      "id": "01_cuddling",
+      "label": "Cuddling",
+      "file": "01_cuddling.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "FlufyfoxOstimGirlscudle_1"
+    },
+    {
+      "id": "02_close_kiss",
+      "label": "Close Kiss",
+      "file": "02_close_kiss.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "FlufyfoxOstimLesbkiss_3"
+    }
+  ]
+}

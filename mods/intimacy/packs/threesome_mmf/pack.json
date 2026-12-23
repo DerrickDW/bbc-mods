@@ -1,0 +1,47 @@
+{
+  "id": "threesome_mmf",
+  "name": "Trio MMF",
+  "version": 1,
+  "anchor_type": "trio_mmf",
+  "stages": [
+    {
+      "id": "01_kneeling_together",
+      "label": "Kneeling Together",
+      "file": "01_kneeling_together.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "FlufyfoxOstimDoublebjmmf_1"
+    },
+    {
+      "id": "02_kneeling_turn",
+      "label": "Kneeling Turn",
+      "file": "02_kneeling_turn.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "FlufyfoxOstimDoublebjmmf_3"
+    },
+    {
+      "id": "03_low_squat",
+      "label": "Low Squat",
+      "file": "03_low_squat.panim",
+      "loop": true,
+      "strip": "full",
+      "default_speed": 1.0,
+      "contact_mode": "none",
+      "oral_role": "none",
+      "oral_mouth_open": 0.0,
+      "baked_alignment": true,
+      "source": "BillyyExt_B_B_3pSquatServ_2"
+    }
+  ]
+}
