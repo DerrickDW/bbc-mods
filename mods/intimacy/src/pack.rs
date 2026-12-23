@@ -1106,6 +1106,15 @@ mod tests {
     }
 
     #[test]
+    fn wall_seduction_uses_pelvic_alignment() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packs/public_wall");
+        let wall = load_pack_dir(&dir).unwrap();
+        let stage = wall.stages.iter().find(|s| s.id == "12_wall_seduction").unwrap();
+        assert_eq!(stage.contact_mode, ContactMode::Vaginal);
+        assert_eq!(stage.oral_role, OralRole::None);
+    }
+
+    #[test]
     fn contact_mode_classifies_boobjob_foreplay_oral_and_vaginal_cleanly() {
         let packs_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packs");
         if !packs_root.is_dir() {
