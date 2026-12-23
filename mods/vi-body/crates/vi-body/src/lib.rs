@@ -125,7 +125,7 @@ fn arm_post_shower_outfit_restore(slot: CharacterSlot, now_ms: u64) {
     }
 }
 
-/// Computes atomic `Step`s to restore the player's exact pre-shower outfit if GTA 6's shower
+/// Computes atomic `Step`s to restore the player's exact pre-shower outfit if the game's shower
 /// script fell back to the protagonist's default outfit (e.g., because the pre-shower outfit was
 /// a `DYNAMIC_OUTFIT_XX` or cross-character pin). Never touches hair, makeup, face, or skin tone.
 fn build_shower_outfit_restore_steps_inner(
@@ -225,7 +225,7 @@ fn take_post_shower_outfit_restore_steps(
         wardrobe_naked::item_def_exists,
     );
     if !steps.is_empty() {
-        // Extend window cleanly if GTA 6 fires a delayed post-shower default-outfit snap.
+        // Extend window cleanly if the game fires a delayed post-shower default-outfit snap.
         if let Ok(mut g) = SHOWER_OUTFIT_GUARD.lock() {
             if g.slot == Some(slot) && !g.pre_shower.is_empty() {
                 g.restore_until_ms = g.restore_until_ms.max(now_ms.saturating_add(12_000));
@@ -526,7 +526,6 @@ static WARDROBE_EXIT_LOCKED: AtomicBool = AtomicBool::new(false);
 static LAST_WARDROBE_ACTIVE_MS: AtomicU64 = AtomicU64::new(0);
 static PREV_IN_TATTOO_PARLOR: AtomicBool = AtomicBool::new(false);
 static PREV_IN_CLOTHING_STORE: AtomicBool = AtomicBool::new(false);
-static PREV_IN_SALON: AtomicBool = AtomicBool::new(false);
 static APPLIED_PEDS: OnceLock<Mutex<HashMap<(usize, u32), AppliedPedState>>> = OnceLock::new();
 
 pub(crate) fn now_ms() -> u64 {
@@ -580,6 +579,10 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
             wardrobe_studio::refresh_all_labels(now);
             obody_ui::on_presets_hot_reloaded();
         }
+    }
+
+    if PREV_IN_WARDROBE.load(Ordering::Acquire) {
+        hair_makeup::finish_accessory_commit(now);
     }
 
     // 2. Tick native Wardrobe Body Studio Left/Right scrubbing, native OBody NPC picker window,
@@ -681,16 +684,12 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                 }
             }
         }
-        let cur_in_salon = hair_makeup::is_salon_catalog(active_shop_cat);
-        let prev_in_salon = PREV_IN_SALON.swap(cur_in_salon, Ordering::AcqRel);
-        if !prev_in_salon && cur_in_salon {
-            hair_makeup::remember_salon_hair(player_slot);
-        }
-        if prev_in_salon && !cur_in_salon {
-            if let Some(pslot) = player_slot {
-                hair_makeup::adopt_salon_grooming_on_exit(pslot);
-            }
-        }
+        let cur_in_salon = hair_makeup::tick_salon(
+            wardrobe_studio::salon_open(),
+            in_wardrobe || cur_in_clothing_store || cur_in_tattoo_parlor,
+            player.zip(player_slot),
+            now,
+        );
         let cur_player_ptr = player.unwrap_or(0);
         if cur_player_ptr != 0 {
             let prev_player_ptr = LAST_PLAYER_PED.swap(cur_player_ptr, Ordering::AcqRel);
@@ -915,7 +914,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                 let last_native_req = obody_naked::last_native_req_apply_ms();
                 let native_req_settled =
                     last_native_req == 0 || now.saturating_sub(last_native_req) >= 150;
-                let allow_live_edit = should_allow_live_edit_composer(
+                let allow_live_edit = !cur_in_salon && should_allow_live_edit_composer(
                     in_wardrobe,
                     wardrobe_exiting,
                     on_body_tab,
@@ -925,7 +924,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                     eligible,
                     ped_settled,
                 );
-                let allow_bg_persist = should_allow_body_slot_persist(
+                let allow_bg_persist = !cur_in_salon && should_allow_body_slot_persist(
                     in_wardrobe,
                     wardrobe_exiting,
                     is_player,
@@ -1013,9 +1012,9 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                         || check_acc_reload_restore
                     {
                         let cur_worn = wardrobe_naked::worn_pieces(row.ped);
-                        // Detect when GTA 6 natively strips `player_ped` 100% naked for an in-world
+                        // Detect when the game natively strips `player_ped` 100% naked for an in-world
                         // activity such as taking a Shower (NOT our Wardrobe "Naked" outfit).
-                        // Stay 100% hands-off while showering so GTA 6's shower script cleanly
+                        // Stay 100% hands-off while showering so the game's shower script cleanly
                         // washes off makeup AND preserves the player's exact pre-shower outfit!
                         let in_shower_now = is_player
                             && !in_wardrobe
@@ -1133,7 +1132,7 @@ unsafe extern "system" fn hook_scr_update_all(ins_count: u32) {
                                 // Grooming (hair/makeup/nails) restores ONLY on initial post-reload
                                 // sync so Salon, Mirror, and Shower edits are never fought.
                                 // Tattoos & Piercings are checked on EVERY settled freeroam tick
-                                // (regardless of `clothing_changed`) so GTA 6's Stage 2 post-shower
+                                // (regardless of `clothing_changed`) so the game's Stage 2 post-shower
                                 // pass (`REQ_ATTACH mode=1`, which keeps clothes while wiping all
                                 // `IsBodySlot == 1` tattoos/piercings) is caught immediately!
                                 let restore_grooming = !next.persist_mods_initial_synced;
@@ -1755,7 +1754,7 @@ mod tests {
                 slot: 0xD7C6_BADD, // Shoes
             },
         ];
-        // After shower, GTA 6 fell back to Default Lucia Outfit (t-shirt + pants + default shoes)
+        // After shower, the game fell back to Default Lucia Outfit (t-shirt + pants + default shoes)
         // and washed off makeup (no makeup worn).
         let after_shower_default = vec![
             wardrobe_naked::WornPiece {

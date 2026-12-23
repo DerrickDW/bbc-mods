@@ -495,14 +495,17 @@ function renderMods() {
   if (!m) return;
   const hero = el("div", "hero" + (m.always_on ? " menu" : ""));
   hero.append(el("h1", null, m.name), el("div", "meta", (chineseUI ? `v${m.version}  ·  ${m.tag || "模组"}` : `v${m.version}  ·  ${m.tag || "MOD"}`)));
-  d.append(hero, el("div", "desc", m.description));
+  const isHook = m.id === "bbcvi-hook";
+  d.append(hero);
+  // The help bar already shows the description. Keep the folder guide in view.
+  if (!isHook) d.append(el("div", "desc", m.description));
   if (m.always_on) {
     d.append(el("div", "included", S.installed
       ? (chineseUI ? "随模组支持一同提供。在游戏内按 ESC：你会在“设置”下方找到它。" : "Included with mod support. Press ESC in game: you'll find it below Settings.")
       : (chineseUI ? "随模组支持一同提供：请在“安装”标签页中安装。" : "Comes with mod support: install it on the Install tab.")));
     return;
   }
-  d.append(el("div", "section-title", (chineseUI ? "开关" : "Switches")));
+  if (!isHook) d.append(el("div", "section-title", (chineseUI ? "开关" : "Switches")));
   const box = el("div", "switches changer");
   m.switches.forEach((s, j) => {
     const needsOff = s.needs && !switchOn(s.needs);
@@ -538,13 +541,41 @@ function renderMods() {
     zones[1].push({ el: r, help: s.help, act: () => toggle(), left: () => toggle(false), right: () => toggle(true), disabled: needsOff });
   });
   d.append(box);
-  if (m.id === "bbcvi-hook") {
-    const actions = el("div", "actions-row");
+  if (isHook) {
+    hero.classList.add("hook");
+    d.append(el("div", "section-title", chineseUI ? "模组安装位置" : "Where to put your mods"));
+    const guide = el("div", "hook-guide");
+    guide.append(el("div", null, chineseUI
+      ? "关闭游戏，打开 mods.ini 所在的文件夹（VODKA 的 vodka.exe 所在目录或 LARP 的 bin 上一级目录）。解压可信的模组并按需创建文件夹。"
+      : "Close the game. Open the folder with mods.ini (beside vodka.exe on VODKA or one level above bin on LARP). Extract trusted mods and create any missing folders."));
+    const folders = el("dl");
+    for (const [label, path] of [
+      [chineseUI ? "Luau 脚本 (.luau)" : "Luau scripts (.luau)", "mods\\BBCVIHook\\scripts\\"],
+      [chineseUI ? "ViceHook 脚本 (.asi)" : "ViceHook scripts (.asi)", "mods\\BBCVIHook\\vice\\"],
+      [chineseUI ? "VISE 格式原生插件" : "VISE-style native plugins", "mods\\BBCVIHook\\plugins\\"],
+      [chineseUI ? "BBCVIHook SDK 插件" : "BBCVIHook SDK plugins", "mods\\BBCVIHook\\"],
+    ]) {
+      folders.append(el("dt", null, label), el("dd", null, path));
+    }
+    guide.append(folders, el("div", null, chineseUI
+      ? "将 .luau 主脚本直接放入 scripts。请勿覆盖内置的 compat 和 lib 文件夹。"
+      : "Put the main .luau file directly in scripts. Leave the bundled compat and lib folders intact."));
+    d.append(guide);
+    const actions = el("div", "actions-row hook-actions");
+    const folder = el("button", "btn primary", chineseUI ? "打开启动器文件夹" : "Open launcher folder");
+    folder.disabled = !S.root;
+    const openFolder = () => call("open_folder");
+    folder.onclick = openFolder;
+    actions.append(folder);
+    zones[1].push({
+      el: folder, act: openFolder, disabled: folder.disabled,
+      help: chineseUI ? "从启动器文件夹进入 mods\\BBCVIHook。" : "From the launcher folder, open mods\\BBCVIHook.",
+    });
     const link = el("button", "btn", chineseUI ? "安装说明与 SDK" : "Setup & SDK");
     const open = () => call("open_bbcvi_hook");
     link.onclick = open;
     actions.append(link);
-    zones[1].push({ el: link, help: m.description, act: open });
+    zones[1].push({ el: link, act: open, help: chineseUI ? "在 GitHub 上查看 BBCVIHook 安装说明和 SDK。" : "Open the BBCVIHook setup guide and SDK on GitHub." });
     d.append(actions);
   }
   if (m.id === "custom-radio") {

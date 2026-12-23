@@ -7,6 +7,7 @@ use wardrobe_studio::read_safe as read;
 const FINALIZE: usize = 0x0277_43b0;
 const SHOP: u32 = 0x08d1_7348;
 const SERVICE: u32 = 0x17ca_1d94;
+const SCRIPT_APPLY_RET: usize = 0x03eb_92a7;
 const LUCIA: u32 = 0xd058_819f;
 const JASON: u32 = 0x072b_3ff4;
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
@@ -92,9 +93,14 @@ fn stored_outfit(base: usize, id: u32) -> bool {
     lookup(id, &mut owner, &mut slot) != 0
 }
 
-// Observe the application boundary too. This distinguishes a merged request
-// from a different request applied afterwards. Never edit a finalized list.
-pub(crate) fn trace_apply(ped: usize, id: u32, ret: usize) {
+// Both #109 sessions applied the wardrobe service request to the player
+// here. Shop previews use a different site and a different ped.
+fn accessory_commit(player: bool, caller: Option<usize>, site: Option<(u32, u32)>) -> bool {
+    player && caller == Some(SCRIPT_APPLY_RET) && site == Some((SERVICE, 0x2bb5d1))
+}
+
+// Observe the application boundary without editing the finalized request.
+pub(crate) fn on_apply(ped: usize, id: u32, ret: usize) {
     static APPLIES: AtomicU32 = AtomicU32::new(0);
     static EXITS: AtomicU32 = AtomicU32::new(0);
     if !state::is_enabled() || !rva::is_valid_ptr(ped) {
@@ -102,17 +108,15 @@ pub(crate) fn trace_apply(ped: usize, id: u32, ret: usize) {
     }
     let caller = ret.checked_sub(rva::base()).filter(|&n| n < 0x0600_0000);
     let loading = caller == Some(0x0277_2214);
-    let exiting =
-        !wardrobe_studio::in_wardrobe() && crate::WARDROBE_EXIT_LOCKED.load(Ordering::Acquire);
-    if !loading {
-        if exiting {
-            if EXITS.fetch_add(1, Ordering::Relaxed) >= 64 {
-                return;
-            }
-        } else if !wardrobe_studio::in_wardrobe() || APPLIES.fetch_add(1, Ordering::Relaxed) >= 160
-        {
-            return;
-        }
+    let menu = wardrobe_studio::in_wardrobe();
+    let exiting = !menu && crate::WARDROBE_EXIT_LOCKED.load(Ordering::Acquire);
+    let report = loading || if exiting {
+        EXITS.fetch_add(1, Ordering::Relaxed) < 64
+    } else {
+        menu && APPLIES.fetch_add(1, Ordering::Relaxed) < 160
+    };
+    if !report && (!menu || caller != Some(SCRIPT_APPLY_RET)) {
+        return;
     }
     let Some(player) = rva::local_player_ped() else {
         return;
@@ -123,10 +127,16 @@ pub(crate) fn trace_apply(ped: usize, id: u32, ret: usize) {
     let Some(slot) = character(model, 0, None) else {
         return;
     };
-    if ped != player && (loading || model_key(ped) != Some(model)) {
+    if ped != player && (!report || loading || model_key(ped) != Some(model)) {
         return;
     }
     let site = if loading { None } else { script_site() };
+    if accessory_commit(ped == player, caller, site) && wardrobe_studio::on_accessories_tab() {
+        hair_makeup::begin_accessory_commit(slot, player);
+    }
+    if !report {
+        return;
+    }
     tracing::info!(
         "vi_body [appearance]: pre-apply {slot:?} exiting={exiting} req={id:#x} player={} caller={caller:x?} site={site:x?}",
         ped == player
@@ -303,6 +313,17 @@ pub(super) fn install(base: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_native_player_commit_can_change_earrings() {
+        let site = Some((SERVICE, 0x2bb5d1));
+        let caller = Some(0x03eb_92a7);
+        assert!(accessory_commit(true, caller, site));
+        assert!(!accessory_commit(false, caller, site));
+        assert!(!accessory_commit(true, caller, Some((SHOP, 0x1e3376))));
+        assert!(!accessory_commit(true, caller, Some((SERVICE, 0x2bb454))));
+        assert!(!accessory_commit(true, Some(0x0277_2214), site));
+    }
 
     #[test]
     fn decode_native_callback_and_save_frame_with_full_generation() {

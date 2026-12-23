@@ -5,7 +5,7 @@
 //! - `0x01AD_8E10` (`REQ_ATTACH`): read-only tracking of which request IDs belong to `player_ped`.
 //! - `0x0277_82F0` (`REQ_APPLY`): read-only detection of save-game outfit loads (`title+0x2772214`)
 //!   so any save-loaded accessories dropped by a post-load script (`title+0x3eb92a7`) can be
-//!   restored directly from what the real GTA 6 save file loaded (zero fake disk stand-ins).
+//!   restored directly from what the actual game save file loaded (zero fake disk stand-ins).
 //! - `0x02F7_FB70` (`RemoveItemFromPedAndInventory`): blocks automatic animation/task/interior
 //!   accessory removal from `player_ped` + `CInventory` outside Wardrobe/Shop/Wheel.
 //! - `0x02F7_BDC0` (`TakeOffSlotSafe`): blocks automatic slot take-off on `player_ped`.
@@ -195,7 +195,7 @@ std::arch::global_asm!(
     hook_req_remove = sym hook_req_remove,
 );
 
-/// Verified wearable accessory / headwear / eyewear / jewelry slots that vanilla GTA 6 strips
+/// Verified wearable accessory / headwear / eyewear / jewelry slots that the base game strips
 /// automatically in safehouses, interiors, vehicles, animations, or post-reload scripts.
 ///
 /// NEVER includes clothing (shirts/pants/shoes/underwear), body/skin/head, hair, nails,
@@ -385,7 +385,7 @@ extern "win64" fn on_req_attach_cb(ped: usize, req_id: u32) {
 }
 
 extern "win64" fn on_req_apply_cb(ped: usize, req_id: u32, ret_addr: usize) {
-    crate::live_preview::trace_apply(ped, req_id, ret_addr);
+    crate::live_preview::on_apply(ped, req_id, ret_addr);
     if !state::is_enabled() || ped == 0 || rva::local_player_ped() != Some(ped) {
         return;
     }

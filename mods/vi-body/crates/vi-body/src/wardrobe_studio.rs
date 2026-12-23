@@ -999,6 +999,36 @@ pub(crate) fn set_in_our_refresh(v: bool) {
 }
 static IN_WARDROBE: AtomicBool = AtomicBool::new(false);
 static ON_BODY_TAB: AtomicBool = AtomicBool::new(false);
+static SALON_OPEN: AtomicBool = AtomicBool::new(false);
+static SALON_QUERY_MS: AtomicU64 = AtomicU64::new(0);
+
+// #114: the salon probes NODE_WARDROBE while changing categories and buying
+// makeup. The active SHOP_MENU owns the visit, even if its item source changes.
+fn salon_visit(active: bool, was_open: bool, catalog: u32, query_age_ms: u64) -> bool {
+    active && (was_open || (hair_makeup::is_salon_catalog(catalog) && query_age_ms <= 2000))
+}
+
+pub(crate) fn salon_open() -> bool {
+    SALON_OPEN.load(Ordering::Acquire)
+}
+
+fn track_salon_menu(now: u64) {
+    let cat = LAST_CATALOG.load(Ordering::Acquire);
+    let was_open = salon_open();
+    let query = SALON_QUERY_MS.load(Ordering::Acquire);
+    let age = now.saturating_sub(query);
+    if !was_open && (query == 0 || age > 2000 || !hair_makeup::is_salon_catalog(cat)) {
+        return;
+    }
+    let open = salon_visit(rva::is_uiapp_active(rva::SHOP_MENU_APP_HASH), was_open, cat, age);
+    if was_open != open {
+        if !open {
+            SALON_QUERY_MS.store(0, Ordering::Release);
+        }
+        SALON_OPEN.store(open, Ordering::Release);
+        tracing::info!("vi_body [salon]: catalog={cat:#010x} open={open}");
+    }
+}
 
 pub(crate) fn in_wardrobe() -> bool {
     IN_WARDROBE.load(Ordering::Acquire)
@@ -1008,6 +1038,22 @@ pub(crate) fn on_body_tab() -> bool {
     IN_WARDROBE.load(Ordering::Acquire) && ON_BODY_TAB.load(Ordering::Acquire)
 }
 
+// Accessories is the last native tab before Body Studio. Use the live visible
+// index so hiding One Pieces or appending Mandy & Vicki doesn't shift the match.
+fn accessories_tab(tab: u32, body: u32) -> bool {
+    body != u32::MAX && tab.checked_add(1) == Some(body)
+}
+
+pub(crate) fn on_accessories_tab() -> bool {
+    if !in_wardrobe() || on_body_tab() {
+        return false;
+    }
+    let Ok(body) = TREE.try_lock().map(|t| t.body_tab_idx) else {
+        return false;
+    };
+    SESSION.try_lock().is_ok_and(|s| s.in_wardrobe && !s.on_body_tab && accessories_tab(s.cur_tab, body))
+}
+
 /// Returns the active non-wardrobe shop catalog hash while `SHOP_ROOT` is live (`0` if no shop
 /// is open or if the active shop is Safehouse/Car Wardrobe).
 pub(crate) fn active_shop_catalog() -> u32 {
@@ -1015,6 +1061,9 @@ pub(crate) fn active_shop_catalog() -> u32 {
         return 0;
     }
     let cat = LAST_CATALOG.load(Ordering::Acquire);
+    if hair_makeup::is_salon_catalog(cat) {
+        return if salon_open() { cat } else { 0 };
+    }
     if cat == 0 || is_wardrobe_catalog(cat) {
         return 0;
     }
@@ -5416,6 +5465,7 @@ fn leave_body_tab(reason: &str) {
 /// plus smooth hold-repeat Left/Right scrubbing (D-Pad, Left Stick, Arrow keys, or A/D) while
 /// the player is inside our native Wardrobe `"Body Studio"` tab.
 pub fn tick(now_ms: u64) {
+    track_salon_menu(now_ms);
     // Drain any queued save/delete/reset feed toast safely on the game script thread.
     if let Some((title, body)) = PENDING_TOAST.try_lock().ok().and_then(|mut g| g.take()) {
         unsafe {
@@ -7122,7 +7172,17 @@ fn read_path(path_arr: usize) -> (u32, [u32; 3]) {
 }
 
 unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: u32) -> usize {
+    let orig: extern "win64" fn(u32, usize, u32) -> usize =
+        unsafe { std::mem::transmute(ORIG_SUBCATS.load(Ordering::Acquire)) };
+    if salon_open() {
+        // Forward the query to the game without opening Body Studio or
+        // replacing the salon catalog used by the exit/persistence code.
+        return orig(catalog, path_arr, flags);
+    }
     let mut resync_tabs = false;
+    if hair_makeup::is_salon_catalog(catalog) {
+        SALON_QUERY_MS.store(crate::now_ms(), Ordering::Release);
+    }
     if catalog != 0 {
         LAST_CATALOG.store(catalog, Ordering::Release);
     }
@@ -7255,8 +7315,6 @@ unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: 
             );
         }
     }
-    let orig: extern "win64" fn(u32, usize, u32) -> usize =
-        unsafe { std::mem::transmute(ORIG_SUBCATS.load(Ordering::Acquire)) };
     let ret = orig(catalog, path_arr, flags);
     if resync_tabs {
         // Re-sync `body_tab_idx` and `total_tabs` AFTER `bbc_mods.dll`'s `wardrobe.rs`
@@ -7704,7 +7762,7 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                                 _ => {}
                             }
                         } else {
-                            // Top-level 9-category Body Studio menu: let GTA 6 natively drill in on Select!
+                            // Top-level 9-category Body Studio menu: let the game natively drill in on Select!
                             match ev[0] {
                                 EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
                                     let idx = ev[1] as usize;
@@ -7737,7 +7795,7 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                                             s.pending_category_enter = Some((target_cat, now));
                                         }
                                     }
-                                    // Pass through so GTA 6 natively opens the selected category!
+                                    // Pass through so the game natively opens the selected category!
                                 }
                                 EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_select(ev[1]) || is_select(ev[2]) => {
                                     let idx = SESSION.lock().map(|s| s.focused_idx).unwrap_or(0);
@@ -7746,7 +7804,7 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                                             s.pending_category_enter = Some((target_cat, now));
                                         }
                                     }
-                                    // Pass through so GTA 6 natively opens the selected category!
+                                    // Pass through so the game natively opens the selected category!
                                 }
                                 EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_back_or_exit(ev[1]) || is_back_or_exit(ev[2]) => {
                                     let is_exit = is_exit_only(ev[1]) || is_exit_only(ev[2]);
@@ -8151,6 +8209,16 @@ mod tests {
     }
 
     #[test]
+    fn accessories_uses_the_visible_native_tab_before_body_studio() {
+        assert!(accessories_tab(5, compute_visible_body_tab_idx(8, 1)));
+        assert!(accessories_tab(5, compute_visible_body_tab_idx(7, 0)));
+        assert!(accessories_tab(4, compute_visible_body_tab_idx(6, 0)));
+        assert!(!accessories_tab(0, 6));
+        assert!(!accessories_tab(6, 6));
+        assert!(!accessories_tab(5, u32::MAX));
+    }
+
+    #[test]
     fn visible_body_tab_index_matches_jason_and_lucia_layouts() {
         // Jason (6 visible tabs, 0 trailing tabs after Body Studio): index 5
         assert_eq!(compute_visible_body_tab_idx(6, 0), 5);
@@ -8195,6 +8263,20 @@ mod tests {
         root[0x108 / 8] = list.as_ptr() as usize;
         root[0x110 / 8] = 0;
         assert_eq!(slider_category_at_root(ptr, CAT_WARDROBE_JASON, CharacterSlot::Jason), None);
+    }
+
+    #[test]
+    fn salon_owns_the_menu_through_category_changes_until_exit() {
+        for catalog in [0x1546_FB62, 0x50D3_744E, 0x817A_7937, 0xE993_EC0D, 0xF524_4559] {
+            assert!(!salon_visit(false, false, catalog, 0));
+            assert!(salon_visit(true, false, catalog, 613));
+            assert!(salon_visit(true, true, CAT_WARDROBE_LUCIA, 12_000));
+            assert!(salon_visit(true, true, 0, 28_000));
+            assert!(!salon_visit(false, true, catalog, 30_000));
+            assert!(!salon_visit(true, false, catalog, 30_000));
+        }
+        assert!(!salon_visit(true, false, CAT_WARDROBE_JASON, 20));
+        assert!(!salon_visit(true, false, CAT_WARDROBE_LUCIA, 20));
     }
 
     #[test]

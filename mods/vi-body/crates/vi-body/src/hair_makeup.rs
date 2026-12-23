@@ -499,20 +499,89 @@ struct SalonHair {
     item: u32,
 }
 
-static SALON_ENTRY: Mutex<Option<SalonHair>> = Mutex::new(None);
+type SalonLook = HashMap<u32, (u32, u32)>;
 
-pub fn remember_salon_hair(slot: Option<CharacterSlot>) {
-    let entry = slot.and_then(|slot| {
-        let ped = rva::local_player_ped()?;
-        let item = wardrobe_naked::worn_pieces(ped).into_iter()
-            .find(|p| p.slot == SLOT_HAIR && p.item != 0)?.item;
-        Some(SalonHair { slot, ped, item })
-    });
-    *SALON_ENTRY.lock().unwrap_or_else(|e| e.into_inner()) = entry;
+struct SalonVisit {
+    entry: SalonHair,
+    before: SalonLook,
+    closed_ms: Option<u64>,
+    candidate: Option<SalonLook>,
+}
+
+static SALON_ENTRY: Mutex<Option<SalonVisit>> = Mutex::new(None);
+
+// A purchase can arrive after SHOP_MENU closes, including in the gap
+// before the next character scan. Keep the request hook read-only until then.
+pub(crate) fn salon_handoff_pending() -> bool {
+    SALON_ENTRY.try_lock().map_or(true, |visit| visit.is_some())
+}
+
+fn salon_look(worn: &[WornPiece]) -> Option<SalonLook> {
+    if !worn.iter().any(|p| p.slot == body_details::SLOT_HEADS && p.item != 0) {
+        return None;
+    }
+    let look: SalonLook = worn.iter()
+        .filter(|p| p.item != 0 && p.slot != SLOT_SKINTONE && WARDROBE_PROTECTED_SLOTS.contains(&p.slot))
+        .map(|p| (p.slot, (p.item, p.variant)))
+        .collect();
+    (!look.is_empty()).then_some(look)
+}
+
+impl SalonVisit {
+    // The player and the preview clone may disagree as the chair closes.
+    // Require two consecutive complete player reads after the native handoff.
+    fn settled(&mut self, now: u64, look: Option<SalonLook>) -> bool {
+        let elapsed = now.saturating_sub(*self.closed_ms.get_or_insert(now));
+        // The old outfit can remain visible throughout the exit animation.
+        // Give it the full timeout before treating it as a cancelled visit.
+        let changed = look.as_ref().is_some_and(|current| *current != self.before);
+        let ready = elapsed >= 450 && changed && self.candidate == look;
+        self.candidate = look;
+        ready
+    }
+}
+
+/// Pause background composition until the salon has committed to the same player.
+pub fn tick_salon(open: bool, other_shop: bool, player: Option<(usize, CharacterSlot)>, now: u64) -> bool {
+    let mut visit = SALON_ENTRY.lock().unwrap_or_else(|e| e.into_inner());
+    if !open && visit.is_none() {
+        return false;
+    }
+    let Some((ped, slot)) = player else {
+        *visit = None;
+        return open;
+    };
+    if visit.as_ref().is_some_and(|v| v.entry.ped != ped || v.entry.slot != slot) || other_shop {
+        *visit = None;
+    }
+    if open {
+        if visit.as_ref().is_none_or(|v| v.closed_ms.is_some()) {
+            *visit = salon_look(&wardrobe_naked::complete_worn_pieces(ped)).map(|before| {
+                let item = before.get(&SLOT_HAIR).map_or(0, |p| p.0);
+                SalonVisit { entry: SalonHair { slot, ped, item }, before, closed_ms: None, candidate: None }
+            });
+        }
+        return true;
+    }
+    let Some(v) = visit.as_mut() else { return false };
+    if v.closed_ms.is_some_and(|t| now.saturating_sub(t) > 2500) {
+        *visit = None;
+        return false;
+    }
+    if !v.settled(now, salon_look(&wardrobe_naked::complete_worn_pieces(ped))) {
+        return true;
+    }
+    let Some(v) = visit.take() else { return false };
+    drop(visit);
+    if let Some(look) = v.candidate.filter(|look| *look != v.before) {
+        adopt_salon_grooming_on_exit(v.entry, look);
+        tracing::info!("vi_body [salon]: adopted settled {slot:?} grooming");
+    }
+    false
 }
 
 fn salon_replaced_hair(entry: Option<SalonHair>, slot: CharacterSlot, ped: usize, item: u32) -> bool {
-    item != 0 && entry.is_some_and(|old| old.ped == ped && old.slot == slot && old.item != item)
+    item != 0 && entry.is_some_and(|old| old.ped == ped && old.slot == slot && old.item != 0 && old.item != item)
 }
 
 /// Per-character live `SLOT_SKINTONE` (`0x2B7F_9BC8`) override chosen in Body Studio:
@@ -757,7 +826,7 @@ struct PersistentBodyMods {
     /// `(0, 0)` means explicitly cleared in Body Studio.
     grooming: HashMap<u32, (u32, u32)>,
     /// Per-slot desired piercing/earring across all 8 `PIERCING_SLOTS` (`slot -> (item, variant)`).
-    /// `(0, 0)` means explicitly cleared in Body Studio.
+    /// `(0, 0)` means explicitly cleared in Body Studio or Accessories.
     piercings: HashMap<u32, (u32, u32)>,
     /// Active tattoos (`item -> (variant, slot)`) across all 8 tattoo zones.
     tattoos: HashMap<u32, (u32, u32)>,
@@ -820,7 +889,7 @@ fn parse_pair_hex(s: &str) -> Option<(u32, u32)> {
 }
 
 /// Inserts a tattoo `(item, variant, slot)` while evicting any other tracked tattoo occupying the
-/// exact same native GTA 6 slot (`sl != 0`), preventing two tattoos sharing one slot (e.g.
+/// exact same native slot (`sl != 0`), preventing two tattoos sharing one slot (e.g.
 /// `TattooLeftLeg` + `TattooRightLeg` both on `0xd53acc89`) from fighting each other every 500ms.
 fn insert_tattoo_exclusive(map: &mut HashMap<u32, (u32, u32)>, item: u32, var: u32, slot: u32) {
     if item == 0 {
@@ -1259,27 +1328,13 @@ pub fn resync_persistent_body_mods_from_ped(slot: CharacterSlot) {
 /// Adopts newly purchased/equipped native Salon / Barber / Manicure grooming (hair, hair color,
 /// beard, makeup, brows, lashes, nails) on Salon exit so native haircuts are never reverted to an
 /// older Body Studio or FacePreset look.
-pub fn adopt_salon_grooming_on_exit(slot: CharacterSlot) {
-    let entry = SALON_ENTRY.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let Some(ped) = rva::local_player_ped() else { return };
-    let worn = wardrobe_naked::worn_pieces(ped);
-    if worn.is_empty() {
-        return;
-    }
-    let mut cur_groom = HashMap::new();
-    for p in &worn {
-        if p.item != 0
-            && p.slot != SLOT_SKINTONE
-            && WARDROBE_PROTECTED_SLOTS.contains(&p.slot)
-        {
-            cur_groom.insert(p.slot, (p.item, resolve_persist_variant(p.item, p.variant)));
-        }
-    }
-    if cur_groom.is_empty() {
-        return;
+fn adopt_salon_grooming_on_exit(entry: SalonHair, mut cur_groom: SalonLook) {
+    let SalonHair { slot, ped, .. } = entry;
+    for (item, variant) in cur_groom.values_mut() {
+        *variant = resolve_persist_variant(*item, *variant);
     }
     let item = cur_groom.get(&SLOT_HAIR).map_or(0, |v| v.0);
-    if salon_replaced_hair(entry, slot, ped, item) {
+    if salon_replaced_hair(Some(entry), slot, ped, item) {
         crate::char_mix::clear_character_hair_selection(slot);
     }
     let mut changed = false;
@@ -1584,7 +1639,7 @@ fn build_persistent_body_mods_restore_steps_inner(
     }
     // 1. Restore persisted Body Studio / FacePreset grooming (Hair, HairColor, Beard, BeardColor,
     //    Makeup, Lips, Brows, Lashes, Nails, Teeth/Grills) ONLY on initial post-reload sync
-    //    (`restore_grooming == true`). In freeroam after initial sync, GTA 6 preserves `IsBodySlot == 1`
+    //    (`restore_grooming == true`). In freeroam after initial sync, the game preserves `IsBodySlot == 1`
     //    hair/makeup across outfit switches natively, while Salon, Barbershop, Bathroom Mirror,
     //    and Shower intentionally modify/wash off hair & makeup — never revert those!
     let mut steps = if restore_grooming {
@@ -1657,8 +1712,30 @@ pub fn build_persistent_body_mods_restore_steps(
     )
 }
 
+const EARRING_SLOTS: [u32; 2] = [SLOT_PIERCING_COMBO, SLOT_PIERCING_EARLOBES];
+type Earrings = [(u32, u32); 2];
+
+#[derive(Clone, Copy)]
+struct AccessoryCommit {
+    player: usize,
+    before: Earrings,
+    expires_ms: u64,
+}
+
+fn earrings(worn: &[WornPiece]) -> Option<Earrings> {
+    // Never interpret an incomplete wardrobe rebuild as an explicit removal.
+    if !worn.iter().any(|p| p.slot == body_details::SLOT_HEADS && p.item != 0) {
+        return None;
+    }
+    Some(EARRING_SLOTS.map(|sl| {
+        worn.iter().find(|p| p.slot == sl && p.item != 0)
+            .map_or((0, 0), |p| (p.item, p.variant))
+    }))
+}
+
 struct WardrobeGroomGuard {
     slot: CharacterSlot,
+    accessory_commit: Option<AccessoryCommit>,
     /// Map of `slot_hash -> (item, variant)`. `item == 0` means explicitly cleared in Body Studio.
     pieces: HashMap<u32, (u32, u32)>,
     /// Protected piercings & earrings across all 8 `PIERCING_SLOTS` (captured on Wardrobe open
@@ -1689,6 +1766,94 @@ struct PostWardrobePlayerSync {
 
 static WARDROBE_GROOM_GUARD: Mutex<Option<WardrobeGroomGuard>> = Mutex::new(None);
 static POST_WARDROBE_PLAYER_SYNC: Mutex<Option<PostWardrobePlayerSync>> = Mutex::new(None);
+
+// The service applies directly to the player. Compare that player's actual
+// earrings on either side of the native apply, never the shop's preview clone.
+pub(crate) fn begin_accessory_commit(slot: CharacterSlot, player: usize) {
+    let Some(before) = earrings(&wardrobe_naked::complete_worn_pieces(player)) else {
+        return;
+    };
+    if let Ok(mut g) = WARDROBE_GROOM_GUARD.try_lock() {
+        if let Some(guard) = g.as_mut().filter(|g| g.slot == slot) {
+            // CPedVariation may still be rebuilding when the script returns.
+            guard.accessory_commit = Some(AccessoryCommit {
+                player,
+                before,
+                expires_ms: crate::now_ms().saturating_add(500),
+            });
+        }
+    }
+}
+
+fn adopt_earring_changes(
+    guard: &mut WardrobeGroomGuard,
+    runtime: &mut PersistentBodyMods,
+    disk: &mut PersistentBodyMods,
+    face: &BTreeMap<String, String>,
+    before: Earrings,
+    after: Earrings,
+) -> bool {
+    let mut save = false;
+    for (i, sl) in EARRING_SLOTS.into_iter().enumerate() {
+        if before[i] == after[i] {
+            continue;
+        }
+        let value = after[i];
+        guard.dirty_edits.remove(&sl);
+        guard.piercings.insert(sl, value);
+        runtime.piercings.insert(sl, value);
+        // Only override a stored selection. Vanilla earrings belong to the
+        // current game save and must not become a new cross-save preference.
+        if disk.piercings.contains_key(&sl) || face.keys().any(|key| parse_hex_u32(key) == Some(sl)) {
+            save |= disk.piercings.insert(sl, value) != Some(value);
+        }
+    }
+    save
+}
+
+// Called after the native script update returns and before the guard can
+// transfer its pre-wardrobe snapshot into the exit restore queue.
+pub(crate) fn finish_accessory_commit(now_ms: u64) {
+    let pending = WARDROBE_GROOM_GUARD.try_lock().ok().and_then(|mut g| {
+        let guard = g.as_mut()?;
+        Some((guard.slot, guard.accessory_commit.take()?))
+    });
+    let Some((slot, commit)) = pending else { return };
+    let AccessoryCommit { player, before, expires_ms } = commit;
+    if rva::local_player_ped() != Some(player) || rva::identify_ped(player) != Some(slot) {
+        return;
+    }
+    let worn = wardrobe_naked::complete_worn_pieces(player);
+    let Some(mut after) = earrings(&worn).filter(|after| *after != before) else {
+        if now_ms < expires_ms && wardrobe_studio::on_accessories_tab() {
+            if let Ok(mut g) = WARDROBE_GROOM_GUARD.lock() {
+                if let Some(guard) = g.as_mut().filter(|g| g.slot == slot) {
+                    guard.accessory_commit.get_or_insert(commit);
+                }
+            }
+        }
+        return;
+    };
+    // Resolve variants before taking any persistence locks.
+    for (i, (item, variant)) in after.iter_mut().enumerate() {
+        if *item != 0 && before[i] != (*item, *variant) {
+            *variant = resolve_persist_variant(*item, *variant);
+        }
+    }
+    let face = state::assigned_face_grooming(slot);
+    let idx = slot_idx(slot);
+    let save = {
+        let Ok(mut g) = WARDROBE_GROOM_GUARD.lock() else { return };
+        let Some(guard) = g.as_mut().filter(|g| g.slot == slot) else { return };
+        let Ok(mut runtime) = PERSISTENT_BODY_MODS.lock() else { return };
+        let Ok(mut disk) = DISK_BODY_MODS.lock() else { return };
+        adopt_earring_changes(guard, &mut runtime[idx], &mut disk[idx], &face, before, after)
+    };
+    if save {
+        save_disk_body_mods();
+    }
+    tracing::info!("vi_body [wardrobe_guard]: adopted {slot:?} Accessories earrings {before:x?} -> {after:x?}");
+}
 
 /// Captures the active protagonist's `IsBodySlot == 1` grooming pieces, all 8 piercing/earring
 /// slots, and all worn tattoos when Safehouse / Car / Store Wardrobe opens so hovering/equipping
@@ -1791,6 +1956,7 @@ pub fn on_wardrobe_opened(slot: CharacterSlot) {
     if let Ok(mut g) = WARDROBE_GROOM_GUARD.lock() {
         *g = Some(WardrobeGroomGuard {
             slot,
+            accessory_commit: None,
             pieces,
             piercings,
             dirty_edits,
@@ -1987,6 +2153,7 @@ fn update_wardrobe_guard_after_edit(
     if g.is_none() && wardrobe_studio::in_wardrobe() {
         *g = Some(WardrobeGroomGuard {
             slot,
+            accessory_commit: None,
             pieces: HashMap::new(),
             piercings: HashMap::new(),
             dirty_edits: HashMap::new(),
@@ -2297,10 +2464,13 @@ pub fn build_wardrobe_groom_restore_steps(slot: CharacterSlot, cur_worn: &[WornP
         wardrobe_naked::item_def_exists,
     );
     if !piercings.is_empty() {
+        // Let the native Accessories rows show the actual try-on/removal.
+        // Other piercings stay protected, including on clothing changes.
+        let accessories = wardrobe_studio::on_accessories_tab();
         let p_steps = build_wardrobe_groom_restore_steps_inner(
             &piercings,
             cur_worn,
-            |sl| PIERCING_SLOTS.contains(&sl),
+            |sl| PIERCING_SLOTS.contains(&sl) && !(accessories && EARRING_SLOTS.contains(&sl)),
             wardrobe_naked::item_def_exists,
         );
         for s in p_steps {
@@ -2350,7 +2520,7 @@ fn append_explicit_item_sync_steps(
         });
         if !already && !steps.iter().any(|s| s.item == it && s.add) {
             // Remove any conflicting tattoo occupying the exact same tattoo slot before adding,
-            // so GTA 6's `CPedDecoration` baker never flickers between two items in one slot.
+            // so the game's `CPedDecoration` baker never flickers between two items in one slot.
             if sl != 0 {
                 for p in cur_worn.iter().filter(|p| p.slot == sl && p.item != 0 && p.item != it) {
                     if !added_items.contains_key(&p.item)
@@ -2862,7 +3032,7 @@ pub(crate) fn item_def_skin_tone_hash_pub(item: u32) -> Option<u32> {
 }
 
 /// Reads the first `TAG_KEY_ETHNICITY` (`0x6BA0_D406`) tag on `item` (walking `+0x04` parent up to
-/// depth 5) and maps known GTA 6 ethnicity hashes to `HeadEthnicity` as a fallback when a swapped
+/// depth 5) and maps known ethnicity hashes to `HeadEthnicity` as a fallback when a swapped
 /// character's `look_0` carries neither a `SLOT_SKINTONE` piece nor `TAG_KEY_SKIN_TONE`.
 pub(crate) fn item_def_ethnicity_pub(mut item: u32) -> Option<body_core::HeadEthnicity> {
     use body_core::HeadEthnicity;
@@ -6840,6 +7010,28 @@ mod tests {
     }
 
     #[test]
+    fn salon_exit_waits_for_complete_stable_hair_and_makeup_on_player() {
+        let head = WornPiece { slot: body_details::SLOT_HEADS, item: 1, variant: 0 };
+        let dye = WornPiece { slot: SLOT_HAIRCOLOR, item: 0x6fce18c7, variant: BASE_VARIANT };
+        let makeup = WornPiece { slot: MAKEUP_PRESET_SLOTS[0], item: 77, variant: BASE_VARIANT };
+        let old = WornPiece { item: 0x8f63638e, ..dye };
+        let mut v = SalonVisit {
+            entry: SalonHair { slot: CharacterSlot::Lucia, ped: 1, item: 42 },
+            before: salon_look(&[head, old]).unwrap(), closed_ms: None, candidate: None,
+        };
+        assert!(!v.settled(1000, salon_look(&[head, old])));
+        assert!(!v.settled(1150, salon_look(&[head, old])));
+        assert!(!v.settled(1450, salon_look(&[head, old])));
+        assert!(!v.settled(1500, salon_look(&[dye])));
+        assert!(!v.settled(1600, salon_look(&[head, dye])));
+        assert!(!v.settled(1750, salon_look(&[head, dye, makeup])));
+        assert!(v.settled(1900, salon_look(&[head, makeup, dye])));
+        let saved = v.candidate.unwrap();
+        assert_eq!(saved[&dye.slot].0, dye.item);
+        assert_eq!(saved[&makeup.slot].0, makeup.item);
+    }
+
+    #[test]
     fn salon_exit_requires_a_verified_new_style_on_the_same_character() {
         let slot = CharacterSlot::Lucia;
         let entry = Some(SalonHair { slot, ped: 1, item: 42 });
@@ -6946,6 +7138,70 @@ mod tests {
         assert!(steps.iter().any(|s| s.item == 0x1F9F_4954 && !s.add));
         assert!(!steps.iter().any(|s| s.item == 0x0900_2D44)); // already matched
         assert!(!steps.iter().any(|s| s.item == 0x4F4A_1246 || s.item == 0x1111_2222));
+    }
+
+    #[test]
+    fn native_accessories_removal_survives_exit_and_preserves_other_piercings() {
+        let hoop = WornPiece { item: 0x4F4A_1246, variant: BASE_VARIANT, slot: SLOT_PIERCING_COMBO };
+        let head = WornPiece { item: 1, variant: BASE_VARIANT, slot: body_details::SLOT_HEADS };
+        let nose = WornPiece { item: 2, variant: BASE_VARIANT, slot: SLOT_PIERCING_NOSE };
+        let mut guard = WardrobeGroomGuard {
+            slot: CharacterSlot::Lucia,
+            accessory_commit: None,
+            pieces: HashMap::new(),
+            piercings: HashMap::from([
+                (hoop.slot, (hoop.item, hoop.variant)),
+                (nose.slot, (nose.item, nose.variant)),
+            ]),
+            dirty_edits: HashMap::from([(hoop.slot, (hoop.item, hoop.variant))]),
+            removed_items: HashSet::new(),
+            added_items: HashMap::new(),
+        };
+        let mut runtime = PersistentBodyMods {
+            piercings: guard.piercings.clone(),
+            ..Default::default()
+        };
+        let mut disk = PersistentBodyMods::default();
+        let face = BTreeMap::new();
+        assert!(earrings(&[]).is_none());
+        assert!(earrings(&[nose]).is_none());
+        let before = earrings(&[head, hoop, nose]).unwrap();
+        let after = earrings(&[head, nose]).unwrap();
+        // An unrelated Accessories change must not erase pending Body Studio edits.
+        assert!(!adopt_earring_changes(&mut guard, &mut runtime, &mut disk, &face, before, before));
+        assert!(guard.dirty_edits.contains_key(&hoop.slot));
+        assert!(!adopt_earring_changes(&mut guard, &mut runtime, &mut disk, &face, before, after));
+        assert!(disk.is_empty());
+        let steps = build_post_wardrobe_player_sync_steps_inner(
+            &guard.pieces, &guard.piercings, &guard.dirty_edits, &guard.removed_items,
+            &guard.added_items, &[head], |_| false, |_| true,
+        );
+        assert_eq!(steps.len(), 1);
+        assert!(steps[0].add && steps[0].item == nose.item);
+        assert!(build_persistent_body_mods_restore_steps_inner(
+            &runtime, &[head, nose], false, false, false, |_| false, |_| true,
+        ).is_empty());
+
+        // An explicit preset earring must stay off on reload, and a subsequent
+        // native selection must be able to replace the clear.
+        let face = BTreeMap::from([("0x1b2ae76c".to_string(), "0x4f4a1246".to_string())]);
+        assert!(adopt_earring_changes(&mut guard, &mut runtime, &mut disk, &face, before, after));
+        assert_eq!(merge_persisted_body_mods(&face, &disk).piercings[&hoop.slot], (0, 0));
+        let replacement = WornPiece { item: 0xFF72_B62F, variant: 123, ..hoop };
+        let equipped = earrings(&[head, replacement]).unwrap();
+        assert!(adopt_earring_changes(&mut guard, &mut runtime, &mut disk, &face, after, equipped));
+        assert_eq!(disk.piercings[&hoop.slot], (replacement.item, 123));
+        assert_eq!(runtime.piercings[&hoop.slot], disk.piercings[&hoop.slot]);
+        assert_eq!(guard.piercings, runtime.piercings);
+
+        let stud = WornPiece { item: 3, variant: 456, slot: SLOT_PIERCING_EARLOBES };
+        let swapped = earrings(&[head, stud, nose]).unwrap();
+        assert!(adopt_earring_changes(&mut guard, &mut runtime, &mut disk, &face, equipped, swapped));
+        assert_eq!(runtime.piercings[&hoop.slot], (0, 0));
+        assert_eq!(runtime.piercings[&stud.slot], (stud.item, 456));
+        assert_eq!(runtime.piercings[&nose.slot], (nose.item, nose.variant));
+        assert!(!disk.piercings.contains_key(&stud.slot));
+        assert_eq!(guard.piercings, runtime.piercings);
     }
 
     #[test]

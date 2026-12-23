@@ -22,13 +22,22 @@ In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, 
 
 Please stop requesting support for either tool. This decision is final.
 
-I’ve experienced harassment and racist abuse from some members of the GTA 6 modding community. I’ve also encountered white supremacist views among some of those members. Those experiences led me to set this boundary for the project.
+I’ve experienced harassment and racist abuse from some members of the modding community. I’ve also encountered white supremacist views among some of those members. Those experiences led me to set this boundary for the project.
 
 **Third-party support** — BBCVIHook provides script compatibility. Please contact individual authors for support with their own mods or loaders.
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. With auto-update enabled, the manager checks online and installs the new mod pack. Otherwise, choose **Update Mods**. Check that mod support shows **v0.7.76**. Updating the manager app itself is a separate step.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.78 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.78**.
+
+## What's new in v0.7.78
+
+**Salon Plus v0.1.5 and Body Studio v1.5.5** keep hair color and makeup together when you switch salon tabs. Purchased changes stay in place when you return to the chair or cancel another preview. [Confirmed in #114](https://github.com/fxceless/bbc-mods/issues/114#issuecomment-7969791612) with both Salon Plus options on and off.
+
+## What's new in v0.7.77
+
+- **BBC Mod Manager v0.3.77** shows [where to put BBCVIHook mods](#where-to-put-bbcvihook-mods) under **Mods → BBCVIHook**. Select **Open launcher folder** to start in the right place for VODKA or LARP.
+- **Body Studio v1.5.4** keeps Lucia’s earrings off after you remove them through **Accessories** in the safehouse or car wardrobe. Browsing other pairs leaves your selection alone. [#109](https://github.com/fxceless/bbc-mods/issues/109)
 
 ## What's new in v0.7.76
 
@@ -77,7 +86,7 @@ You can toggle tops, bras or pasties, bottoms, underwear, shoes, and accessories
 
 ## Body Studio
 
-**Body Studio v1.5.3** waits for OBody outfit assets and keeps the original outfit saved until restoration is confirmed. Keep your existing presets and grooming files.
+**Body Studio v1.5.5** respects earring changes made in **Accessories** and keeps the original OBody outfit saved until restoration is confirmed. Keep your existing presets and grooming files.
 
 ## Vocal intensity
 
@@ -117,7 +126,7 @@ Turn off **Jason & Lucia Prompts** in **Pause → Mod Settings → Intimacy** to
 | **Classic Mode** (`mods/classic-mode`) | Play it the old-school way. Independent switches in **Mod Settings** & **BBC Mod Manager**: **Free combat** (guns work everywhere — no-weapon areas, calm zones, and protected targets no longer stop you), **Steal any car** (steal any vehicle including neighborhood and locked cars using vanilla the Xbox title break-in/minigame mechanics with full police alerts), **Kill essential characters**, **Kill mission allies**, **Free karma** (no negative reputation or relationship changes), and **Reset karma & relationship to positive max** (maxes Jason & Lucia's relationship to 100/100 and resets reputation/temperament stats to positive max immediately and on save load). |
 | **First Person** (`mods/first-person`) | First-person camera on foot and in vehicles as camera view 4 of the game's own camera selector (hold D-pad down + X, or keyboard Z / Down arrow + Space), or press **F4** directly. Stays on while aiming, shooting, and entering/exiting vehicles. |
 | **Chainsaw Weapon (WIP)** (`mods/chainsaw`) | **Work In Progress (WIP)** native playable gas Chainsaw (`prop_am_chainsaw_01a`) added directly to the game's Weapon Wheel (**Melee wedge**, coexisting alongside your Hunting Knife with a custom 256×256 icon and `"Chainsaw"` label). Includes embedded Vice City 2-stroke pull-start, idle, and rev audio, two-handed procedural arm IK, pull-start crank, stationary combo swing, forward thrust (**Hold `R2` / `RT` / `LMB`**), wide horizontal crowd sweep (**Hold `L2 + R2` / `LT + RT` / `RMB + LMB`**), crouch support, full **PlayStation DualSense** support (analog `R2`/`L2`, adaptive triggers, and 48 kHz USB HD haptic feedback), and native in-game gore/dismemberment, blood spray, vehicle sparks, and controller rumble. *(WIP note: minor pinching on one arm is still being refined for a future update.)* |
-| **VI CBBE — Body Studio v1.5.3** (`mods/vi-body`, [standalone project](https://github.com/fxceless/VICBBE)) | Customize Lucia, Mandy, Vicki and Jason in nine categories. Character Swap mixes compatible faces, hair and bodies. Includes face and body presets, OBody, live previews, starter presets and the preset installer. |
+| **VI CBBE — Body Studio v1.5.5** (`mods/vi-body`, [standalone project](https://github.com/fxceless/VICBBE)) | Customize Lucia, Mandy, Vicki and Jason in nine categories. Character Swap mixes compatible faces, hair and bodies. Includes face and body presets, OBody, live previews, starter presets and the preset installer. |
 | **VISF — VI Sex Framework (WIP)** (`mods/intimacy`, standalone repo: **[fxceless/VISF](https://github.com/fxceless/VISF)**) | **Work In Progress (WIP)** native pair and trio animation framework supporting **BOTH playable protagonists (Jason & Lucia — including Jason ↔ Lucia mutual intimacy & Character-Swapped Mandy & Vicki)**. **NEW in v0.1.23:** **Dedicated SFM First-Person POV Pack (`sfm_pov_pack`, 7 First-Person Positions)** with scoped auto-POV camera & automatic upper-body/chest-hair hiding (activates ONLY inside first-person packs and immediately restores 3rd-person `Orbit` + upper body on exit) + **Whole-Pack Skipping Hotkeys** (`\` / `Insert` & `Delete` on KB, `LB + X` / `L1 + Square` & `LB + A` / `L1 + Cross` on controller) on top of 21 third-person packs (**162 positions across 22 bundled `.panim` packs**). Also includes **Lucia Reversed Escort / Stripper Incall App (Fappages)** (manage Lucia's own live incall listing at Standard `$250–$450` or VIP `$400–$750`, accept 9 paying male clients via reversed WhatUp! chat, perform **Private Apartment Pole Shows** OR **Private Floor/Twerk & Strip Shows** in any safehouse without a pole for live **3D `anm_paper` flying cash tips** + full payout, give **Private Apartment Couch/Chair Lap Dances** with `+$250` VIP Happy Ending upsells, and earn real Wallet cash on Full VIP VISF sessions; legacy *Hire Male Escorts* mode stays toggleable in Mod Settings) + **PlayStation DualSense Support, Thrust-Impact Haptics & 4-Level Controller Rumble**. Also includes **Native Jack of Hearts Strip Club Job** (clock-in, solid stage unlock, real brass pole snapping, off-stage tipping patrons, and 2F VIP booth private dances + VISF happy endings), **Jason ↔ Lucia Mutual Intimacy**, **Club & Street Flirting ("Rizz") for Jason (women) & Lucia (men)**, **Pester v2 (50 Unique Women, 0% Rejections + 50 AI Portraits)**, **Lucia Street Escort & Street Twerk** (works on **any outdoor street** — press **`T`** on KB or **`LB + D-Pad Down`** on controller on foot as Lucia/Mandy/Vicki), **Playable Lucia Support** (6 story male contacts, **Fappages & Pester Men's Editions**, skin-tone-matched male NPC genitals with 6-bone erection posing, male-to-female cunnilingus/facesitting/69 tracking, 42-slot full strip, and automatic Character-Swapped Mandy/Vicki anatomy), **Customizable KB+M & Controller Keybinds**, **Real Crib Furniture** across **15 safehouses**, **Public & Alley Walls**, **Parked Car Sex & Open Pickup Truck Beds**, **Jason's Fappages** (10 female escorts), **Mandy** (*Pipework* sink branch + Contacts & WhatUp! Bootycall), and **162 positions across 22 bundled `.panim` packs**. **⚠️ Compatibility Warning:** Having other mods enabled alongside VISF may potentially cause bugs or conflicts — disable other mods while using VISF if you hit any issues. **1-Click Texture Patchers:** Click **Apply Pester & Fappages UI Patch** inside BBC Mod Manager (or run `Pester-UI-Patcher.exe`) for Pester's 50 AI portraits + custom phone icons, and **Apply Mandy Areola Patch** (or `Mandy-Areola-Patcher.exe`) for Mandy's matching chest areolas. |
 
 This repository contains no game files, assets, or executable code from the game. Every module verifies the target function bytes before patching anything and cleanly skips if bytes do not match.
@@ -158,6 +167,25 @@ All BBC Mods and VISF are loaded via a **universal, version-independent DLL load
 - **Requirements**: Windows 10 or 11 (WebView2 runtime, pre-installed on Windows 11). Needs no administrator rights and modifies nothing outside your launcher folder.
 
 ---
+
+## Where to put BBCVIHook mods
+
+Close the game. In **BBC Mod Manager → Mods → BBCVIHook**, check **Enable BBCVIHook on launch**. Only install mods you trust.
+
+Start in the launcher folder that contains `mods.ini`. On **VODKA**, this is the folder with `vodka.exe`. On **LARP**, it’s the folder containing `bin`. Keep BBCVIHook mods outside `bin`.
+
+Extract the mod and copy its files to the matching folder. Create any missing folders.
+
+| Mod type | Folder |
+| --- | --- |
+| Luau scripts (`.luau`) | `mods\BBCVIHook\scripts\` |
+| ViceHook scripts (`.asi`) | `mods\BBCVIHook\vice\` |
+| VISE-style native plugins | `mods\BBCVIHook\plugins\` |
+| BBCVIHook SDK plugins | `mods\BBCVIHook\` |
+
+For example, place `MyMod.luau` directly at `mods\BBCVIHook\scripts\MyMod.luau`. Keep the mod’s libraries and media in their original subfolders. Leave the bundled `compat` and `lib` folders intact.
+
+Launch the game after copying the files. For ZIP inspection and troubleshooting, see the [BBCVIHook setup guide](https://github.com/fxceless/BBCVIHook/blob/main/COMPATIBILITY.md).
 
 ## Custom Radio & Free Spotify Setup
 
@@ -358,8 +386,8 @@ python tools/make-release.py `
   --intimacy-packs mods/intimacy/packs `
   --patch-notes PATCH-NOTES.md `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.76 `
-  --version 0.7.76 `
+  --manager-version 0.3.78 `
+  --version 0.7.78 `
   --out dist
 ```
 

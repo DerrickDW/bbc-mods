@@ -4,7 +4,7 @@ build_solo_poses.py — Compile starter solo female `.panim` poses for `lucia_em
 from existing local OStim/Skyrim `.hkx` archives using VISF's verified `hkx_to_panim` retargeter.
 
 Writes 1-actor (`rig_kind = 1`, `fr1` female) `.panim` files + `poses.json` manifest
-into `C:\\Games\\gta 6\\lucia-emotes\\poses\\`, grounded cleanly onto the physical floor.
+into `lucia-emotes/poses/`, grounded cleanly onto the physical floor.
 """
 
 import json
@@ -12,16 +12,17 @@ import os
 import sys
 import zipfile
 
-VISF_INTIMACY_TOOLS = r"C:\Games\gta 6\visf\tools\intimacy"
+WORKSPACE = os.environ.get("BBC_WORKSPACE") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../.."))
+VISF_INTIMACY_TOOLS = os.path.join(WORKSPACE, "visf", "tools", "intimacy")
 sys.path.insert(0, VISF_INTIMACY_TOOLS)
 
 import hkx_to_panim as H2P
 from compile_pack import write_panim
 
-SKYRIM_PACKS = r"C:\Games\gta 6\downloads\skyrim-packs"
-SKYRIM_SKEL_F = r"C:\Games\gta 6\tools\intimacy\rigs\skyrim\skeleton_female.hkx"
-GTA_FR1_BIND = r"C:\Games\gta 6\visf\tools\intimacy\rigs\target_fr1_bind.json"
-OUT_DIR = r"C:\Games\gta 6\lucia-emotes\poses"
+SKYRIM_PACKS = os.path.join(WORKSPACE, "downloads", "skyrim-packs")
+SKYRIM_SKEL_F = os.path.join(WORKSPACE, "tools", "intimacy", "rigs", "skyrim", "skeleton_female.hkx")
+GTA_FR1_BIND = os.path.join(WORKSPACE, "visf", "tools", "intimacy", "rigs", "target_fr1_bind.json")
+OUT_DIR = os.path.join(WORKSPACE, "lucia-emotes", "poses")
 
 ANUB_ZIP = os.path.join(
     SKYRIM_PACKS,

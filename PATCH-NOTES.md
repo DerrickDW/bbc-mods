@@ -1,3 +1,29 @@
+## BBC Mods v0.7.78 + BBC Mod Manager v0.3.78
+
+### Salon hair color and makeup
+
+You can now change hair color and makeup in the same salon visit without losing your selections when you switch tabs. The full makeup preview updates, purchases stay in place after you leave and return, and canceling a new preview keeps your last purchase.
+
+Salon Plus v0.1.5 and Body Studio v1.5.5 keep wardrobe previews separate from salon purchases. [The reporter confirmed the fix in #114](https://github.com/fxceless/bbc-mods/issues/114#issuecomment-7969791612) with both Salon Plus settings on and again with both off.
+
+Close the game and update the mod pack to **v0.7.78**. If you used the #114 test ZIP, the regular update replaces both test DLLs. Keep your existing settings and presets.
+
+---
+
+## BBC Mods v0.7.77 + BBC Mod Manager v0.3.77
+
+### Find your BBCVIHook mod folders
+
+Open **Mods → BBCVIHook** in the manager to see where Luau scripts, ViceHook scripts, VISE-style plugins and BBCVIHook SDK plugins go. **Open launcher folder** takes you to the folder containing `mods.ini` for VODKA or LARP. The [folder guide](https://github.com/fxceless/BBCVIHook#where-to-put-your-mods) is available in English and Simplified Chinese in the manager.
+
+### Body Studio v1.5.4
+
+Lucia’s earrings now stay off when you remove them through **Accessories** in the safehouse or car wardrobe. Switching pairs sticks, and browsing without confirming keeps the pair you were wearing. [Confirmed in #109](https://github.com/fxceless/bbc-mods/issues/109#issuecomment-7964980394).
+
+Close the game and choose **Settings → Updates → Check for updates**. Use **Update Manager** for the folder guide and **Update Mods** for the wardrobe fix if the mod pack hasn’t already updated automatically.
+
+---
+
 ## BBC Mods v0.7.76 + BBC Mod Manager v0.3.76
 
 ### BBCVIHook 0.5.9.4
@@ -226,7 +252,7 @@ Close the game and open BBC Mod Manager with your existing VODKA or LARP folder 
   - Persisted Body Studio piercings, earrings, tattoos, and grooming pieces across Safehouse, Car, and Store Wardrobe outfit changes as well as save reloads (`grooming_state.json`), while keeping Clothing Store / Salon / Tattoo Parlor purchases synced cleanly on shop exit.
   - Added Wardrobe-exit settle coordination so `SHOP_MENU` preview-ped despawns and outfit saves never race or overwrite Body Studio edits.
 - **Fixed Earbuds, Glasses/Shades, Hats & Other Accessories Being Stripped Automatically on Save Reload and Indoors:**
-  - Added a native engine accessory guard (`accessory_guard.rs`) that blocks vanilla GTA 6's automatic interior, animation, and post-reload accessory stripping (`REQ_REMOVE`, `REQ_REMOVE_BY_TAG`, `REQ_REMOVE_SLOT`, `RemoveItemFromPedAndInventory`, `TakeOffSlotSafe`, `RemoveHeadphones`) for earbuds, headphones, glasses/shades, specs, hats, masks, necklaces, watches, bracelets, rings, scarves, gloves, and bags.
+  - Added a native engine accessory guard (`accessory_guard.rs`) that blocks the game's automatic interior, animation, and post-reload accessory stripping (`REQ_REMOVE`, `REQ_REMOVE_BY_TAG`, `REQ_REMOVE_SLOT`, `RemoveItemFromPedAndInventory`, `TakeOffSlotSafe`, `RemoveHeadphones`) for earbuds, headphones, glasses/shades, specs, hats, masks, necklaces, watches, bracelets, rings, scarves, gloves, and bags.
   - Captures save-loaded accessories directly from the game's real save loader and restores any dropped by post-load scripts, while keeping **manual unequipping** in the Wardrobe, Clothing Shops, Weapon/Items Wheel, `OUTFITS -> Naked`, and BBC Undress working 100% natively.
 
 ### Salon Plus v0.1.3 (`mods/salon_plus.dll`)
@@ -393,7 +419,7 @@ Close the game and open BBC Mod Manager with your existing VODKA or LARP folder 
 
 ### VISF — VI Sex Framework (WIP) v0.1.17 (`bbc_mods.dll`)
 - **Native Stripper Pole Dance Overhaul (13 Verified Native Moves + Lucia's Own Pole Practice):**
-  - Replaced legacy misaligned pole animations with **13 native GTA 6 stripper pole moves** (`scripted@businesses@strip_club@joh@pole_dancer`, `club_joh_vip_pole_dancer`, `delights@pole_dancer`, `ambient@scenarios@prop@stripperpole`) anchored natively via `TASK_SCRIPTED_ANIMATION` (`ANIM_FLAG_EXTRACT_INITIAL_OFFSET` + clip mover extraction) so hands, legs, and feet grip the brass pole cleanly with zero clipping or floating.
+  - Replaced legacy misaligned pole animations with **13 native stripper pole moves** (`scripted@businesses@strip_club@joh@pole_dancer`, `club_joh_vip_pole_dancer`, `delights@pole_dancer`, `ambient@scenarios@prop@stripperpole`) anchored natively via `TASK_SCRIPTED_ANIMATION` (`ANIM_FLAG_EXTRACT_INITIAL_OFFSET` + clip mover extraction) so hands, legs, and feet grip the brass pole cleanly with zero clipping or floating.
   - Added **Lucia's native pole-practice routine** (`scripted@safehouse@vig@ch3@ig1_stripper_pole_interaction` / `pole_dance_practice_lucia`) with exact triangulated scene-origin pole alignment working on both apartment poles and Jack of Hearts club stages.
 - **Native `camScriptDirector` Third-Person Pole Orbit Camera:**
   - Added a dedicated native `DEFAULT_SCRIPTED_CAMERA` (`0x0192_86A9`) third-person orbit camera during pole dancing, preventing `camFollowPedCamera` / `camCollision` from zooming in on low nightclub stage canopies or triggering near-camera ped alpha flashing during high pole climbs.

@@ -1,4 +1,4 @@
-//! 100% Native GTA VI 4th Radial Wheel Tab (`WEAPONS | ITEMS | EMOTES | CLOTHES`).
+//! 100% Native 4th Radial Wheel Tab (`WEAPONS | ITEMS | EMOTES | CLOTHES`).
 //!
 //! Works directly inside `SCRN_HudQuickSelect` (`WeaponWheelRoot` `0xAAE9_639C`) alongside
 //! `bbc_mods.dll`'s `undress.rs` and `custom_radio.dll`:

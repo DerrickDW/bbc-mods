@@ -558,7 +558,7 @@ pub fn auto_body_skin_shade(slot: CharacterSlot) -> BodySkinShade {
     BodySkinShade::from_u8(ACTIVE_FACE_BODY_SHADE[si].load(Ordering::Acquire))
 }
 
-/// Maps a live GTA 6 `CSkinTone` chromophore `[melanin, melanin_blend, hemoglobin]` to the
+/// Maps a live `CSkinTone` chromophore `[melanin, melanin_blend, hemoglobin]` to the
 /// pixel-verified neck-matched retail `BodySkinShade` tier (calibrated directly against
 /// `HeadEthnicity::default_skin_tone_item()` / `default_body_skin_shade()`).
 #[inline]
@@ -1006,7 +1006,7 @@ pub fn clear_character_hair_selection(slot: CharacterSlot) {
 }
 
 /// Clears all per-session streaming state and extracted `ItemDef` caches on save reload.
-/// GTA 6 unloads dynamic `packs.rpf` packs across save reloads, so cached item hashes MUST be
+/// The game unloads dynamic `packs.rpf` packs across save reloads, so cached item hashes MUST be
 /// invalidated and freshly re-streamed before any piece is applied to the reloaded player ped.
 pub fn on_save_reloaded() {
     if let Ok(mut cache) = PREVIEW_PLANS.lock() {
@@ -2284,7 +2284,7 @@ fn resolve_channel_pieces(
 
     // HARD PRE-FLIGHT SAFETY INVARIANT (Rule 20 — Zero Invisible Faces):
     // Verify EVERY piece in `out` exists in the live `ItemDef` table with a valid variant right
-    // now. If GTA 6 unloaded the pack (e.g., save reload or streaming eviction), evict the stale
+    // now. If the game unloaded the pack (e.g., save reload or streaming eviction), evict the stale
     // cache entry, re-queue `look_0`, and return `Ok(None)` without touching the ped!
     let mut all_resident = true;
     for &mut (it, ref mut vr, _sl) in &mut out {
