@@ -2,13 +2,6 @@
 
 In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, and **BBC Mod Manager** for **[LarpCity (LARP)](https://github.com/larpcity/larp/releases)** and **[VODKA](https://github.com/skuza-oss/vodka/releases)**.
 
-## VISF guest controls
-
-- Invite a contact through Fappages, then call someone on Pester. The first guest stays when the second arrives.
-- With two compatible guests nearby, choose **Spend Time** or press **F8** for **Pair**, **Trio**, or **Cancel**. Use clear, level ground indoors or outside. Beds also work.
-- **Pair** cycles through compatible two-person scenes. **Trio** uses only three-person scenes for the selected group.
-- Seven new packs add 20 positions, including foot play, a two-woman pack, and three trio packs.
-
 # Attach your log files when reporting a bug
 
 **Vague bug reports without logs will be closed and locked automatically.** If that happens, open a new issue with your logs, launcher name and version, BBC Mods version, and the exact steps that caused the problem.
@@ -28,7 +21,16 @@ I’ve experienced harassment and racist abuse from some members of the modding 
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.78 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.78**.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.79 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.79**.
+
+## What's new in v0.7.79
+
+### VISF v0.1.34
+
+- Call someone through Fappages, then invite another contact on Pester. Both guests can stay with you.
+- With two compatible guests nearby, choose **Spend Time** or use **Quick Start** (**F8** or **LB + D-pad Up** by default). Choose **Pair**, **Trio**, or **Cancel** on clear, level ground indoors or outside. Beds also work.
+- **Pair** uses two-person animations. **Trio** cycles only through three-person animations that match the group.
+- Seven packs add 20 positions, bringing the total to 162 across 22 packs. The new packs cover foot play, two-woman scenes, and three trio combinations.
 
 ## What's new in v0.7.78
 
@@ -386,8 +388,8 @@ python tools/make-release.py `
   --intimacy-packs mods/intimacy/packs `
   --patch-notes PATCH-NOTES.md `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.78 `
-  --version 0.7.78 `
+  --manager-version 0.3.79 `
+  --version 0.7.79 `
   --out dist
 ```
 

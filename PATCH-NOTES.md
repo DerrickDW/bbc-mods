@@ -1,3 +1,18 @@
+## BBC Mods v0.7.79 + BBC Mod Manager v0.3.79
+
+### VISF v0.1.34
+
+- Call someone through Fappages, then invite another contact on Pester. Both guests can stay with you.
+- With two compatible guests nearby, choose **Spend Time** or use **Quick Start** (**F8** or **LB + D-pad Up** by default). Choose **Pair**, **Trio**, or **Cancel** on clear, level ground indoors or outside. Beds also work.
+- **Pair** uses two-person animations. **Trio** cycles only through three-person animations that match the group.
+- Seven packs add 20 positions, bringing the total to 162 across 22 packs. The new packs cover foot play, two-woman scenes, and three trio combinations.
+
+Mod Manager now checks that all 22 pack manifests are installed.
+
+Close the game, open **Settings → Updates** in BBC Mod Manager, and choose **Check for updates**. Select **Update Manager** and **Update Mods** if needed. Mod support should show **v0.7.79**.
+
+---
+
 ## BBC Mods v0.7.78 + BBC Mod Manager v0.3.78
 
 ### Salon hair color and makeup
