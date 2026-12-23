@@ -901,6 +901,7 @@ fn start_scene(
     };
     let peds = [actor0, actor1, guests.map_or(0, |g| g.second.ped)];
     if !skeleton::set_stage(
+        &stage_id,
         anchor,
         anchor_yaw,
         &peds[..clips.len()],
@@ -1248,6 +1249,7 @@ fn switch_stage(delta: isize, whole_pack: bool) {
     let peds = [actor0, actor1, guests.map_or(0, |g| g.second.ped)];
     let first_female = matches!(anchor_filter, Some("trio_fff" | "pair_ff"));
     if skeleton::set_stage(
+        &stage_id,
         anchor,
         anchor_yaw,
         &peds[..clips.len()],
@@ -1377,6 +1379,7 @@ fn activate_climax_body_clip(now: u64) {
     }
     let (live_anchor, live_yaw) = skeleton::current_scene_anchor().unwrap_or((anchor, anchor_yaw));
     if skeleton::set_stage(
+        &stage_id,
         live_anchor,
         live_yaw,
         &[actor0, actor1],
@@ -1467,6 +1470,7 @@ fn restore_stage_after_climax(now: u64) {
     };
     let (live_anchor, live_yaw) = skeleton::current_scene_anchor().unwrap_or((anchor, anchor_yaw));
     if skeleton::set_stage(
+        &stage_id,
         live_anchor,
         live_yaw,
         &[actor0, actor1],

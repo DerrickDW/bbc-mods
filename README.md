@@ -23,7 +23,14 @@ I’ve experienced harassment and racist abuse from some members of the modding 
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.80 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.80**.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.81 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.81**.
+
+## What's new in v0.7.81
+
+### VISF v0.1.36
+
+- With two male guests, Lucia now adjusts her reach to each guest in **Kneeling Together**, **Kneeling Turn**, and **Low Squat**. The adjustment follows the guest when the two switch sides.
+- With two female guests, **Entwined**, **Three Together**, and **Close Embrace** have revised hand placement, head spacing, and floor contact.
 
 ## What's new in v0.7.80
 
@@ -430,8 +437,8 @@ python tools/make-release.py `
   --intimacy-packs mods/intimacy/packs `
   --patch-notes PATCH-NOTES.md `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.80 `
-  --version 0.7.80 `
+  --manager-version 0.3.81 `
+  --version 0.7.81 `
   --out dist
 ```
 

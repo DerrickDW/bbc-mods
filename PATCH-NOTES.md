@@ -1,3 +1,14 @@
+## BBC Mods v0.7.81 + BBC Mod Manager v0.3.81
+
+### VISF v0.1.36
+
+- With two male guests, Lucia now adjusts her reach to each guest in **Kneeling Together**, **Kneeling Turn**, and **Low Squat**. The adjustment follows the guest when the two switch sides.
+- With two female guests, **Entwined**, **Three Together**, and **Close Embrace** have revised hand placement, head spacing, and floor contact.
+
+Close the game, open **Settings → Updates** in BBC Mod Manager, and choose **Check for updates**, **Update Manager**, then **Update Mods**. Install the core and animation packs together.
+
+---
+
 ## BBC Mods v0.7.80 + BBC Mod Manager v0.3.80
 
 ### VISF v0.1.35
