@@ -11,11 +11,13 @@ In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, 
 3. **Include `bbc-mods.log`** and the affected mod’s log, such as `vi-body.log` or `salon-plus.log`. If `bbc-mods.log` is missing, use `bbc-loader.log` or a launcher crash log. For crashes, also include `data\7952987A\crashes.log` if available.
 4. **Attach the files to the issue description.** Remove private information first. Drag in the `.log` or `.txt` files, or a `.zip` containing them. Wait for GitHub’s upload link to appear before submitting.
 
-# We do not support the VISE framework
+# BBCVIHook replaces VISE and ViceHook
 
-Please stop requesting support for VISE. This decision is final.
+BBC Mods includes [BBCVIHook](https://github.com/fxceless/BBCVIHook), which loads compatible VISE plugins and ViceHook scripts. [Install these mods directly in the BBCVIHook folders](#where-to-put-bbcvihook-mods). You don’t need to install either loader separately.
 
-I’ve experienced harassment and racist abuse from some members of the modding community. I’ve also encountered white supremacist views among some of those members. Those experiences led me to set this boundary for the project.
+Because BBCVIHook handles script loading, we support it directly and don’t provide support for standalone installations of VISE or ViceHook.
+
+I’ve experienced harassment and racist abuse from some members of the modding community. I’ve also encountered white supremacist views among some of those members. Those experiences are another reason I don’t support standalone VISE.
 
 **[Kerosene is supported through BBCVIHook](#install-kerosene-with-bbcvihook).** For help with other third-party mods or loaders, contact their authors.
 
