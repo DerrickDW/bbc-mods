@@ -137,6 +137,14 @@ This repository contains no game files, assets, or executable code from the game
 
 ---
 
+## Ambient NPC Propositions
+
+Men can approach Lucia on foot in clubs or on the street. Choose **Negotiate with Client** to set a rate and lead him to a nearby spot, or **Wave Client Off** to decline. No car or twerking is required.
+
+In clubs, a woman can approach Jason first. **Play It Smooth** and **Be Bold** each get a 15 percentage point boost on the opening line. Follow-up replies use the usual interest system. You can also walk away.
+
+To stop unsolicited approaches, turn off **Pause Menu → Mod Settings → Intimacy → Ambient NPC Propositions**. It’s on by default. You can still initiate a flirt or attract drivers by twerking.
+
 ## Strangers on Jason’s phone
 
 Strangers is included in the normal mod DLL for stock VODKA and LARP. It needs no separate setup or texture patch. In **Mod Settings → Intimacy**, turn on **Intimacy Framework** and **Strangers (Jason's Phone)**. Strangers is off by default. Leave **Club & Street Flirting (Jason & Lucia)** on to meet new contacts (Strangers only saves Jason's flirts for now).

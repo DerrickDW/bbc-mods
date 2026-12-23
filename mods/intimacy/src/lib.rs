@@ -16,6 +16,7 @@
 //! - `Numpad 1` / `Numpad 3`: Adjust Jason's erection angle down / up (`-35..+45 deg`)
 //! - `F10` or `Backspace`: End scene cleanly, restore outfits & camera, hand mission back cleanly
 
+mod ambient;
 mod audio;
 mod bootycall;
 mod camera;
@@ -2738,6 +2739,14 @@ fn register_switches() {
         help: "When Lucia twerks outdoors by a road, a passing male NPC driver can pull up, negotiate a rate, drive to a secluded spot, engage in car sex, and pay real Wallet cash.",
         get: escort::solicit_enabled,
         set: escort::set_solicit_enabled,
+    });
+    register(Switch {
+        group: "Intimacy",
+        key: "intimacy.ambient_propositions",
+        label: "Ambient NPC Propositions",
+        help: "Men can approach Lucia in clubs or on the street. Women can approach Jason in clubs. Turn off to stop unsolicited approaches.",
+        get: ambient::enabled,
+        set: ambient::set_enabled,
     });
     register(Switch {
         group: "Intimacy",
