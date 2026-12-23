@@ -770,6 +770,7 @@ struct ActorPoseSlot {
     prev_resolved: Vec<ResolvedBone>,
     prev_root_offset: Vec3,
     prev_root_yaw: f32,
+    prev_butt_strength: f32,
     penis_bones: Vec<ResolvedPenisBone>,
     breast_rig: [Option<BreastSideRig>; 2],
     butt_rig: ButtRig,
@@ -2040,6 +2041,10 @@ pub fn set_stage(
     }
     for (i, resolved) in bindings.into_iter().enumerate() {
         let clip = actor_clips[i].clone();
+        let prev_butt_strength = match st.actors[i].as_ref() {
+            Some(old) if crossfade => stage_butt_strength(&old.clip, old.prev_butt_strength, prev_blend),
+            _ => butt_strength_limit(&clip),
+        };
         let (prev_clip, prev_res, prev_off, prev_yaw, nudge_xyz, nudge_yaw) =
             if let Some(old) = st.actors[i].take() {
                 let cur_off = old.prev_root_offset.lerp(old.clip.root_offset, prev_blend);
@@ -2088,6 +2093,7 @@ pub fn set_stage(
             prev_resolved: prev_res,
             prev_root_offset: prev_off,
             prev_root_yaw: prev_yaw,
+            prev_butt_strength,
             penis_bones,
             breast_rig,
             butt_rig,
@@ -4065,6 +4071,14 @@ unsafe fn apply_breast_physics(skel: usize, st: &mut DriverState) {
     }
 }
 
+fn butt_strength_limit(clip: &ActorClip) -> f32 {
+    clip.butt_jiggle_limit_pct.unwrap_or(100.0).min(100.0) * 0.01
+}
+
+fn stage_butt_strength(clip: &ActorClip, previous: f32, blend: f32) -> f32 {
+    previous + (butt_strength_limit(clip) - previous) * blend
+}
+
 /// Real-time 3D spring-damper booty jiggle physics for actor 1 (`MH_L_Butt`, `MH_R_Butt`, plus
 /// sympathetic `BM_pelvisRear`). Driven by live posed `obj[BM_L/R_Butt]` pelvic thrust acceleration
 /// and posture gravity delta (`+X` = DOWN, `+Y` = FORWARD so `-Y` = backward cheek, `+Z` = RIGHT).
@@ -4072,10 +4086,11 @@ unsafe fn apply_butt_physics(skel: usize, st: &mut DriverState) {
     if !BUTT_PHYSICS_ENABLED.load(Ordering::Relaxed) {
         return;
     }
-    let butt_rig = match st.actors[1].as_ref() {
-        Some(a) if a.skel == skel => a.butt_rig,
-        _ => return,
+    let Some(actor) = st.actors[1].as_ref().filter(|a| a.skel == skel) else {
+        return;
     };
+    let butt_rig = actor.butt_rig;
+    let strength = stage_butt_strength(&actor.clip, actor.prev_butt_strength, smoothstep(st.blend));
     let (Some(pose_buf), Some(total_bones), Some(active_slots)) = (
         unsafe { rd::<usize>(skel) },
         unsafe { rd::<i32>(skel + 0x1D4) },
@@ -4111,7 +4126,7 @@ unsafe fn apply_butt_physics(skel: usize, st: &mut DriverState) {
     let impact_squash = if since_impact_ms < 220 {
         let t = (since_impact_ms as f32) * 0.001;
         let s = f32::from_bits(LAST_THRUST_IMPACT_STRENGTH_BITS.load(Ordering::Relaxed));
-        (-t * 14.0).exp() * (t * 28.0).sin() * 0.045 * s
+        (-t * 14.0).exp() * (t * 28.0).sin() * 0.045 * s * strength
     } else {
         0.0
     };
@@ -4196,14 +4211,14 @@ unsafe fn apply_butt_physics(skel: usize, st: &mut DriverState) {
             spring.step(drive_local, dt, w, z);
         }
 
-        let d = spring.x;
+        let d = spring.x.scale(strength);
         avg_disp = avg_disp.add(d);
         active_sides += 1.0;
 
         // Verified right-handed `MH_L/R_Butt` axes: +X = DOWN, -Y = BACKWARD cheek, +Z = RIGHT.
         // Moving backward cheek DOWN (+dx) rotates around +Z; moving RIGHT (+dz) rotates around -X.
-        let pitch_z = (d.x * 12.0).clamp(-0.24, 0.24);
-        let yaw_x = (-d.z * 10.0).clamp(-0.20, 0.20);
+        let pitch_z = (d.x * 12.0).clamp(-0.24 * strength, 0.24 * strength);
+        let yaw_x = (-d.z * 10.0).clamp(-0.20 * strength, 0.20 * strength);
         let q_delta = Quat::from_axis_angle(axis_z, pitch_z)
             .mul(Quat::from_axis_angle(axis_x, yaw_x))
             .normalize();
@@ -4255,7 +4270,9 @@ unsafe fn apply_butt_physics(skel: usize, st: &mut DriverState) {
                 let ps = Vec3::new(ps_r[0], ps_r[1], ps_r[2]);
 
                 let d = avg_disp.scale(0.35 / active_sides);
-                let lq = rear.q_def.mul(Quat::from_axis_angle(axis_z, (d.x * 6.0).clamp(-0.10, 0.10))).normalize();
+                let lq = rear.q_def
+                    .mul(Quat::from_axis_angle(axis_z, (d.x * 6.0).clamp(-0.10 * strength, 0.10 * strength)))
+                    .normalize();
                 let (base_t, base_s) =
                     live_base_from_map(live_map.as_deref(), rear.bone_idx).unwrap_or((rear.t_def, rear.s_def));
                 let lt = base_t.add(Vec3::new(d.x * 0.45, d.y * 0.45, d.z * 0.35));
@@ -7848,6 +7865,46 @@ mod tests {
     }
 
     #[test]
+    fn only_two_wall_positions_limit_butt_physics() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("packs/public_wall");
+        let pack = crate::pack::load_pack_dir(&path).unwrap();
+        let mut limited = Vec::new();
+        for stage in &pack.stages {
+            assert_eq!(stage.clip.actors[0].butt_jiggle_limit_pct, None);
+            let actor = &stage.clip.actors[1];
+            if actor.butt_jiggle_limit_pct.is_some() {
+                limited.push(stage.id.as_str());
+                assert_eq!(butt_strength_limit(actor), 0.45);
+            } else {
+                assert_eq!(butt_strength_limit(actor), 1.0);
+            }
+        }
+        assert_eq!(limited, ["05_wall_pinned", "11_wall_pressed_behind"]);
+    }
+
+    #[test]
+    fn butt_limit_blends_from_the_current_strength_even_when_interrupted() {
+        let mut clip = ActorClip {
+            root_offset: Vec3::ZERO,
+            root_yaw: 0.0,
+            rig_kind: 1,
+            butt_jiggle_limit_pct: Some(45.0),
+            tracks: vec![],
+        };
+        assert_eq!(stage_butt_strength(&clip, 1.0, 0.0), 1.0);
+        assert_eq!(stage_butt_strength(&clip, 1.0, 1.0), 0.45);
+        let halfway = stage_butt_strength(&clip, 1.0, smoothstep(0.5));
+        assert!((halfway - 0.725).abs() < 1e-6);
+        clip.butt_jiggle_limit_pct = None;
+        assert_eq!(stage_butt_strength(&clip, halfway, 0.0), halfway);
+        assert_eq!(stage_butt_strength(&clip, halfway, 1.0), 1.0);
+        clip.butt_jiggle_limit_pct = Some(0.0);
+        assert_eq!(butt_strength_limit(&clip), 0.0);
+        clip.butt_jiggle_limit_pct = Some(150.0);
+        assert_eq!(butt_strength_limit(&clip), 1.0);
+    }
+
+    #[test]
     fn breast_spring_bounces_and_settles_cleanly() {
         let mut side = BreastSpringSide::new();
         // Drive an upward/downward cyclic thrust at ~2 Hz for 1 s, verify measurable bounce within clamp.
@@ -7954,6 +8011,7 @@ mod tests {
             root_offset: Vec3::new(0.0, 0.0, off_z),
             root_yaw: 0.0,
             rig_kind: 0,
+            butt_jiggle_limit_pct: None,
             tracks: vec![BoneTrack {
                 bone_hash: joaat32("SKEL_ROOT"),
                 rot: None,
@@ -7982,6 +8040,7 @@ mod tests {
             root_offset: Vec3::ZERO,
             root_yaw: 0.0,
             rig_kind: 0,
+            butt_jiggle_limit_pct: None,
             tracks: vec![BoneTrack {
                 bone_hash: joaat32("SKEL_ROOT"),
                 rot: None,
