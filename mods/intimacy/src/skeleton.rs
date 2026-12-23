@@ -36,8 +36,11 @@ pub static ORIG_SECMO_INIT_NODE_FLAGS: AtomicUsize = AtomicUsize::new(0);
 pub static ORIG_EXPR_PROCESS_ALL: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static ERECT_ENABLED: AtomicBool = AtomicBool::new(true);
-static BREAST_PHYSICS_ENABLED: AtomicBool = AtomicBool::new(true);
-static BUTT_PHYSICS_ENABLED: AtomicBool = AtomicBool::new(true);
+pub const JIGGLE_STRENGTH_MIN: i32 = 0;
+pub const JIGGLE_STRENGTH_MAX: i32 = 200;
+pub const JIGGLE_STRENGTH_DEFAULT: i32 = 100;
+static BREAST_JIGGLE_STRENGTH: AtomicU32 = AtomicU32::new(JIGGLE_STRENGTH_DEFAULT as u32);
+static BUTT_JIGGLE_STRENGTH: AtomicU32 = AtomicU32::new(JIGGLE_STRENGTH_DEFAULT as u32);
 static AUTO_SIZE_ALIGN_ENABLED: AtomicBool = AtomicBool::new(true);
 /// Lock-free bone index probes captured in `set_stage` / `refresh_attached_bones` so
 /// `capture_external_body_scales` reads BOTH `RIG0` (`LOD0_Body_Shapes_*`, radial `s.y/s.z`!) AND
@@ -1157,12 +1160,24 @@ fn resolve_butt_rig(skel: usize) -> ButtRig {
     }
 }
 
+fn clamp_jiggle_strength(percent: i32) -> u32 {
+    percent.clamp(JIGGLE_STRENGTH_MIN, JIGGLE_STRENGTH_MAX) as u32
+}
+
+pub fn set_butt_jiggle_strength(percent: i32) {
+    BUTT_JIGGLE_STRENGTH.store(clamp_jiggle_strength(percent), Ordering::Relaxed);
+}
+
+pub fn butt_jiggle_strength() -> i32 {
+    BUTT_JIGGLE_STRENGTH.load(Ordering::Relaxed) as i32
+}
+
 pub fn set_butt_physics_enabled(on: bool) {
-    BUTT_PHYSICS_ENABLED.store(on, Ordering::Relaxed);
+    set_butt_jiggle_strength(if on { JIGGLE_STRENGTH_DEFAULT } else { 0 });
 }
 
 pub fn butt_physics_enabled() -> bool {
-    BUTT_PHYSICS_ENABLED.load(Ordering::Relaxed)
+    butt_jiggle_strength() > 0
 }
 
 fn resolve_bone_def_by_name(skel: usize, name: &str) -> Option<BreastBoneDef> {
@@ -1490,12 +1505,20 @@ pub fn erect_enabled() -> bool {
     ERECT_ENABLED.load(Ordering::Relaxed)
 }
 
+pub fn set_breast_jiggle_strength(percent: i32) {
+    BREAST_JIGGLE_STRENGTH.store(clamp_jiggle_strength(percent), Ordering::Relaxed);
+}
+
+pub fn breast_jiggle_strength() -> i32 {
+    BREAST_JIGGLE_STRENGTH.load(Ordering::Relaxed) as i32
+}
+
 pub fn set_breast_physics_enabled(on: bool) {
-    BREAST_PHYSICS_ENABLED.store(on, Ordering::Relaxed);
+    set_breast_jiggle_strength(if on { JIGGLE_STRENGTH_DEFAULT } else { 0 });
 }
 
 pub fn breast_physics_enabled() -> bool {
-    BREAST_PHYSICS_ENABLED.load(Ordering::Relaxed)
+    breast_jiggle_strength() > 0
 }
 
 pub fn set_auto_size_align_enabled(on: bool) {
@@ -1909,6 +1932,7 @@ pub fn set_stage(
     let (a,b,u)=frame_cursor(st.time_secs,st.fps,st.frame_count,st.looping);
     let previous=(a,b,u,st.looping);
     let prev_blend = smoothstep(st.blend);
+    let butt_strength = butt_jiggle_strength() as f32 * 0.01;
     let cur_oral = st.prev_oral_mouth_open + (st.oral_mouth_open - st.prev_oral_mouth_open) * prev_blend;
     let cur_lift_z = st.prev_stage_lift_z + (st.stage_lift_z - st.prev_stage_lift_z) * prev_blend;
     let cur_stage_off = st.prev_stage_offset.lerp(st.stage_offset, prev_blend);
@@ -2042,8 +2066,8 @@ pub fn set_stage(
     for (i, resolved) in bindings.into_iter().enumerate() {
         let clip = actor_clips[i].clone();
         let prev_butt_strength = match st.actors[i].as_ref() {
-            Some(old) if crossfade => stage_butt_strength(&old.clip, old.prev_butt_strength, prev_blend),
-            _ => butt_strength_limit(&clip),
+            Some(old) if crossfade => stage_butt_strength(&old.clip, old.prev_butt_strength, prev_blend, butt_strength),
+            _ => butt_strength_limit(&clip, butt_strength),
         };
         let (prev_clip, prev_res, prev_off, prev_yaw, nudge_xyz, nudge_yaw) =
             if let Some(old) = st.actors[i].take() {
@@ -3010,9 +3034,7 @@ unsafe fn rebuild_skeleton_with_physics(skel: usize, idx: usize) {
             } else {
                 ORAL_VAGINA_TARGET_VALID.store(false, Ordering::Release);
             }
-            if BREAST_PHYSICS_ENABLED.load(Ordering::Relaxed)
-                || BUTT_PHYSICS_ENABLED.load(Ordering::Relaxed)
-            {
+            if breast_physics_enabled() || butt_physics_enabled() {
                 unsafe { apply_breast_physics(skel, &mut st) };
                 unsafe { apply_butt_physics(skel, &mut st) };
             }
@@ -3884,7 +3906,8 @@ fn actor_morph_offset_world(actor_idx: usize) -> Vec3 {
 /// orientation/position, integrates inertial thrust acceleration + posture gravity delta once per frame,
 /// and updates both local `pose_buf` and `obj_base` for the 4 `SEC_*_Breast` bones.
 unsafe fn apply_breast_physics(skel: usize, st: &mut DriverState) {
-    if !BREAST_PHYSICS_ENABLED.load(Ordering::Relaxed) {
+    let strength = breast_jiggle_strength() as f32 * 0.01;
+    if strength <= 0.0 {
         return;
     }
     let breast_rig = match st.actors[1].as_ref() {
@@ -4071,26 +4094,29 @@ unsafe fn apply_breast_physics(skel: usize, st: &mut DriverState) {
     }
 }
 
-fn butt_strength_limit(clip: &ActorClip) -> f32 {
-    clip.butt_jiggle_limit_pct.unwrap_or(100.0).min(100.0) * 0.01
+fn butt_strength_limit(clip: &ActorClip, requested: f32) -> f32 {
+    clip.butt_jiggle_limit_pct.map_or(requested, |pct| requested.min(pct * 0.01))
 }
 
-fn stage_butt_strength(clip: &ActorClip, previous: f32, blend: f32) -> f32 {
-    previous + (butt_strength_limit(clip) - previous) * blend
+fn stage_butt_strength(clip: &ActorClip, previous: f32, blend: f32, requested: f32) -> f32 {
+    let target = butt_strength_limit(clip, requested);
+    let from = previous.min(requested);
+    from + (target - from) * blend
 }
 
 /// Real-time 3D spring-damper booty jiggle physics for actor 1 (`MH_L_Butt`, `MH_R_Butt`, plus
 /// sympathetic `BM_pelvisRear`). Driven by live posed `obj[BM_L/R_Butt]` pelvic thrust acceleration
 /// and posture gravity delta (`+X` = DOWN, `+Y` = FORWARD so `-Y` = backward cheek, `+Z` = RIGHT).
 unsafe fn apply_butt_physics(skel: usize, st: &mut DriverState) {
-    if !BUTT_PHYSICS_ENABLED.load(Ordering::Relaxed) {
+    let strength = butt_jiggle_strength() as f32 * 0.01;
+    if strength <= 0.0 {
         return;
     }
     let Some(actor) = st.actors[1].as_ref().filter(|a| a.skel == skel) else {
         return;
     };
     let butt_rig = actor.butt_rig;
-    let strength = stage_butt_strength(&actor.clip, actor.prev_butt_strength, smoothstep(st.blend));
+    let strength = stage_butt_strength(&actor.clip, actor.prev_butt_strength, smoothstep(st.blend), strength);
     let (Some(pose_buf), Some(total_bones), Some(active_slots)) = (
         unsafe { rd::<usize>(skel) },
         unsafe { rd::<i32>(skel + 0x1D4) },
@@ -7874,9 +7900,11 @@ mod tests {
             let actor = &stage.clip.actors[1];
             if actor.butt_jiggle_limit_pct.is_some() {
                 limited.push(stage.id.as_str());
-                assert_eq!(butt_strength_limit(actor), 0.45);
+                for requested in [0.0_f32, 0.25, 0.45, 1.0, 1.5, 2.0] {
+                    assert_eq!(butt_strength_limit(actor, requested), requested.min(0.45));
+                }
             } else {
-                assert_eq!(butt_strength_limit(actor), 1.0);
+                assert_eq!(butt_strength_limit(actor, 2.0), 2.0);
             }
         }
         assert_eq!(limited, ["05_wall_pinned", "11_wall_pressed_behind"]);
@@ -7891,17 +7919,18 @@ mod tests {
             butt_jiggle_limit_pct: Some(45.0),
             tracks: vec![],
         };
-        assert_eq!(stage_butt_strength(&clip, 1.0, 0.0), 1.0);
-        assert_eq!(stage_butt_strength(&clip, 1.0, 1.0), 0.45);
-        let halfway = stage_butt_strength(&clip, 1.0, smoothstep(0.5));
+        assert_eq!(stage_butt_strength(&clip, 1.0, 0.0, 1.0), 1.0);
+        assert_eq!(stage_butt_strength(&clip, 1.0, 1.0, 1.0), 0.45);
+        let halfway = stage_butt_strength(&clip, 1.0, smoothstep(0.5), 1.0);
         assert!((halfway - 0.725).abs() < 1e-6);
+        assert_eq!(stage_butt_strength(&clip, halfway, 0.5, 0.2), 0.2);
         clip.butt_jiggle_limit_pct = None;
-        assert_eq!(stage_butt_strength(&clip, halfway, 0.0), halfway);
-        assert_eq!(stage_butt_strength(&clip, halfway, 1.0), 1.0);
+        assert_eq!(stage_butt_strength(&clip, halfway, 0.0, 1.0), halfway);
+        assert_eq!(stage_butt_strength(&clip, halfway, 1.0, 2.0), 2.0);
         clip.butt_jiggle_limit_pct = Some(0.0);
-        assert_eq!(butt_strength_limit(&clip), 0.0);
+        assert_eq!(butt_strength_limit(&clip, 2.0), 0.0);
         clip.butt_jiggle_limit_pct = Some(150.0);
-        assert_eq!(butt_strength_limit(&clip), 1.0);
+        assert_eq!(butt_strength_limit(&clip, 2.0), 1.5);
     }
 
     #[test]
