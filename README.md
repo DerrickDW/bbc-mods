@@ -11,13 +11,13 @@ In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, 
 3. **Include `bbc-mods.log`** and the affected mod’s log, such as `vi-body.log` or `salon-plus.log`. If `bbc-mods.log` is missing, use `bbc-loader.log` or a launcher crash log. For crashes, also include `data\7952987A\crashes.log` if available.
 4. **Attach the files to the issue description.** Remove private information first. Drag in the `.log` or `.txt` files, or a `.zip` containing them. Wait for GitHub’s upload link to appear before submitting.
 
-# We do not support the VISE framework or the Kerosene mod menu
+# We do not support the VISE framework
 
-Please stop requesting support for either tool. This decision is final.
+Please stop requesting support for VISE. This decision is final.
 
 I’ve experienced harassment and racist abuse from some members of the modding community. I’ve also encountered white supremacist views among some of those members. Those experiences led me to set this boundary for the project.
 
-**Third-party support** — BBCVIHook provides script compatibility. Please contact individual authors for support with their own mods or loaders.
+**[Kerosene is supported through BBCVIHook](#install-kerosene-with-bbcvihook).** For help with other third-party mods or loaders, contact their authors.
 
 **Updating BBC Mods**
 
@@ -188,6 +188,30 @@ Extract the mod and copy its files to the matching folder. Create any missing fo
 For example, place `MyMod.luau` directly at `mods\BBCVIHook\scripts\MyMod.luau`. Keep the mod’s libraries and media in their original subfolders. Leave the bundled `compat` and `lib` folders intact.
 
 Launch the game after copying the files. For ZIP inspection and troubleshooting, see the [BBCVIHook setup guide](https://github.com/fxceless/BBCVIHook/blob/main/COMPATIBILITY.md).
+
+### Install Kerosene with BBCVIHook
+
+1. Close the game. In **BBC Mod Manager → Mods → BBCVIHook**, check **Enable BBCVIHook on launch**.
+2. Extract the Kerosene ZIP to a temporary folder. Skip its installer. Leave the ZIP’s `xinput1_4.dll` and `ViceHook.dll` in the temporary folder so you keep the BBC Mods loader and BBCVIHook’s compatibility files.
+3. From the ZIP’s `mods` folder, copy **only `Kerosene.asi` and the entire `Kerosene` folder** into `mods\BBCVIHook\vice\`. Keep them side by side and preserve all subfolders.
+
+Your launcher folder should look like this on both VODKA and LARP. On LARP, `mods` goes beside `bin`.
+
+```text
+Launcher folder/
+├── mods.ini
+└── mods/
+    └── BBCVIHook/
+        └── vice/
+            ├── Kerosene.asi
+            └── Kerosene/
+                ├── locales/
+                ├── pricedown/
+                ├── themes/
+                └── …
+```
+
+Launch the game and enter free roam. Press **F4** (the default key) to open Kerosene. If the menu stays closed, check `logs\bbc-mods.log` for `[BBCVIHook] Loaded Vice plugin Kerosene.asi`.
 
 ## Custom Radio & Free Spotify Setup
 
