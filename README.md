@@ -23,7 +23,18 @@ I’ve experienced harassment and racist abuse from some members of the modding 
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.81 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.81**.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.82 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.82**.
+
+## What's new in v0.7.82
+
+### VISF v0.1.37
+
+- **Lucia** can receive offers from men on foot in clubs or on the street. Negotiate a rate or wave them off. No car or dancing is required.
+- **Jason** can be approached by women in clubs. Both opening lines get a 15 percentage point bonus when she starts the conversation. Follow-up replies use the usual interest system.
+- **Ambient NPC Propositions** starts off. Enable it under **Pause → Mod Settings → Intimacy** in free roam. The feature skips mission and script-owned NPCs and stays inactive if the game layout or mission state cannot be verified.
+- Pedestrians use short movement commands. Declining an offer, cancelling, or turning off the setting lets those commands expire without assigning the pedestrian a taxi role or changing their group.
+
+Thanks to [mxft](https://github.com/mxft) for [#124](https://github.com/fxceless/bbc-mods/pull/124).
 
 ## What's new in v0.7.81
 
@@ -158,6 +169,14 @@ Turn off **Jason & Lucia Prompts** in **Pause → Mod Settings → Intimacy** to
 This repository contains no game files, assets, or executable code from the game. Every module verifies the target function bytes before patching anything and cleanly skips if bytes do not match.
 
 ---
+
+## Ambient NPC Propositions
+
+Men can approach Lucia on foot in clubs or on the street. Choose **Negotiate with Client** to set a rate and lead him to a nearby spot, or **Wave Client Off** to decline. No car or twerking is required.
+
+In clubs, a woman can approach Jason first. **Play It Smooth** and **Be Bold** each get a 15 percentage point boost on the opening line. Follow-up replies use the usual interest system. You can also walk away.
+
+Automatic offers are off by default. Enable **Pause Menu → Mod Settings → Intimacy → Ambient NPC Propositions** to try them in free roam. The mod skips mission entities and script-owned pedestrians. If it cannot verify the game layout or mission state, automatic offers stay inactive. Manual flirting and roadside drivers still work with the setting off.
 
 ## Strangers on Jason’s phone
 
@@ -437,8 +456,8 @@ python tools/make-release.py `
   --intimacy-packs mods/intimacy/packs `
   --patch-notes PATCH-NOTES.md `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.81 `
-  --version 0.7.81 `
+  --manager-version 0.3.82 `
+  --version 0.7.82 `
   --out dist
 ```
 

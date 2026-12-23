@@ -49,13 +49,13 @@ use crate::rva::{
     clear_ped_tasks_primary_locked, clear_ped_tasks_real_locked, clip_initial_mover_pos_locked,
     configure_escort_client_ped_locked,
     create_native_blip_at_coords_locked, default_model_look, does_anim_dict_exist_locked,
-    entity_basis_and_pos, entity_bone_world_pos, entity_is_visible, entity_model_key64_and_aabb,
+    entity_basis_and_pos, entity_bone_world_pos, entity_handle, entity_is_visible, entity_model_key64_and_aabb,
     entity_world_pos, entity_yaw, find_model_look_by_outfit, find_vehicle_front_occupants,
     for_each_live_building, for_each_live_object, for_each_live_ped, for_each_live_vehicle,
     gameplay_cam_frame, get_anim_clip_locked, get_interior_at_coords,
     get_script_task_status_locked, has_anim_dict_loaded_locked, has_current_script_handler_locked,
-    has_look_loaded, is_first_person_view_active, is_lucia_ped, is_ped_dead_or_dying,
-    is_ped_in_group_of_locked, is_ped_live, is_ped_male_human, is_ped_task_active,
+    has_look_loaded, is_cellphone_active, is_first_person_view_active, is_lucia_ped,
+    is_ped_dead_or_dying, is_ped_in_group_of_locked, is_ped_live, is_ped_male_human, is_ped_task_active,
     is_script_task_active_locked, is_vehicle_live, local_player_ped, ped_current_vehicle,
     ped_gender_debug, play_text_alert_sound, probe_world_ray, refresh_native_hud_cash_locked,
     remove_native_blip_locked, remove_ped_from_group_locked, request_anim_dict_locked,
@@ -487,7 +487,7 @@ enum SolicitPhase {
     SpawningClient,
     /// A real male client companion noticed her and is pulling over (with live companion map blip).
     ClientApproaching,
-    /// Client stopped his car, steps out (`TASK_LEAVE_VEHICLE`), and walks over to Lucia face-to-face.
+    /// A pedestrian or a driver who has pulled over is approaching Lucia.
     ClientWalkingToPlayer,
     /// Client is standing right in front of Lucia (or beside his car) waiting to negotiate.
     ClientWaiting,
@@ -614,8 +614,13 @@ struct EscortState {
     pending_launch_scene: Option<Option<FurnitureTarget>>,
     pending_payout_usd: u32,
     pending_cash_verify: Option<PendingEscortCashVerify>,
-    pending_dismiss_client: Option<(usize, usize, u64)>,
+    pending_dismiss_client: Option<(usize, usize)>,
     declined_vehs: Vec<(usize, u64)>,
+    ambient: crate::ambient::Schedule,
+    ambient_declined_peds: crate::flirt::CooldownList,
+    pending_walk_up: Option<crate::ambient::Candidate>,
+    walk_up_handle: Option<u32>,
+    walk_up_launch_ready: bool,
 
     // Native HUD & blips
     blip_handle: i32,
@@ -740,6 +745,11 @@ impl EscortState {
             pending_cash_verify: None,
             pending_dismiss_client: None,
             declined_vehs: Vec::new(),
+            ambient: crate::ambient::Schedule::new(),
+            ambient_declined_peds: crate::flirt::CooldownList::new(),
+            pending_walk_up: None,
+            walk_up_handle: None,
+            walk_up_launch_ready: false,
             blip_handle: 0,
             blip_wants_route: false,
             desired_blip_pos: None,
@@ -1866,6 +1876,99 @@ fn scan_nearby_parked_client_car(
     best.map(|(v, p, _)| (v, p))
 }
 
+fn accepted_client_phase(walk_up: bool) -> SolicitPhase {
+    if walk_up { SolicitPhase::AtSecludedSpot } else { SolicitPhase::FollowToCar }
+}
+
+fn walk_up_lost(st: &EscortState) -> bool {
+    st.walk_up_handle.is_some_and(|handle| {
+        !is_ped_live(st.client_ped)
+            || entity_handle(st.client_ped) != Some(handle)
+            || is_ped_dead_or_dying(st.client_ped)
+    })
+}
+
+fn cancel_walk_up(st: &mut EscortState, now: u64) {
+    release_client_inner(st, false, now);
+    st.solicit = SolicitPhase::Idle;
+    set_desired_objective(st, None);
+    set_desired_prompts(st, None, None, None);
+    sync_active_atomic(st);
+}
+
+unsafe fn validate_walk_up_locked(st: &mut EscortState, now: u64) {
+    use crate::rva::ActiveProtagonist::Lucia;
+    if let Some(handle) = st.walk_up_handle {
+        // After handoff the scene owns its own cleanup and payout.
+        if !matches!(st.solicit, SolicitPhase::InScene | SolicitPhase::PayoutAndDismiss) {
+            if !enabled() || !unsafe { crate::ambient::eligible_locked(Lucia, st.client_ped, handle) } {
+                cancel_walk_up(st, now);
+            } else if st.pending_launch_scene.is_some() {
+                st.walk_up_launch_ready = true;
+            }
+        }
+        return;
+    }
+
+    let Some(candidate) = st.pending_walk_up.take() else { return };
+    if !enabled() || st.solicit != SolicitPhase::Idle || st.dance_mode != DanceMode::None
+        || crate::native_ui::is_modal_open() || crate::focus::held() || crate::is_scene_active()
+        || crate::strip_club::owns_escort_prompts() || crate::flirt::is_in_progress()
+    {
+        return;
+    }
+    let ped = candidate.ped;
+    if !unsafe { crate::ambient::eligible_locked(Lucia, ped, candidate.handle) } {
+        st.ambient.skip(candidate.handle, now);
+        tracing::info!("intimacy/ambient: skipped ineligible walk-up handle={:#x}", candidate.handle);
+        return;
+    }
+    st.ambient.started(now, Lucia);
+    st.walk_up_handle = Some(candidate.handle);
+    st.client_ped = ped;
+    st.client_veh = 0;
+    st.solicit = SolicitPhase::ClientWalkingToPlayer;
+    st.client_entered_phase_ms = now;
+    st.last_drive_cmd_ms = 0;
+    undress::set_protected_escort_entities(ped, 0);
+    st.desired_blip_pos = Some((candidate.pos, "Client", false));
+    set_desired_objective(st, Some("A ~COLOR_MISSION_SIDE~man~s~ is walking over to make you an offer."));
+    undress::request_toast("AMBIENT OFFER", "A guy noticed you and is walking over to talk.", 3.5);
+    tracing::info!("intimacy/ambient: started walk-up handle={:#x}", candidate.handle);
+}
+
+// Walk-ups never enter the taxi configuration, vehicle, player-group or
+// driver dismissal paths. Only renew a short walk/turn while still eligible.
+unsafe fn pump_walk_up_locked(st: &mut EscortState, now: u64) {
+    use crate::ambient::COMMAND_MS;
+    if !matches!(st.solicit, SolicitPhase::ClientWalkingToPlayer | SolicitPhase::ClientWaiting
+        | SolicitPhase::Negotiating | SolicitPhase::AtSecludedSpot)
+        || (st.last_drive_cmd_ms != 0 && now.saturating_sub(st.last_drive_cmd_ms) < 1_200)
+    {
+        return;
+    }
+    let ped = st.client_ped;
+    let Some(player) = local_player_ped() else { return cancel_walk_up(st, now) };
+    let (Some(p), Some(c)) = (entity_world_pos(player), entity_world_pos(ped))
+        else { return cancel_walk_up(st, now) };
+    let dist = p.dist_2d(c);
+    st.last_drive_cmd_ms = now;
+    if !dist.is_finite() || dist > 65.0 {
+        return cancel_walk_up(st, now);
+    }
+    if matches!(st.solicit, SolicitPhase::ClientWaiting | SolicitPhase::Negotiating) || dist <= 3.5 {
+        if dist <= 5.0 {
+            unsafe { let _ = task_turn_ped_to_face_entity_locked(ped, player, COMMAND_MS); }
+        }
+        return;
+    }
+    let Some((pos, yaw)) = crate::ambient::walk_target(p, c, crate::rva::probe_clear_floor)
+        else { return cancel_walk_up(st, now) };
+    if !unsafe { task_follow_nav_mesh_to_coord_locked(ped, pos, 1.25, COMMAND_MS, 1.5, yaw) } {
+        cancel_walk_up(st, now);
+    }
+}
+
 /// Computes a safe face-to-face standing point `1.85m` from `player_pos` toward `client_pos`
 /// and the yaw facing squarely toward `player_pos`.
 fn compute_client_walk_approach(player_pos: Vec3, client_pos: Vec3) -> (Vec3, f32) {
@@ -2093,6 +2196,8 @@ fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
     st.spot_secondary_target = None;
     st.last_spot_group_check_ms = 0;
     st.pending_launch_scene = None;
+    st.pending_walk_up = None;
+    st.walk_up_launch_ready = false;
     st.both_seated_since_ms = 0;
     st.player_out_of_car_since_ms = 0;
     st.spawn_target_veh = 0;
@@ -2109,8 +2214,20 @@ fn release_client_inner(st: &mut EscortState, add_cooldown: bool, now_ms: u64) {
         st.declined_vehs.retain(|&(_, until)| now_ms < until);
         st.declined_vehs.push((veh, now_ms.saturating_add(60_000)));
     }
-    if ped != 0 {
-        st.pending_dismiss_client = Some((ped, veh, now_ms));
+    let walk_up = st.walk_up_handle.take();
+    if let Some(handle) = walk_up {
+        if st.solicit == SolicitPhase::Negotiating {
+            crate::native_ui::cancel_offer_modal(true);
+        }
+        if add_cooldown {
+            st.ambient_declined_peds.record(handle, now_ms);
+            st.ambient.defer(now_ms, 45_000);
+        }
+        // No permanent state to undo. In particular, never dismiss or retask
+        // a recycled handle or a pedestrian now owned by a mission.
+        tracing::info!("intimacy/ambient: released walk-up handle={handle:#x} phase={:?}", st.solicit);
+    } else if ped != 0 {
+        st.pending_dismiss_client = Some((ped, veh));
     }
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
 }
@@ -2317,6 +2434,7 @@ pub fn request_stop_pole_dance(restore_outfit: bool) {
 pub fn request_abort(reason: &str) {
     let now = crate::now_ms();
     let Ok(mut st) = STATE.lock() else { return };
+    st.pending_walk_up = None;
     let had_pole = st.nearby_pole.take().is_some();
     NEAR_POLE_FAST.store(false, Ordering::Release);
     let had_prompts =
@@ -2388,6 +2506,10 @@ pub fn tick_frame(
     if !ENABLED.load(Ordering::Relaxed) || scene_active {
         // Hide prompts while a VISF scene is playing or mod disabled.
         if let Ok(mut st) = STATE.lock() {
+            st.pending_walk_up = None;
+            if scene_active && st.walk_up_handle.is_some() && st.solicit != SolicitPhase::InScene {
+                cancel_walk_up(&mut st, now);
+            }
             if !ENABLED.load(Ordering::Relaxed)
                 && (st.dance_mode != DanceMode::None || st.solicit != SolicitPhase::Idle)
             {
@@ -2415,6 +2537,15 @@ pub fn tick_frame(
     let companion_active = crate::bootycall::active_companion_ped().is_some();
     let paying_client_active = companion_active && crate::bootycall::is_paying_client_active_fast();
 
+    if let Ok(mut st) = STATE.lock()
+        && st.walk_up_handle.is_some()
+        && !matches!(st.solicit, SolicitPhase::InScene | SolicitPhase::PayoutAndDismiss)
+        && (walk_up_lost(&st) || !crate::ambient::allowed() || in_veh.is_some()
+            || companion_active || is_cellphone_active())
+    {
+        cancel_walk_up(&mut st, now);
+    }
+
     // Handle native Street Escort negotiation modal result first (even while modal is closing).
     if let Some(choice) = crate::native_ui::take_street_escort_choice() {
         if let Ok(mut st) = STATE.lock() {
@@ -2427,7 +2558,6 @@ pub fn tick_frame(
                         st.agreed_rate_usd = rate;
                         // Stop twerking cleanly (keep outfit if they already stripped; restore on scene exit).
                         stop_dance_inner(&mut st, false);
-                        st.solicit = SolicitPhase::FollowToCar;
                         st.client_entered_phase_ms = now;
                         st.last_drive_cmd_ms = 0;
                         st.client_enter_task_active = false;
@@ -2435,22 +2565,42 @@ pub fn tick_frame(
                         st.both_seated_since_ms = 0;
                         st.player_out_of_car_since_ms = 0;
                         st.pending_player_board_car = false;
-                        set_desired_objective(
-                            &mut st,
-                            Some("Follow the ~COLOR_MISSION_SIDE~client~s~ back to his car and press [Y/E] to get in."),
-                        );
-                        undress::request_toast(
-                            "STREET CLIENT",
-                            &format!(
-                                "Deal agreed (${rate}, {}). Follow him back to his car!",
-                                if naked { "Naked" } else { "Keep Outfit" }
-                            ),
-                            4.0,
-                        );
+                        st.solicit = accepted_client_phase(st.walk_up_handle.is_some());
+                        if st.solicit == SolicitPhase::FollowToCar {
+                            set_desired_objective(
+                                &mut st,
+                                Some("Follow the ~COLOR_MISSION_SIDE~client~s~ back to his car and press [Y/E] to get in."),
+                            );
+                            undress::request_toast(
+                                "STREET CLIENT",
+                                &format!(
+                                    "Deal agreed (${rate}, {}). Follow him back to his car!",
+                                    if naked { "Naked" } else { "Keep Outfit" }
+                                ),
+                                4.0,
+                            );
+                        } else {
+                            st.spot_walked_out = true;
+                            st.spot_primary_target = None;
+                            st.spot_secondary_target = None;
+                            st.last_spot_group_check_ms = 0;
+                            st.client_exited_car_cmd_sent = false;
+                            set_desired_objective(
+                                &mut st,
+                                Some("Lead the ~COLOR_MISSION_SIDE~client~s~ to a wall, parked car, or quiet spot and press [Y/E]."),
+                            );
+                            undress::request_toast(
+                                "STREET CLIENT",
+                                &format!(
+                                    "Deal agreed (${rate}, {}). He's following you - find a quiet spot!",
+                                    if naked { "Naked" } else { "Keep Outfit" }
+                                ),
+                                4.0,
+                            );
+                        }
                         tracing::info!(
-                            "intimacy[escort]: deal accepted (rate=${rate}, naked={naked}, client={:#x}, veh={:#x}) -> FollowToCar",
-                            st.client_ped,
-                            st.client_veh
+                            "intimacy[escort]: deal accepted (rate=${rate}, naked={naked}, client={:#x}, veh={:#x}) -> {:?}",
+                            st.client_ped, st.client_veh, st.solicit
                         );
                         HAS_SCRIPT_WORK.store(true, Ordering::Release);
                     }
@@ -2492,6 +2642,15 @@ pub fn tick_frame(
     // Check if an escort scene launch was requested (car seat, truck bed, hood/trunk/side, wall, or public).
     let launch_req: Option<(usize, usize, bool, Option<FurnitureTarget>)> = {
         if let Ok(mut st) = STATE.lock() {
+            if st.walk_up_handle.is_some() && st.pending_launch_scene.is_some() {
+                if !st.walk_up_launch_ready || walk_up_lost(&st) || !crate::ambient::allowed() {
+                    return;
+                }
+                st.walk_up_launch_ready = false;
+                // Defer model work until after player confirmation and the final ownership check.
+                undress::register_ped_male_nude_profile(st.client_ped, MaleNudeProfile::tan_latino());
+                undress::request_preload_male_files(st.client_ped);
+            }
             st.pending_launch_scene
                 .take()
                 .map(|target| (st.client_ped, st.client_veh, st.agreed_naked, target))
@@ -2621,6 +2780,22 @@ pub fn tick_frame(
                 tracing::info!("intimacy[dance]: stopped dancing via toggle");
             }
             _ => {}
+        }
+    }
+
+    if st.dance_mode == DanceMode::None && st.solicit == SolicitPhase::Idle
+        && in_veh.is_none() && !companion_active && !club_owns_prompts && !p_primary
+        && !crate::strip_club::is_on_shift() && !crate::flirt::is_in_progress()
+        && crate::ambient::enabled() && !is_cellphone_active() && crate::game_is_foreground()
+    {
+        let EscortState { ambient, ambient_declined_peds, .. } = &mut *st;
+        if let Some(candidate) = ambient.poll(
+            now, crate::rva::ActiveProtagonist::Lucia, player, ppos, ambient_declined_peds,
+        ) {
+            // Selection is provisional. No actor protection, prompts or tasks
+            // until the script thread confirms the current generation and owner.
+            st.pending_walk_up = Some(candidate);
+            HAS_SCRIPT_WORK.store(true, Ordering::Release);
         }
     }
 
@@ -3050,9 +3225,10 @@ pub fn tick_frame(
             }
         }
         SolicitPhase::ClientWalkingToPlayer => {
+            let veh_lost = st.client_veh != 0 && !is_vehicle_live(st.client_veh);
             if !is_ped_live(st.client_ped)
                 || is_ped_dead_or_dying(st.client_ped)
-                || !is_vehicle_live(st.client_veh)
+                || veh_lost
             {
                 tracing::info!("intimacy[escort]: walking client lost -> resuming scan if still twerking");
                 release_client_inner(&mut st, false, now);
@@ -3066,16 +3242,15 @@ pub fn tick_frame(
                     st.solicit = SolicitPhase::Idle;
                     set_desired_objective(&mut st, None);
                 }
-            } else if let (Some(cpos), Some(vpos)) =
-                (entity_world_pos(st.client_ped), entity_world_pos(st.client_veh))
-            {
+            } else if let Some(cpos) = entity_world_pos(st.client_ped) {
+                let vpos = (st.client_veh != 0).then(|| entity_world_pos(st.client_veh)).flatten();
                 let d_ped = ppos.dist_2d(cpos);
-                let d_veh = ppos.dist_2d(vpos);
+                let d_veh = vpos.map_or(f32::INFINITY, |v| ppos.dist_2d(v));
                 let elapsed = now.saturating_sub(st.client_entered_phase_ms);
                 st.desired_blip_pos = Some((cpos, "Client", false));
 
                 // Track car deceleration so TASK_LEAVE_VEHICLE fires cleanly once stopped.
-                if ped_current_vehicle(st.client_ped) == Some(st.client_veh) {
+                if let Some(vpos) = vpos && ped_current_vehicle(st.client_ped) == Some(st.client_veh) {
                     if now.saturating_sub(st.last_car_check_ms) >= 250 {
                         let dt = (now.saturating_sub(st.last_car_check_ms) as f32 / 1000.0).max(0.05);
                         let speed = vpos.dist(st.last_car_pos) / dt;
@@ -3089,7 +3264,7 @@ pub fn tick_frame(
                             st.car_still_since_ms = 0;
                         }
                     }
-                } else {
+                } else if st.client_veh != 0 {
                     let (wpos, wyaw) = compute_client_walk_approach(ppos, cpos);
                     st.walk_target_pos = wpos;
                     st.walk_target_yaw = wyaw;
@@ -3134,18 +3309,22 @@ pub fn tick_frame(
             }
         }
         SolicitPhase::ClientWaiting => {
+            let veh_lost = st.client_veh != 0 && !is_vehicle_live(st.client_veh);
             if !is_ped_live(st.client_ped)
                 || is_ped_dead_or_dying(st.client_ped)
-                || !is_vehicle_live(st.client_veh)
+                || veh_lost
             {
                 release_client_inner(&mut st, false, now);
                 st.solicit = SolicitPhase::Idle;
                 set_desired_objective(&mut st, None);
-            } else if let (Some(cpos), Some(vpos)) =
-                (entity_world_pos(st.client_ped), entity_world_pos(st.client_veh))
-            {
+            } else if let Some(cpos) = entity_world_pos(st.client_ped) {
+                let vpos_opt = if st.client_veh != 0 {
+                    entity_world_pos(st.client_veh)
+                } else {
+                    None
+                };
                 let d_ped = ppos.dist_2d(cpos);
-                let d_veh = ppos.dist_2d(vpos);
+                let d_veh = vpos_opt.map_or(f32::INFINITY, |v| ppos.dist_2d(v));
                 let d_near = d_ped.min(d_veh);
                 st.desired_blip_pos = Some((cpos, "Client", false));
                 if d_near > 50.0 || now.saturating_sub(st.client_entered_phase_ms) >= 90_000 {
@@ -3153,12 +3332,15 @@ pub fn tick_frame(
                     release_client_inner(&mut st, false, now);
                     st.solicit = SolicitPhase::Idle;
                     set_desired_objective(&mut st, None);
-                } else if in_veh == Some(st.client_veh) || (d_near <= 4.8 && p_primary) {
+                } else if (st.client_veh != 0 && in_veh == Some(st.client_veh))
+                    || (d_near <= 4.8 && p_primary)
+                {
                     st.solicit = SolicitPhase::Negotiating;
                     st.client_entered_phase_ms = now;
                     crate::native_ui::open_street_escort_modal(
                         RATE_KEEP_OUTFIT_USD,
                         RATE_NAKED_USD,
+                        st.client_veh == 0,
                     );
                 } else if d_near <= 4.8 && p_secondary {
                     tracing::info!("intimacy[escort]: player waved off waiting client");
@@ -3513,15 +3695,21 @@ pub fn tick_frame(
 
                         if p_primary && d_client <= 6.5 {
                             // Launch matched Hood/Trunk/TruckBed/Side/Wall/Furniture target, or open public street scene (`None`).
+                            st.walk_up_launch_ready = false;
                             st.pending_launch_scene = Some(st.spot_primary_target);
                         } else if p_cancel {
                             tracing::info!("intimacy[escort]: Lucia cancelled at secluded spot -> dismissing client without payout");
+                            let walk_up = st.walk_up_handle.is_some();
                             release_client_inner(&mut st, true, now);
                             st.solicit = SolicitPhase::Idle;
                             set_desired_objective(&mut st, None);
                             undress::request_toast(
                                 "STREET CLIENT",
-                                "You called it off. Client is heading back to his car.",
+                                if walk_up {
+                                    "You called it off. The client is leaving."
+                                } else {
+                                    "You called it off. Client is heading back to his car."
+                                },
                                 3.0,
                             );
                         }
@@ -3732,6 +3920,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     let Ok(mut st) = STATE.lock() else {
         return;
     };
+
+    unsafe { validate_walk_up_locked(&mut st, now_ms) };
 
     // 1) Sync native `CUiPrompt` slots [6..9] (only if `strip_club` does not currently own them)
     if st.prompts_dirty && !crate::strip_club::owns_escort_prompts() {
@@ -4289,8 +4479,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
     }
 
-    // 8) Dismiss released client cleanly (restore vehicle locks/exclusive-driver, then cruise away)
-    if let Some((ped, veh, _)) = st.pending_dismiss_client.take() {
+    // 8) Dismiss the client and restore any vehicle locks.
+    if let Some((ped, veh)) = st.pending_dismiss_client.take() {
         if veh != 0 && is_vehicle_live(veh) {
             unsafe {
                 let _ = set_vehicle_lock_flag_locked(veh, 44, false);
@@ -4326,11 +4516,15 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     // 9) Active Street Client AI Commands (`ClientApproaching`, `ClientWaiting`, `FollowToCar`, `DrivingToSpot`, `Parking`)
     let c_ped = st.client_ped;
     let c_veh = st.client_veh;
-    if c_ped != 0 && c_veh != 0 && is_ped_live(c_ped) && is_vehicle_live(c_veh) {
+    if st.walk_up_handle.is_some() {
+        unsafe { pump_walk_up_locked(&mut st, now_ms) };
+    } else if c_ped != 0 && is_ped_live(c_ped) && c_veh != 0 && is_vehicle_live(c_veh) {
         if !st.client_configured {
             st.client_configured = true;
             let (rb, ra, blk) = unsafe {
-                let _ = unlock_vehicle_doors_locked(c_veh);
+                if c_veh != 0 {
+                    let _ = unlock_vehicle_doors_locked(c_veh);
+                }
                 let rel = configure_escort_client_ped_locked(c_ped, true);
                 // Keep Taxi driver config flag 180 = false while approaching/exiting/re-entering
                 // (`d2601e252151e04b` `0x3d42a8`). Do NOT set lock flag 44 until the client is back
@@ -5041,6 +5235,38 @@ mod tests {
         assert!(is_catalog_stripper_pole(0x3224_D252_8650_0794));
         assert!(!is_catalog_stripper_pole(0));
         assert!(!is_catalog_stripper_pole(0x1234_5678_9ABC_DEF0));
+    }
+
+    #[test]
+    fn walk_up_release_clears_handoff_without_queuing_driver_cleanup() {
+        for phase in [SolicitPhase::ClientWalkingToPlayer, SolicitPhase::ClientWaiting,
+                      SolicitPhase::AtSecludedSpot, SolicitPhase::InScene, SolicitPhase::PayoutAndDismiss] {
+            for declined in [true, false] {
+                let mut st = EscortState::new();
+                st.solicit = phase;
+                st.client_ped = 123;
+                st.walk_up_handle = Some(42);
+                st.walk_up_launch_ready = true;
+                st.pending_launch_scene = Some(None);
+                release_client_inner(&mut st, declined, 1000);
+                assert_eq!(st.client_ped, 0);
+                assert_eq!(st.walk_up_handle, None);
+                assert!(st.pending_dismiss_client.is_none());
+                assert!(!st.walk_up_launch_ready && st.pending_launch_scene.is_none());
+                assert_eq!(st.ambient_declined_peds.is_cooled_down(42, 1001), declined);
+            }
+        }
+        let mut driver = EscortState::new();
+        driver.client_ped = 123;
+        driver.client_veh = 456;
+        release_client_inner(&mut driver, true, 1000);
+        assert_eq!(driver.pending_dismiss_client, Some((123,456)));
+    }
+
+    #[test]
+    fn ambient_deals_skip_the_car_and_driver_deals_keep_it() {
+        assert_eq!(accepted_client_phase(true), SolicitPhase::AtSecludedSpot);
+        assert_eq!(accepted_client_phase(false), SolicitPhase::FollowToCar);
     }
 
     #[test]
