@@ -1350,7 +1350,7 @@ pub static ZH_EN: &[(&str, &str)] = &[
     ("正在检查管理器发布版本", "Checking manager release"),
     ("正在直播", "Live Broadcast"),
     ("正在结束场景…", "Ending scene..."),
-    ("正在街边跳电臀舞！等一个男人靠边停车。", "Twerking on the street! Wait for a guy to pull up."),
+    ("继续跳电臀舞来吸引客户。脱衣能让你更快引起注意。", "Keep twerking to attract a client. Stripping helps you get noticed faster."),
     ("正在解散所有跟随者…", "Dismissing All Followers..."),
     ("正在跳电臀舞！[Y/E] 下一个风格，[B] 停止", "Twerking! [Y/E] Next Style, [B] Stop"),
     ("正在跳钢管舞！[Y/E] 下一个动作，[X/G] 脱衣，[B] 停止 | RB+摇杆：移动", "Dancing on the pole! [Y/E] Next Move, [X/G] Strip, [B] Stop | RB+Sticks: Move"),
