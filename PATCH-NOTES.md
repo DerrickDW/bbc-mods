@@ -1,3 +1,20 @@
+## BBC Mods v0.7.85 + BBC Mod Manager v0.3.85
+
+### VISF v0.1.40 — Siren for Lucia
+
+In free roam as Lucia, open your phone with **Up** or **D-pad Up** and choose **Siren** (the pink bee). Only Lucia gets this app.
+
+- **Dancers** lets you book one of 10 female dancers. Each profile shows the fee ($180–$350). Lucia pays when you choose **Send Home**.
+- **Dates** lets you invite one of 50 women for free. Choose a profile directly, without swiping.
+
+Confirm the invitation with **Send** in **WhatUp!**. Your guest can come to your safehouse, or you can follow the pickup marker. Once she’s nearby, use **Spend Time** or **Quick Start** (**F8** or **LB + D-pad Up**). With two compatible guests, choose **Pair** or **Trio**.
+
+Siren works with the existing animation packs. Jason’s phone and Lucia’s Fappages and Pester contacts stay the same.
+
+Close the game. In BBC Mod Manager, open **Settings → Updates** and choose **Check for updates**, **Update Manager**, then **Update Mods**.
+
+---
+
 ## BBC Mods v0.7.84 + BBC Mod Manager v0.3.84
 
 ### VISF v0.1.39

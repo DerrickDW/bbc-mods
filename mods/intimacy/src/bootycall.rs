@@ -2602,6 +2602,8 @@ unsafe fn pump_guest_locked(
         };
         st.owner_protagonist = protag;
         if !is_ped_live(player)
+            || (crate::fappages::siren::is_guest(&next_spec)
+                && (protag != ActiveProtagonist::Lucia || !crate::fappages::siren::owns_player()))
             || (next_spec.requires_pipework && !is_pipework_completed())
             || is_on_mission()
             || is_ped_dead_or_dying(player)
@@ -4364,5 +4366,42 @@ mod tests {
         assert_eq!(cached_player_group(), Some(gid));
         remember_player_group(GroupId16::default());
         assert_eq!(cached_player_group(), Some(gid));
+    }
+}
+
+#[cfg(test)]
+mod siren_tests {
+    use super::*;
+    #[test]
+    fn duplicate_bookings_are_rejected_across_apps_and_two_guests_keep_their_own_fees() {
+        let mut g = Guests::new();
+        let dancer = crate::fappages::siren::profile(4000).unwrap().spec;
+        let date = crate::fappages::siren::profile(4010).unwrap().spec;
+        assert!(g.accept(dancer));
+        assert!(!g.accept(dancer));
+        g.current.active_spec = g.current.pending_spec.take().unwrap();
+        g.current.pending_start = false;
+        g.current.phase = Phase::Following {
+            mandy: 10,
+            mandy_handle: 100,
+            blip_id: 1,
+            crib_blip_id: 2,
+            group: None,
+            last_blip_ms: 1,
+            last_log_ms: 1,
+        };
+        assert!(g.accept(date));
+        assert!(!g.accept(crate::pester::PESTER_PROFILES[0].to_companion_spec(12)));
+        assert!(!g.accept(crate::fappages::FAPPAGES_ADS[0].to_companion_spec(0)));
+        assert_eq!(g.current.pending_spec.unwrap().rate_usd, 0);
+        assert_eq!(g.others[0].active_spec.rate_usd, 300);
+        assert_eq!(
+            trio_anchor(true, dancer.is_male(), date.is_male()),
+            Some("trio_fff")
+        );
+        assert_eq!(
+            trio_anchor(false, dancer.is_male(), date.is_male()),
+            Some("trio_mff")
+        );
     }
 }

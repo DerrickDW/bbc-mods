@@ -429,6 +429,26 @@ fn jason_lucia_companion_spec() -> crate::bootycall::CompanionSpec {
     }
 }
 
+use crate::fappages::siren;
+
+// A new Siren chat is never sendable until its own native response is mounted.
+static SIREN_MOUNTED: AtomicBool = AtomicBool::new(false);
+static SIREN_ARMED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn arm_siren_send(held: bool) {
+    if !held && SIREN_MOUNTED.load(Ordering::Acquire)
+        && siren::is_chat(ACTIVE_ESCORT_IDX.load(Ordering::Acquire))
+        && PENDING_TRANSITION_HASH.load(Ordering::Acquire) == 0
+    {
+        SIREN_ARMED.store(true, Ordering::Release);
+    }
+}
+
+fn siren_can_send(owner: bool, mounted: bool, armed: bool, pending: u32) -> bool {
+    owner && mounted && armed && pending == 0
+}
+static SIREN_CHAT_DEADLINE: AtomicU64 = AtomicU64::new(0);
+
 struct ActivePartnerInfo {
     display_name: &'static str,
     name_label_hash: u32,
@@ -443,6 +463,21 @@ struct ActivePartnerInfo {
 }
 
 fn active_partner_info(slot_idx: i32) -> Option<ActivePartnerInfo> {
+    if siren::is_chat(slot_idx) {
+        let p = siren::profile(slot_idx)?;
+        return Some(ActivePartnerInfo {
+            display_name: p.spec.display_name,
+            name_label_hash: p.spec.prompt_name_hash,
+            portrait_tex_id: p.portrait,
+            chat_opening_cstr: &p.greeting,
+            chat_resp_cstr: &p.invite,
+            chat_jason_cstr: p.sent,
+            chat_reply_crib_cstr: p.home,
+            chat_reply_spot_cstr: &p.pickup,
+            chat_resp_again_cstr: p.again,
+            companion_spec: p.spec,
+        });
+    }
     if slot_idx == JASON_LUCIA_CHAT_IDX {
         return Some(ActivePartnerInfo {
             display_name: "Lucia",
@@ -714,6 +749,7 @@ pub fn set_enabled(on: bool) {
     crate::fappages::set_enabled(on);
     crate::pester::set_enabled(on);
     if !on {
+        reset_siren();
         MANDY_CHAT_OPEN.store(false, Ordering::Release);
         UNLOCKED_CACHED.store(false, Ordering::Release);
         JASON_FREEROAM_UNLOCKED.store(false, Ordering::Release);
@@ -730,7 +766,8 @@ pub fn take_companion_invite_accepted() -> Option<crate::bootycall::CompanionSpe
         clear_accepted_invites();
         return None;
     }
-    INVITES.lock().ok()?.take_due(crate::now_ms(), is_lucia_ped(player))
+    let spec = INVITES.lock().ok()?.take_due(crate::now_ms(), is_lucia_ped(player))?;
+    (!siren::is_guest(&spec) || siren::owns_player()).then_some(spec)
 }
 
 pub(crate) fn clear_accepted_invites() {
@@ -742,7 +779,9 @@ pub(crate) fn clear_accepted_invites() {
 #[inline]
 fn is_escort_chat_active() -> bool {
     let idx = ACTIVE_ESCORT_IDX.load(Ordering::Acquire);
-    if idx == JASON_LUCIA_CHAT_IDX {
+    if siren::is_chat(idx) {
+        siren::owns_player()
+    } else if idx == JASON_LUCIA_CHAT_IDX {
         should_expose_jason_lucia()
     } else if idx >= STORY_MALE_CHAT_OFFSET {
         ((idx - STORY_MALE_CHAT_OFFSET) as usize) < STORY_MALE_COUNT && should_expose_lucia_contacts()
@@ -926,6 +965,79 @@ pub fn open_escort_booking_chat(ad_idx: usize) {
     );
 }
 
+fn prepare_chat(chat: i32, name_hash: u32, portrait: u64) {
+    ACTIVE_ESCORT_IDX.store(chat, Ordering::Release);
+    CHAT_STATE.store(ChatState::ReadyToInvite as u8, Ordering::Release);
+    TYPING_DONE_AT_MS.store(0, Ordering::Release);
+    ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
+    MANDY_CHAT_OPEN.store(true, Ordering::Release);
+    LAST_FOCUSED_OBJ_ID.store(MANDY_RESP_INVITE_UID, Ordering::Release);
+
+    unsafe {
+        let root = &mut *ROOT_DATA.get();
+        root.chat.header_label = name_hash;
+        root.chat.icon_tex_id = portrait;
+        root.chat.group_member_count = 0;
+        root.chat.conversation_view_is_typing = 0;
+        root.chat.accept_prompt_label = TXT_PROMPT_SEND;
+        root.chat.accept_prompt_visibility = 1;
+        root.chat.back_prompt_label = TXT_PROMPT_BACK;
+        root.chat.enable_inputs = 1;
+        for m in root.msgs.iter_mut() {
+            m.sender_name = name_hash;
+            m.sender_tex_id = portrait;
+        }
+    }
+}
+
+pub(crate) fn open_siren_chat(chat: i32) {
+    if !siren::is_chat(chat) || !siren::owns_player() { return; }
+    let Some(info) = active_partner_info(chat) else { return };
+    let home = local_player_ped().and_then(crate::rva::entity_world_pos).is_some_and(|p|
+        crate::bootycall::select_spawn_mode_live(p) == crate::bootycall::SpawnMode::WalkUpAtJasonsCrib);
+    for (hash, text) in [
+        (TXT_ESCORT_OPENING, info.chat_opening_cstr),
+        (TXT_ESCORT_RESP, info.chat_resp_cstr),
+        (TXT_ESCORT_JASON_MSG, info.chat_jason_cstr),
+        (TXT_ESCORT_REPLY, if home { info.chat_reply_crib_cstr } else { info.chat_reply_spot_cstr }),
+        (TXT_ESCORT_RESP_AGAIN, info.chat_resp_again_cstr),
+    ] {
+        bbc_mods::pause_entries::set_label(hash, Some(text));
+    }
+    SIREN_MOUNTED.store(false, Ordering::Release);
+    SIREN_ARMED.store(false, Ordering::Release);
+    SIREN_CHAT_DEADLINE.store(crate::now_ms().saturating_add(6500), Ordering::Release);
+    prepare_chat(chat, info.name_label_hash, info.portrait_tex_id);
+    queue_deferred_transition(TRANS_TO_APP_TEXT_MESSENGER, TRANS_TO_TEXT_MESSENGER_CHATROOM, DEFERRED_TRANSITION_STEP_MS);
+    tracing::info!("intimacy/siren: requested WhatUp! slot={chat} fee={}", info.companion_spec.rate_usd);
+}
+
+fn cancel_siren_chat() {
+    if siren::is_chat(ACTIVE_ESCORT_IDX.load(Ordering::Acquire)) {
+        MANDY_CHAT_OPEN.store(false, Ordering::Release);
+        PENDING_CHAT_REFRESH.store(false, Ordering::Release);
+        clear_deferred_transitions();
+        ACTIVE_ESCORT_IDX.store(-1, Ordering::Release);
+        LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
+        restore_mandy_chat_identity();
+    }
+    if siren::is_chat(TYPING_ESCORT_IDX.load(Ordering::Acquire)) {
+        TYPING_ESCORT_IDX.store(-1, Ordering::Release);
+        TYPING_DONE_AT_MS.store(0, Ordering::Release);
+        CHAT_STATE.store(ChatState::ReadyToInvite as u8, Ordering::Release);
+    }
+    SIREN_MOUNTED.store(false, Ordering::Release);
+    SIREN_ARMED.store(false, Ordering::Release);
+}
+
+pub(crate) fn reset_siren() {
+    siren::reset();
+    cancel_siren_chat();
+    if let Ok(mut q) = INVITES.lock() {
+        q.0.retain(|(_, _, spec)| !siren::is_guest(spec));
+    }
+}
+
 /// Opens a live native WhatUp! chatroom for a matched Pester date (`profile_idx`, free meetup!).
 pub fn open_pester_match_chat(profile_idx: usize) {
     let list = crate::pester::active_profiles();
@@ -946,28 +1058,7 @@ pub fn open_pester_match_chat(profile_idx: usize) {
     bbc_mods::pause_entries::set_label(TXT_ESCORT_RESP_AGAIN, Some(RAW_PESTER_RESP_AGAIN));
 
     let chat = slot.map_or(PESTER_CHAT_OFFSET + idx as i32, |s| STRANGERS_CHAT_OFFSET + s as i32);
-    ACTIVE_ESCORT_IDX.store(chat, Ordering::Release);
-    CHAT_STATE.store(ChatState::ReadyToInvite as u8, Ordering::Release);
-    TYPING_DONE_AT_MS.store(0, Ordering::Release);
-    ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
-    MANDY_CHAT_OPEN.store(true, Ordering::Release);
-    LAST_FOCUSED_OBJ_ID.store(MANDY_RESP_INVITE_UID, Ordering::Release);
-
-    unsafe {
-        let root = &mut *ROOT_DATA.get();
-        root.chat.header_label = name_hash;
-        root.chat.icon_tex_id = p.portrait_tex_id;
-        root.chat.group_member_count = 0;
-        root.chat.conversation_view_is_typing = 0;
-        root.chat.accept_prompt_label = TXT_PROMPT_SEND;
-        root.chat.accept_prompt_visibility = 1;
-        root.chat.back_prompt_label = TXT_PROMPT_BACK;
-        root.chat.enable_inputs = 1;
-        for m in root.msgs.iter_mut() {
-            m.sender_name = name_hash;
-            m.sender_tex_id = p.portrait_tex_id;
-        }
-    }
+    prepare_chat(chat, name_hash, p.portrait_tex_id);
 
     // Verified in `phone_launcher` (`9645f8a2a96c09f2.zmt`): `app_dating` links `exit_app` back
     // to `app_homescreen_view`, so hop cleanly: `exit_app` -> `to_app_text_messenger` -> `to_text_messenger_chatroom`!
@@ -1127,6 +1218,7 @@ pub fn on_hangout_completed() {
 /// Resets Mandy's WhatUp! chat state back to fresh post-Pipework defaults when loading a
 /// pre-Pipework save so messages/timers from another save never bleed across save loads.
 fn reset_chat_for_save_switch() {
+    reset_siren();
     CHAT_STATE.store(ChatState::ReadyToInvite as u8, Ordering::Release);
     TYPING_DONE_AT_MS.store(0, Ordering::Release);
     clear_accepted_invites();
@@ -2851,6 +2943,11 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
         if let Some(container) = unsafe { query_target_container(b, target_ui_obj) } {
             IN_REFRESH_HOOK.with(|c| c.set(true));
             unsafe { populate_mandy_chatroom(b, creator, container) };
+            if siren::is_chat(ACTIVE_ESCORT_IDX.load(Ordering::Acquire))
+                && unsafe { rd::<u32>(container + 0x16C) }.is_some_and(|count| count >= 2)
+            {
+                SIREN_MOUNTED.store(true, Ordering::Release);
+            }
             IN_REFRESH_HOOK.with(|c| c.set(false));
             PENDING_CHAT_REFRESH.store(false, Ordering::Release);
             return 2;
@@ -2870,6 +2967,7 @@ pub unsafe extern "win64" fn hook_ui_item_creator_full_refresh(
                 crate::fappages::inject_homescreen_tile(b, creator, container);
                 crate::pester::inject_homescreen_tile(b, creator, container);
                 crate::pester::script_tiles(b, creator, container);
+                siren::inject(b, creator, container);
             }
             IN_REFRESH_HOOK.with(|c| c.set(false));
         }
@@ -3202,9 +3300,11 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
     if contact_input(ev.event_hash,ev.hash_param) {return;}
     // Route home screen Fappages & Pester tile + app events cleanly before Mandy's classifier.
     let chat_open = MANDY_CHAT_OPEN.load(Ordering::Acquire);
-    if !chat_open || crate::fappages::is_open() || crate::pester::is_open() {
+    if !chat_open || siren::open() || crate::fappages::is_open() || crate::pester::is_open() {
         IN_EVENT_HOOK.with(|c| c.set(true));
-        let handled = crate::pester::script_input(ev.event_hash,ev.hash_param)
+        let script_handled = !siren::open() && crate::pester::script_input(ev.event_hash,ev.hash_param);
+        if script_handled { siren::blur(); }
+        let handled = script_handled || siren::handle(ev.event_hash, ev.hash_param)
             || crate::fappages::handle_cellphone_event(ev.event_hash, ev.hash_param)
             || crate::pester::handle_cellphone_event(ev.event_hash, ev.hash_param);
         IN_EVENT_HOOK.with(|c| c.set(false));
@@ -3314,6 +3414,13 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
             // Keep the accepted contact independent of the single on-screen typing
             // indicator. Changing apps before the reply must not replace its owner.
             let slot = ACTIVE_ESCORT_IDX.load(Ordering::Acquire);
+            if siren::is_chat(slot) {
+                if !siren_can_send(siren::owns_player(), SIREN_MOUNTED.load(Ordering::Acquire),
+                    SIREN_ARMED.load(Ordering::Acquire), PENDING_TRANSITION_HASH.load(Ordering::Acquire)) {
+                    return;
+                }
+                SIREN_ARMED.store(false, Ordering::Release);
+            }
             let spec = if slot < 0 {
                 crate::bootycall::CompanionSpec::mandy()
             } else if let Some(info) = active_partner_info(slot) {
@@ -3347,6 +3454,17 @@ pub fn tick() {
     }
     relocalize_raw_texts_on_lang_change();
     let now = crate::now_ms();
+    if siren::owner_changed() {
+        reset_siren();
+    }
+    siren::tick();
+    if siren::is_chat(ACTIVE_ESCORT_IDX.load(Ordering::Acquire))
+        && !SIREN_MOUNTED.load(Ordering::Acquire)
+        && now >= SIREN_CHAT_DEADLINE.load(Ordering::Acquire)
+    {
+        tracing::warn!("intimacy/siren: WhatUp! response never mounted, cancelling chat");
+        cancel_siren_chat();
+    }
 
     // 1. Refresh native unlock & mission guards every 500 ms
     let last_poll = LAST_UNLOCK_POLL_MS.load(Ordering::Relaxed);
@@ -3504,6 +3622,9 @@ pub fn tick() {
                 }
                 DeferredStepOutcome::TimedOut => {
                     clear_deferred_transitions();
+                    if siren::is_chat(ACTIVE_ESCORT_IDX.load(Ordering::Acquire)) {
+                        cancel_siren_chat();
+                    }
                     if pending_trans == TRANS_TO_TEXT_MESSENGER_CHATROOM {
                         MANDY_CHAT_OPEN.store(false, Ordering::Release);
                         if ACTIVE_ESCORT_IDX.swap(-1, Ordering::AcqRel) >= 0 {
@@ -3847,5 +3968,48 @@ mod tests {
             EV_TYPE_ITEM_FOCUSED,
             MANDY_OBJ_ID
         ));
+    }
+}
+
+#[cfg(test)]
+mod siren_tests {
+    use super::*;
+
+    #[test]
+    fn send_requires_a_fresh_press_after_mount_for_the_correct_owner() {
+        for bits in 0..16 {
+            assert_eq!(
+                siren_can_send(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8),
+                bits == 7
+            );
+        }
+    }
+
+    #[test]
+    fn both_rosters_survive_app_switches_and_refuse_jason() {
+        let mut q = PendingInvites::default();
+        for slot in 4000..4060 {
+            let info = active_partner_info(slot).unwrap();
+            let p = siren::profile(slot).unwrap();
+            assert_eq!(info.portrait_tex_id, p.portrait);
+            assert_eq!(info.name_label_hash, p.spec.prompt_name_hash);
+            assert_eq!(info.display_name, p.spec.display_name);
+            assert_eq!(info.chat_opening_cstr, p.greeting.as_c_str());
+            assert_eq!(info.chat_resp_cstr, p.invite.as_c_str());
+            assert_eq!(info.chat_reply_spot_cstr, p.pickup.as_c_str());
+            assert!(!info.companion_spec.is_male());
+            q.push(100, true, info.companion_spec);
+        }
+        assert!(q.take_due(1599, true).is_none());
+        for i in 4000..4060 {
+            let guest = q.take_due(1600, true).unwrap();
+            assert_eq!(
+                guest.prompt_name_hash,
+                siren::profile(i).unwrap().spec.prompt_name_hash
+            );
+            q.push(2000, true, guest);
+        }
+        assert!(q.take_due(3500, false).is_none());
+        assert!(q.take_due(3500, true).is_none());
     }
 }

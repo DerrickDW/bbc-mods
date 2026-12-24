@@ -20,6 +20,7 @@
 //!   dispatching the real in-game `fr1` stripper ped via `bootycall::request_start_companion` with her
 //!   exact skin-tone-matched nipples, areolas, and whitelisted `FEM_GENITALS`!
 
+pub(crate) mod siren;
 use std::cell::UnsafeCell;
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -1821,6 +1822,7 @@ pub fn is_open() -> bool {
 
 #[inline]
 pub fn wants_book_prompt() -> bool {
+    if siren::open() {return siren::wants_prompt();}
     VIEW_STATE.load(Ordering::Acquire) == FappagesView::AdDetail as u8 && is_cellphone_active()
 }
 
@@ -1860,7 +1862,8 @@ pub fn step_book_input(now_ms: u64, any_book_held: bool, any_book_pressed: bool,
         }
         return false;
     }
-    if any_book_pressed || prompt_triggered {
+    let siren_accept = siren::open() && siren::take_accept();
+    if any_book_pressed || prompt_triggered || siren_accept {
         BOOK_INPUT_ARMED.store(false, Ordering::Release);
         return true;
     }
@@ -1868,6 +1871,7 @@ pub fn step_book_input(now_ms: u64, any_book_held: bool, any_book_pressed: bool,
 }
 
 pub fn active_ad_book_prompt_label() -> Option<String> {
+    if siren::wants_prompt() {return siren::prompt();}
     if !wants_book_prompt() {
         return None;
     }
@@ -1975,6 +1979,7 @@ fn sync_roster_for_protagonist(is_lucia: bool) {
 
 /// Registers all static Fappages Backpage classifieds text labels via `bbc_mods::pause_entries`.
 pub fn register_labels() {
+    siren::labels();
     bbc_mods::pause_entries::set_label(TXT_FAPPAGES_APP_NAME, Some(c"Fappages"));
     bbc_mods::pause_entries::set_label(TXT_FAPPAGES_BACK, Some(c"Back"));
     sync_roster_for_protagonist(is_lucia_mode());
@@ -2094,23 +2099,21 @@ unsafe extern "win64" fn fappages_dynamic_list_populate_range(this: usize, start
         unsafe { core::mem::transmute(b + RVA_DYNAMIC_LIST_GET_SLOT) };
     let set_elem: unsafe extern "win64" fn(usize, u32, u32, *const UiDataModelPathBuf, *const u32) =
         unsafe { core::mem::transmute(b + RVA_DYNAMIC_LIST_SET_ELEMENT) };
-    let total = unsafe { rd::<u32>(this + 0x128) }
-        .unwrap_or(AD_COUNT as u32)
-        .min(AD_COUNT as u32);
-    if total == 0 {
-        return;
-    }
-
+    let range = siren::list_range(this);
+    let limit = range.map_or(AD_COUNT, |(_, count)| count) as u32;
+    let total = unsafe { rd::<u32>(this + 0x128) }.unwrap_or(limit).min(limit);
+    if total == 0 { return; }
     let populate_one = |idx: u32| {
+        if idx >= total { return; }
         let i = idx as usize;
-        if i >= AD_COUNT {
-            return;
-        }
         let slot = unsafe { get_slot(this, idx) };
         if slot == u32::MAX {
             return;
         }
-        let mut path = UiDataModelPathBuf::pair(HASH_ROOT_FAPPAGES, HASH_FIELD_ADS[i]);
+        let mut path = match range {
+            Some((first, _)) => siren::row_path(first, i),
+            None => UiDataModelPathBuf::pair(HASH_ROOT_FAPPAGES, HASH_FIELD_ADS[i]),
+        };
         path.fix_span_ptr();
         let prefab_hash = if idx == 0 {
             HASH_TPL_BREAKING_NEWS_CI
@@ -2135,7 +2138,7 @@ unsafe extern "win64" fn fappages_dynamic_list_populate_range(this: usize, start
     }
 }
 
-unsafe fn init_articles_dynamic_list(b: usize) -> Option<usize> {
+unsafe fn init_articles_dynamic_list(b: usize, list_ptr: usize, count: u32) -> Option<usize> {
     let get_par_struct: unsafe extern "win64" fn() -> usize =
         unsafe { core::mem::transmute(b + RVA_DYNAMIC_LIST_GET_PAR_STRUCT) };
     let dyn_list_par = unsafe { get_par_struct() };
@@ -2154,14 +2157,16 @@ unsafe fn init_articles_dynamic_list(b: usize) -> Option<usize> {
         return None;
     }
     let clone_vt = DYNAMIC_LIST_VTABLE_CLONE.get();
-    unsafe {
-        for i in 0..24 {
-            (*clone_vt)[i] = rd::<usize>(src_vt + i * 8).unwrap_or(0);
+    // Initialize the shared vtable only for the first (Fappages) list.
+    if siren::list_range(list_ptr).is_none() {
+        unsafe {
+            for i in 0..24 {
+                (*clone_vt)[i] = rd::<usize>(src_vt + i * 8).unwrap_or(0);
+            }
+            (*clone_vt)[4] = fappages_dynamic_list_populate_range as *const () as usize;
         }
-        (*clone_vt)[4] = fappages_dynamic_list_populate_range as *const () as usize;
     }
 
-    let list_ptr = unsafe { core::ptr::addr_of_mut!((*ROOT_DATA.get()).news.articles_list) as usize };
     let ctor: unsafe extern "win64" fn(usize) -> usize =
         unsafe { core::mem::transmute(b + RVA_DYNAMIC_LIST_CTOR) };
     unsafe {
@@ -2171,22 +2176,22 @@ unsafe fn init_articles_dynamic_list(b: usize) -> Option<usize> {
 
     let resize_elems: unsafe extern "win64" fn(usize, u32) =
         unsafe { core::mem::transmute(b + RVA_DYNAMIC_LIST_RESIZE) };
-    unsafe { resize_elems(list_ptr + 0x100, AD_COUNT as u32) };
+    unsafe { resize_elems(list_ptr + 0x100, count) };
 
     let elem_count = unsafe { rd::<u32>(list_ptr + 0x104) }.unwrap_or(0);
     let elem_data = unsafe { rd::<usize>(list_ptr + 0x108) }.unwrap_or(0);
-    if elem_count != AD_COUNT as u32 || !is_valid_ptr(elem_data) {
+    if elem_count != count || !is_valid_ptr(elem_data) {
         tracing::warn!("intimacy/fappages: fwuiDynamicList ResizeElements failed (count={elem_count}, data={elem_data:#x})");
         return None;
     }
 
     unsafe {
         ((list_ptr + 0x118) as *mut u32).write(0);
-        ((list_ptr + 0x11C) as *mut u32).write(AD_COUNT as u32);
+        ((list_ptr + 0x11C) as *mut u32).write(count);
         ((list_ptr + 0x120) as *mut u32).write(0);
         ((list_ptr + 0x124) as *mut u32).write(0);
-        ((list_ptr + 0x128) as *mut u32).write(AD_COUNT as u32);
-        fappages_dynamic_list_populate_range(list_ptr, 0, AD_COUNT as u32);
+        ((list_ptr + 0x128) as *mut u32).write(count);
+        fappages_dynamic_list_populate_range(list_ptr, 0, count);
     }
 
     Some(dyn_list_par)
@@ -2224,7 +2229,8 @@ pub fn ensure_registered_ui_thread() -> bool {
     }
 
     let ok = unsafe {
-        let Some(dyn_list_par) = init_articles_dynamic_list(b) else {
+        let list_ptr = core::ptr::addr_of_mut!((*ROOT_DATA.get()).news.articles_list) as usize;
+        let Some(dyn_list_par) = init_articles_dynamic_list(b, list_ptr, AD_COUNT as u32) else {
             REGISTERING.store(false, Ordering::Release);
             return false;
         };
@@ -2439,11 +2445,17 @@ pub unsafe fn inject_homescreen_tile(b: usize, creator: usize, container: usize)
         return;
     }
     let count_before = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
+    unsafe { insert_tile(b, creator, container, count_before, HASH_ROOT_FAPPAGES, HASH_FIELD_HOME_TILE) };
+    let count_after = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
+    tracing::info!("intimacy/fappages: injected native Fappages home screen tile (count {count_before} -> {count_after})");
+}
+
+unsafe fn insert_tile(b: usize, creator: usize, container: usize, count_before: u32, root: u32, field: u32) {
     let mut ctx = PathDataContext {
         vtable: b + RVA_UI_PATH_DATA_CONTEXT_VTABLE,
         refcount: 1,
         _pad: 0,
-        path: UiDataModelPathBuf::pair(HASH_ROOT_FAPPAGES, HASH_FIELD_HOME_TILE),
+        path: UiDataModelPathBuf::pair(root, field),
     };
     ctx.path.fix_span_ptr();
     let desc = UiItemDesc {
@@ -2457,8 +2469,6 @@ pub unsafe fn inject_homescreen_tile(b: usize, creator: usize, container: usize)
     let create_item: unsafe extern "win64" fn(usize, usize, *const UiItemDesc, u32) =
         unsafe { core::mem::transmute(b + RVA_UI_ITEM_CREATOR_CREATE_ITEM) };
     unsafe { create_item(creator, container, &desc, count_before) };
-    let count_after = unsafe { rd::<u32>(container + 0x16C).unwrap_or(0) };
-    tracing::info!("intimacy/fappages: injected native Fappages home screen tile (count {count_before} -> {count_after})");
 }
 
 #[inline]
@@ -2485,7 +2495,7 @@ fn is_fappages_news_prop(prop_hash: u32) -> bool {
 /// `[FappagesRoot, _news, <prop>]` so link & unlink stay 100% symmetric and the game's real News app
 /// remains completely untouched whenever Fappages is closed.
 pub unsafe fn maybe_redirect_news_path(path_ptr: usize) -> bool {
-    if !is_open() || !should_expose_fappages() || !is_valid_ptr(path_ptr) {
+    if !(siren::open() || (is_open() && should_expose_fappages())) || !is_valid_ptr(path_ptr) {
         return false;
     }
     let Some(span_ptr) = (unsafe { rd::<usize>(path_ptr) }) else {
@@ -2510,10 +2520,16 @@ pub unsafe fn maybe_redirect_news_path(path_ptr: usize) -> bool {
         return false;
     }
 
+    let (target, field) = if siren::open() {
+        let Some(binding) = siren::binding(h1) else { return false };
+        binding
+    } else {
+        (HASH_ROOT_FAPPAGES, HASH_FIELD_NEWS)
+    };
     unsafe {
         let hashes_ptr = (path_ptr + 0x10) as *mut u32;
-        core::ptr::write(hashes_ptr.add(0), HASH_ROOT_FAPPAGES);
-        core::ptr::write(hashes_ptr.add(1), HASH_FIELD_NEWS);
+        core::ptr::write(hashes_ptr.add(0), target);
+        core::ptr::write(hashes_ptr.add(1), field);
         core::ptr::write(hashes_ptr.add(2), h1);
         core::ptr::write(path_ptr as *mut usize, hashes_ptr as usize);
         core::ptr::write((path_ptr + 0x08) as *mut usize, 3usize);
@@ -2522,7 +2538,7 @@ pub unsafe fn maybe_redirect_news_path(path_ptr: usize) -> bool {
 
     if LOGGED_REDIRECTS.load(Ordering::Relaxed) < 32 {
         LOGGED_REDIRECTS.fetch_add(1, Ordering::Relaxed);
-        tracing::info!("intimacy/fappages: routed UiNewsApp.{h1:#010x} -> FappagesRoot._news.{h1:#010x}");
+        tracing::info!("intimacy/fappages: routed UiNewsApp.{h1:#010x} -> {target:#010x}.{field:#010x}.{h1:#010x}");
     }
     true
 }
@@ -2695,6 +2711,7 @@ pub fn handle_cellphone_event(event_hash: u32, hash_param: u32) -> bool {
 /// Called from `lib.rs::tick_frame` when the player activates the native `"Text <Name> to Book"` `CUiPrompt`
 /// on `app_news_article`. Closes Fappages cleanly and opens the chosen stripper's native WhatUp! booking chat!
 pub fn on_book_prompt_triggered() {
+    if siren::open() {return siren::book();}
     if VIEW_STATE.load(Ordering::Acquire) != FappagesView::AdDetail as u8 {
         return;
     }

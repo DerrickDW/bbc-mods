@@ -799,7 +799,8 @@ fn start_scene(
     } else {
         anchor_filter
     };
-    if !roster_matches(guests.map(|g| g.anchor), anchor_filter) {
+    if (anchor_filter == Some("pair_ff") && !live_female_pair(actor0, actor1))
+        || !roster_matches(guests.map(|g| g.anchor), anchor_filter) {
         tracing::warn!("intimacy: rejected mismatched starting roster {anchor_filter:?}");
         return false;
     };
@@ -1150,6 +1151,12 @@ fn jump_to_pack(
     (next != current).then_some((next, 0, position, total))
 }
 
+fn live_female_pair(guest: usize, player: usize) -> bool {
+    rva::local_player_ped() == Some(player) && rva::is_ped_live(player)
+        && rva::is_lucia_ped(player) && !rva::is_on_mission()
+        && bootycall::is_female_guest(guest)
+}
+
 fn switch_stage(delta: isize, whole_pack: bool) {
     let (
         guests,
@@ -1206,11 +1213,13 @@ fn switch_stage(delta: isize, whole_pack: bool) {
         baked_alignment,
         clips,
     ) = {
-        let Ok(guard) = packs().lock() else { return };
-        if !roster_matches(guests.map(|g| g.anchor), anchor_filter) {
+        if (anchor_filter == Some("pair_ff") && !live_female_pair(actor0, actor1))
+            || !roster_matches(guests.map(|g| g.anchor), anchor_filter)
+        {
             tracing::warn!("intimacy: rejecting stage change for mismatched cast {anchor_filter:?}");
             return;
         };
+        let Ok(guard) = packs().lock() else { return };
         let selection = if whole_pack {
             jump_to_pack(&guard, pack_idx, anchor_filter, delta)
         } else {
@@ -1657,6 +1666,7 @@ fn tick_frame() {
 
     if !ENABLED.load(Ordering::Relaxed) {
         focus::clear();
+        phone::reset_siren();
         stop_scene("mod disabled");
         bootycall::request_abort();
         escort::request_abort("mod disabled");
@@ -1676,6 +1686,13 @@ fn tick_frame() {
             matches!(s.anchor_filter, Some("trio_fff" | "pair_ff")))
     };
     if active {
+        if first_female && guests.is_none()
+            && (rva::local_player_ped() != Some(actor1) || !is_ped_live(actor1)
+                || !rva::is_lucia_ped(actor1) || rva::is_on_mission())
+        {
+            stop_scene("Lucia pair lost its player");
+            return;
+        }
         if !is_ped_live(actor0) || !is_ped_live(actor1) || guests.is_some_and(|g| !g.live())
             || (bootycall::in_companion_scene() && bootycall::is_dismiss_all_pending()) {
             stop_scene("actor despawned");
@@ -1796,14 +1813,15 @@ fn tick_frame() {
 
     let fappages_book_visible = !active && !game_paused && fappages::wants_book_prompt();
     let pester_match_visible = !active && !game_paused && pester::wants_match_message_prompt();
+    let phone_held = pad.held(gamepad::BTN_A) || pad.held(gamepad::BTN_Y)
+        || keys.held(VK_RETURN as i32) || keys.held(VK_SPACE as i32)
+        || keys.held(VK_E as i32) || keys.held(VK_F as i32);
+    if foreground && !game_paused {
+        phone::arm_siren_send(phone_held || keys.held(0x01));
+    }
     if fappages_book_visible || pester_match_visible {
         let prompt_fired = prompt::poll_phone_book_triggered();
-        let any_held = pad.held(gamepad::BTN_A)
-            || pad.held(gamepad::BTN_Y)
-            || keys.held(VK_RETURN as i32)
-            || keys.held(VK_SPACE as i32)
-            || keys.held(VK_E as i32)
-            || keys.held(VK_F as i32);
+        let any_held = phone_held || (fappages::siren::open() && keys.held(0x01));
         let any_pressed = pad.pressed(gamepad::BTN_A)
             || pad.pressed(gamepad::BTN_Y)
             || keys.pressed(VK_RETURN as i32)
