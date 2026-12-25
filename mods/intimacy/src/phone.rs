@@ -3153,12 +3153,44 @@ fn is_accept_or_open_event(event_hash: u32) -> bool {
     )
 }
 
-#[inline]
+// SCRN_HomeScreen and Contacts send TEMP_EXIT_SCREEN. News, Dating and
+// WhatUp! use EXIT for their own Back buttons. Only the latter belong to us.
+fn native_screen_back(event: u32, value: u32) -> bool {
+    matches!(event, EV_TEMP_EXIT_CI | EV_TEMP_EXIT_CS)
+        || (matches!(event, EV_TYPE_ITEM_SELECTED | EV_TYPE_HOTKEY)
+            && matches!(value, EV_TEMP_EXIT_CI | EV_TEMP_EXIT_CS))
+}
+
 fn is_exit_event(event_hash: u32) -> bool {
-    matches!(
-        event_hash,
-        EV_EXIT_CI | EV_EXIT_CS | EV_TEMP_EXIT_CI | EV_TEMP_EXIT_CS
-    )
+    matches!(event_hash, EV_EXIT_CI | EV_EXIT_CS)
+}
+
+fn siren_item_event(event: u32, value: u32) -> bool {
+    matches!(event, EV_TYPE_ITEM_FOCUSED | EV_TYPE_ITEM_UNFOCUSED | EV_TYPE_ITEM_SELECTED)
+        && siren::owns_item(value)
+}
+
+// Release the visible chat and its UI work. The pending text reply and
+// accepted invitation belong to the player and can finish after pocketing.
+fn detach_phone_chat() {
+    MANDY_CHAT_OPEN.store(false, Ordering::Release);
+    clear_deferred_transitions();
+    PENDING_CHAT_REFRESH.store(false, Ordering::Release);
+    ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
+    LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
+    SIREN_ARMED.store(false, Ordering::Release);
+    SIREN_MOUNTED.store(false, Ordering::Release);
+    if ACTIVE_ESCORT_IDX.swap(-1, Ordering::AcqRel) >= 0 {
+        restore_mandy_chat_identity();
+    }
+}
+
+fn leave_custom_views() {
+    siren::leave_screen();
+    crate::fappages::leave_phone_screen();
+    crate::pester::clear_tile_focus();
+    crate::pester::close_pester_state();
+    detach_phone_chat();
 }
 
 /// Pure decision helper (unit-tested offline) for `CELLPHONE` `UIScriptEvent` routing.
@@ -3203,7 +3235,7 @@ fn classify_cellphone_event(
         return (PhoneEventAction::PassThrough, None);
     }
 
-    // 2. Back / Exit from Mandy's / companion chatroom (`ev[2]` or `ev[0]` matches `EXIT` / `TEMP_EXIT_SCREEN`).
+    // 2. Back / Exit from Mandy's / companion chatroom (`ev[2]` or `ev[0]` matches `EXIT`).
     if mandy_chat_open && (is_exit_event(hash_param) || is_exit_event(event_hash)) {
         return (PhoneEventAction::ExitMandyChatPassThrough, Some(0));
     }
@@ -3281,7 +3313,7 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         && row.hash_param==0x2992cae8 && row.int_param>=0
         && choose(row.event_hash,row.int_param as u32)==1
     { return; }
-    if IN_EVENT_HOOK.with(|c| c.get()) || !is_cellphone_channel(channel_hash) || !is_valid_ptr(event_ptr) {
+    if !is_cellphone_channel(channel_hash) || !is_valid_ptr(event_ptr) {
         call_orig();
         return;
     }
@@ -3290,6 +3322,25 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         call_orig();
         return;
     };
+
+    // exit_app can synchronously report the outgoing Siren row and restored
+    // tile. Neither ID is present in the game's stock phone model.
+    let private_item = siren_item_event(ev.event_hash, ev.hash_param);
+    if IN_EVENT_HOOK.with(|c| c.get()) {
+        if !private_item {
+            call_orig();
+        }
+        return;
+    }
+    if native_screen_back(ev.event_hash, ev.hash_param) {
+        let pending = PENDING_TRANSITION_HASH.load(Ordering::Acquire);
+        let app = siren::open();
+        let chat = MANDY_CHAT_OPEN.load(Ordering::Acquire);
+        leave_custom_views();
+        tracing::info!("intimacy/phone: native Back forwarded (siren={app}, chat={chat}, pending={pending:#010x})");
+        call_orig();
+        return;
+    }
 
     if PENDING_TRANSITION_HASH.load(Ordering::Acquire) != 0
         && is_suppressed_during_pending_transition(ev.event_hash, ev.hash_param)
@@ -3313,6 +3364,9 @@ pub unsafe extern "win64" fn hook_ui_script_event_push(
         }
     }
 
+    if private_item {
+        return;
+    }
     let last_focused = LAST_FOCUSED_OBJ_ID.load(Ordering::Acquire);
     let exposed_for_chat = should_expose_mandy()
         || should_expose_jason_lucia()
@@ -3565,20 +3619,16 @@ pub fn tick() {
     if LAST_CELLPHONE_ACTIVE.swap(phone_active, Ordering::AcqRel) != phone_active {
         tracing::info!("intimacy/phone: is_cellphone_active -> {phone_active}");
     }
-    if MANDY_CHAT_OPEN.load(Ordering::Acquire) && !phone_active {
-        MANDY_CHAT_OPEN.store(false, Ordering::Release);
-        if ACTIVE_ESCORT_IDX.swap(-1, Ordering::AcqRel) >= 0 {
-            restore_mandy_chat_identity();
-        }
-        ENTERED_CHAT_FROM_CONTACTS.store(false, Ordering::Release);
-        LAST_FOCUSED_OBJ_ID.store(0, Ordering::Release);
-        clear_deferred_transitions();
-        PENDING_CHAT_REFRESH.store(false, Ordering::Release);
+    if !phone_active && (MANDY_CHAT_OPEN.load(Ordering::Acquire)
+        || ACTIVE_ESCORT_IDX.load(Ordering::Acquire) >= 0
+        || PENDING_TRANSITION_HASH.load(Ordering::Acquire) != 0)
+    {
+        detach_phone_chat();
     }
 
     // 3. Fire any queued multi-step cellphone transitions (Contacts -> WhatUp! -> Chatroom, or Fappages/Pester -> Home -> WhatUp! -> Chatroom)
     let pending_trans = PENDING_TRANSITION_HASH.load(Ordering::Acquire);
-    if pending_trans != 0 && now >= PENDING_TRANSITION_AT_MS.load(Ordering::Acquire) {
+    if phone_active && pending_trans != 0 && now >= PENDING_TRANSITION_AT_MS.load(Ordering::Acquire) {
         if pending_trans == TRANS_TO_TEXT_MESSENGER_CHATROOM {
             LAST_FOCUSED_OBJ_ID.store(MANDY_RESP_INVITE_UID, Ordering::Release);
         }
@@ -3974,6 +4024,39 @@ mod tests {
 #[cfg(test)]
 mod siren_tests {
     use super::*;
+
+    #[test]
+    fn home_back_is_native_even_when_a_custom_chat_is_open() {
+        for cmd in [EV_TEMP_EXIT_CI, EV_TEMP_EXIT_CS] {
+            for (event, param) in [(cmd, 0), (EV_TYPE_ITEM_SELECTED, cmd), (EV_TYPE_HOTKEY, cmd)] {
+                assert!(native_screen_back(event, param));
+                assert_eq!(
+                    classify_cellphone_event(event, param, MANDY_RESP_INVITE_UID, true, true).0,
+                    PhoneEventAction::PassThrough
+                );
+            }
+            assert!(!native_screen_back(EV_TYPE_ITEM_FOCUSED, cmd));
+        }
+        for cmd in [EV_EXIT_CI, EV_EXIT_CS] {
+            assert!(!native_screen_back(EV_TYPE_ITEM_SELECTED, cmd));
+            assert_eq!(
+                classify_cellphone_event(EV_TYPE_ITEM_SELECTED, cmd, MANDY_RESP_INVITE_UID, true, true).0,
+                PhoneEventAction::ExitMandyChatPassThrough
+            );
+        }
+    }
+
+    #[test]
+    fn only_siren_items_are_filtered_during_nested_focus_events() {
+        for event in [EV_TYPE_ITEM_FOCUSED, EV_TYPE_ITEM_UNFOCUSED, EV_TYPE_ITEM_SELECTED] {
+            for id in [0x5349_524E, 0xBBC8_1200, 0xBBC8_1204, 0xBBC8_123D] {
+                assert!(siren_item_event(event, id));
+            }
+            for id in [0, 0xBBC8_123E, 0xDE4C_1007, EV_TEMP_EXIT_CI, EV_EXIT_CI, MANDY_OBJ_ID] {
+                assert!(!siren_item_event(event, id));
+            }
+        }
+    }
 
     #[test]
     fn send_requires_a_fresh_press_after_mount_for_the_correct_owner() {

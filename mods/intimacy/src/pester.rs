@@ -1511,8 +1511,6 @@ const EV_DISLIKE_CI: u32 = 0xE23D_65CC; // CI_JOAAT("DISLIKE")
 const EV_DISLIKE_CS: u32 = 0xBC28_44A5; // CS_JOAAT("DISLIKE")
 const EV_EXIT_CI: u32 = 0x728E_4B44;
 const EV_EXIT_CS: u32 = 0xBF6F_79CF;
-const EV_TEMP_EXIT_CI: u32 = 0xDE4D_21CB;
-const EV_TEMP_EXIT_CS: u32 = 0x15CA_731E;
 
 const TRANS_TO_APP_DATING: u32 = 0xC1B3_C5BE; // CI_JOAAT("to_app_dating")
 const TRANS_TO_DATING_APP_MATCH: u32 = 0x2540_5B31; // CI_JOAAT("to_dating_app_match")
@@ -2121,7 +2119,7 @@ pub fn register_labels() {
     sync_roster_for_protagonist(is_lucia_mode());
 }
 
-fn close_pester_state() {
+pub(super) fn close_pester_state() {
     REMOVE_ARMED_MS.store(0, Ordering::Release);
     let was_open = VIEW_STATE.swap(PesterView::Closed as u8, Ordering::AcqRel) != PesterView::Closed as u8;
     PENDING_CARD_NOTIFY.store(false, Ordering::Release);
@@ -2433,7 +2431,7 @@ fn load_profile_into_card(idx: usize) {
 
 #[inline]
 fn is_exit_event_hash(h: u32) -> bool {
-    matches!(h, EV_EXIT_CI | EV_EXIT_CS | EV_TEMP_EXIT_CI | EV_TEMP_EXIT_CS)
+    matches!(h, EV_EXIT_CI | EV_EXIT_CS)
 }
 
 #[inline]

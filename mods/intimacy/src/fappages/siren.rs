@@ -463,20 +463,32 @@ fn banner(page: u8) {
     bbc_mods::pause_entries::set_label(STOCK_LABEL_CAF_GOBACK, Some(back));
 }
 fn close() {
-    if PAGE.swap(CLOSED, Ordering::AcqRel) < CLOSED {
-        REOPEN.store(false, Ordering::Release);
-        REFRESH.store(false, Ordering::Release);
-        MOUNTED.store(false, Ordering::Release);
-        PROFILE_ROW.store(0, Ordering::Release);
+    let was_open = PAGE.swap(CLOSED, Ordering::AcqRel) < CLOSED;
+    REOPEN.store(false, Ordering::Release);
+    REFRESH.store(false, Ordering::Release);
+    MOUNTED.store(false, Ordering::Release);
+    PROFILE_ROW.store(0, Ordering::Release);
+    FOCUSED_ROW.store(0, Ordering::Release);
+    SELECTED.store(false, Ordering::Release);
+    RETRY_AT.store(0, Ordering::Release);
+    if was_open {
         BOOK_INPUT_ARMED.store(false, Ordering::Release);
         apply_stock_news_overrides(false);
     }
 }
-pub(crate) fn reset() {
-    clear_focus();
+// The home screen may be tearing down. Drop our banner without pushing
+// another update into it. Keep the owner of already-sent invitations.
+pub(crate) fn leave_screen() {
     blur();
+    let _ = CUSTOM_BANNER_LABEL.compare_exchange(APP_LABEL, 0, Ordering::AcqRel, Ordering::Acquire);
     close();
+}
+fn pocket() {
     TILE_VISIBLE.store(false, Ordering::Release);
+    leave_screen();
+}
+pub(crate) fn reset() {
+    pocket();
     OWNER.store(0, Ordering::Release);
 }
 fn await_mount() {
@@ -546,6 +558,10 @@ fn back(page: u8) {
     }
 }
 
+pub(crate) fn owns_item(value: u32) -> bool {
+    value == APP_ID || (UID..UID + ROWS as u32).contains(&value)
+}
+
 pub(crate) fn handle(event: u32, value: u32) -> bool {
     let page = PAGE.load(Ordering::Acquire);
     let clicked = event == EV_TYPE_ITEM_SELECTED;
@@ -561,7 +577,7 @@ pub(crate) fn handle(event: u32, value: u32) -> bool {
             return false;
         }
         if focus && value == APP_ID {
-            if player().is_none() {
+            if !is_cellphone_active() || player().is_none() {
                 return true;
             }
             clear_tile_focus();
@@ -571,6 +587,10 @@ pub(crate) fn handle(event: u32, value: u32) -> bool {
             return true;
         }
         if (clicked && value == APP_ID) || (launch && FOCUS.load(Ordering::Acquire)) {
+            if !is_cellphone_active() {
+                pocket();
+                return true;
+            }
             clear_focus();
             if let Some(owner) = player() {
                 OWNER.store(owner, Ordering::Release);
@@ -664,8 +684,9 @@ pub(super) fn take_accept() -> bool {
 static RETRY_AT: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn tick() {
     if !is_cellphone_active() {
-        clear_focus();
-        close();
+        if TILE_VISIBLE.load(Ordering::Acquire) || open() || FOCUS.load(Ordering::Acquire) {
+            pocket();
+        }
         return;
     }
     let page = PAGE.load(Ordering::Acquire);

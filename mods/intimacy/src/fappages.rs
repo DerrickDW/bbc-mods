@@ -1086,8 +1086,6 @@ const EV_ACCEPT_CI: u32 = 0x5DAF_DC72;
 const EV_ACCEPT_CS: u32 = 0xA67A_ED64;
 const EV_EXIT_CI: u32 = 0x728E_4B44;
 const EV_EXIT_CS: u32 = 0xBF6F_79CF;
-const EV_TEMP_EXIT_CI: u32 = 0xDE4D_21CB;
-const EV_TEMP_EXIT_CS: u32 = 0x15CA_731E;
 
 const TRANS_TO_APP_NEWS: u32 = 0xC2B1_577A; // to_app_news
 const TRANS_TO_NEWS_ARTICLE: u32 = 0xA7AF_70D9; // to_news_article_screen
@@ -2007,6 +2005,13 @@ fn apply_stock_news_overrides(enable: bool) {
     }
 }
 
+pub(super) fn leave_phone_screen() {
+    clear_tile_focus();
+    // This banner is shared with Pester and Siren. Never notify a closing UI.
+    CUSTOM_BANNER_LABEL.store(0, Ordering::Release);
+    close_fappages_state();
+}
+
 fn close_fappages_state() {
     let was_open = VIEW_STATE.swap(FappagesView::Closed as u8, Ordering::AcqRel) != FappagesView::Closed as u8;
     PENDING_DETAILS_NOTIFY.store(false, Ordering::Release);
@@ -2573,7 +2578,7 @@ fn ad_index_from_uid(uid: u32) -> Option<usize> {
 
 #[inline]
 fn is_exit_event_hash(h: u32) -> bool {
-    matches!(h, EV_EXIT_CI | EV_EXIT_CS | EV_TEMP_EXIT_CI | EV_TEMP_EXIT_CS)
+    matches!(h, EV_EXIT_CI | EV_EXIT_CS)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
