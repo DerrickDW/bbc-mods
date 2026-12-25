@@ -23,7 +23,15 @@ I’ve experienced harassment and racist abuse from some members of the modding 
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.85 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.85**.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.86 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.86**.
+
+## What's new in v0.7.86
+
+### VISF v0.1.41 — Lucia’s phone
+
+Lucia can put her phone away and reopen it normally. Previously, closing the phone could leave her stuck holding an invisible phone, even if she hadn’t opened Siren. The reporter confirmed both cases in [issue #149](https://github.com/fxceless/bbc-mods/issues/149#issuecomment-8050289557).
+
+Closing the phone cancels pending screen changes and keeps invitations you’ve already sent.
 
 ## What's new in v0.7.85
 
@@ -490,8 +498,8 @@ python tools/make-release.py `
   --intimacy-packs mods/intimacy/packs `
   --patch-notes PATCH-NOTES.md `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.85 `
-  --version 0.7.85 `
+  --manager-version 0.3.86 `
+  --version 0.7.86 `
   --out dist
 ```
 

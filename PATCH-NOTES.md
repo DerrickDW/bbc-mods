@@ -1,3 +1,15 @@
+## BBC Mods v0.7.86 + BBC Mod Manager v0.3.86
+
+### VISF v0.1.41 — Lucia’s phone
+
+Lucia can put her phone away and reopen it normally. Previously, closing the phone could leave her stuck holding an invisible phone, even if she hadn’t opened Siren. The reporter confirmed both cases in [issue #149](https://github.com/fxceless/bbc-mods/issues/149#issuecomment-8050289557).
+
+Closing the phone cancels pending screen changes and keeps invitations you’ve already sent.
+
+Close the game. In BBC Mod Manager, open **Settings → Updates** and choose **Check for updates**, **Update Manager**, then **Update Mods**.
+
+---
+
 ## BBC Mods v0.7.85 + BBC Mod Manager v0.3.85
 
 ### VISF v0.1.40 — Siren for Lucia
