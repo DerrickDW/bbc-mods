@@ -814,7 +814,7 @@ function renderMods() {
         ["default", (chineseUI ? "默认（全键盘）" : "Default (Full KB)")],
         ["tkl", (chineseUI ? "TKL / 60%（无小键盘）" : "TKL / 60% (No Numpad)")],
         ["vodka_safe", (chineseUI ? "VODKA 安全（无 F7/F10）" : "VODKA-Safe (No F7/F10)")],
-        ["vodka_tkl", "VODKA + TKL"],
+        ["vodka_tkl", (chineseUI ? "VODKA + TKL（无小键盘）" : "VODKA + TKL")],
       ].forEach(([pid, plbl]) => {
         const pb = el("button", "pill-btn" + (kb.preset === pid ? " active" : ""), plbl);
         pb.disabled = !S.root || busy;

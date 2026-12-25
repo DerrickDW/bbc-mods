@@ -397,6 +397,30 @@ const messageTemplates = [
   ["Backup failed: ", "", "备份失败：", ""],
 ];
 
+// Messages with more than one variable part (or an arbitrary tail) need regular
+// expressions instead of the fixed prefix/suffix templates above.
+const messagePatterns = [
+  [/^LARP v([\d.]+)( \(AMD\))? found: universal mod support works without replacing larp\.exe, and stays intact when you update LARP\.$/, "已找到 LARP v$1$2：通用模组支持无需替换 larp.exe，更新 LARP 后依然保留。"],
+  [/^LARP v(.+) found: works with mods\. Installing puts LARP v\1 with the mods in its place \(your original is backed up\)\.$/, "已找到 LARP v$1：支持模组。安装会用带模组的 LARP v$1 原地替换（你的原文件已备份）。"],
+  [/^Your launcher is LARP v(.+?)\. A legacy launcher build for it isn't out yet \(legacy builds out for LARP (.+?)\) — you can still install a universal DLL mod zip \(\.zip button below\)\.$/, "你的启动器是 LARP v$1。它还没有对应的旧版启动器构建（已发布的旧版构建：LARP $2）——你仍然可以安装通用 DLL 模组 zip（下方的 .zip 按钮）。"],
+  [/^Your launcher is LARP v(.+?)\. A legacy launcher build for it isn't out yet — you can still install a universal DLL mod zip \(\.zip button below\)\.$/, "你的启动器是 LARP v$1。它还没有对应的旧版启动器构建——你仍然可以安装通用 DLL 模组 zip（下方的 .zip 按钮）。"],
+  [/^CNF launcher found \((.+?)\): installing puts BBC-CNF v(.+?) with the mods in its place \(your files are backed up\)\.$/, "已找到 CNF 启动器（$1）：安装会用带模组的 BBC-CNF v$2 原地替换（你的文件已备份）。"],
+  [/^Your BBC-CNF is v(.+?): update it to v(.+?) first, then come back\.$/, "你的 BBC-CNF 是 v$1：请先更新到 v$2 再回来。"],
+  [/^Your BBC-CNF is v(.+?), newer than this legacy mod build \(made for v(.+?)\)\.$/, "你的 BBC-CNF 是 v$1，比这个旧版模组构建（面向 v$2）更新。"],
+  [/^Invalid prompt bind '(.+?)'\. Use a single key or 2-key combo from your bindings\.ini keycaps: (.+)$/, "无效的提示按键绑定「$1」。请使用 bindings.ini 键帽中的单键或双键组合：$2"],
+  [/^'(.+?)' has no native in-game keycap icon in bindings\.ini\. Use one of: (.+)$/, "「$1」在 bindings.ini 中没有原生的游戏内键帽图标。请使用以下之一：$2"],
+  [/^Could not replace (.+?) \(is the game still open\?\): (.+)$/, "无法替换 $1（游戏是否仍在运行？）：$2"],
+  [/^Radio Station Editor exited early \((.+?)\): (.+)$/, "电台编辑器提前退出（$1）：$2"],
+  [/^Could not read (.+): (.+)$/, "无法读取 $1：$2"],
+  [/^Backup of (.+?) failed: (.+)$/, "备份 $1 失败：$2"],
+  [/^Could not make (.+?): (.+)$/, "无法创建 $1：$2"],
+  [/^Could not write (.+?): (.+)$/, "无法写入 $1：$2"],
+  [/^Could not remove (.+?): (.+)$/, "无法删除 $1：$2"],
+  [/^Could not restore (.+?): (.+)$/, "无法还原 $1：$2"],
+  [/^Could not create (.+?): (.+)$/, "无法创建 $1：$2"],
+  [/^Could not start (.+?): (.+)$/, "无法启动 $1：$2"],
+];
+
 function localizeMessage(text) {
   if (!chineseUI || !text) return text;
   if (messages.has(text)) return messages.get(text);
@@ -404,6 +428,9 @@ function localizeMessage(text) {
     if (text.length >= prefix.length + suffix.length && text.startsWith(prefix) && text.endsWith(suffix)) {
       return before + text.slice(prefix.length, text.length - suffix.length) + after;
     }
+  }
+  for (const [pattern, replacement] of messagePatterns) {
+    if (pattern.test(text)) return text.replace(pattern, replacement);
   }
   return text;
 }

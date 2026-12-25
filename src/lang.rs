@@ -501,6 +501,8 @@ static EXTRA_EXACT: &[(&str, &str)] = &[
     ("自定义姿势", "Custom Pose"),
     ("启动时启用 BBCVIHook", "Enable BBCVIHook on launch"),
     ("在下一次游戏启动时加载第三方脚本。请只使用受信任的模组。", "Load third-party scripts on the next game start. Only use trusted mods."),
+    ("标准", "Standard"),
+    ("强力", "Heavy"),
 ];
 
 static EXTRA_TEMPLATES: &[(&str, &str)] = &[
