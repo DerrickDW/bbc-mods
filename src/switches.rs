@@ -457,7 +457,10 @@ pub fn set(key: &str, on: bool) -> bool {
 
 fn launcher_root_from_exe(exe: &std::path::Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
-    if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+    if dir
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("native"))
+    {
         dir.parent().map(PathBuf::from).or_else(|| Some(dir.to_path_buf()))
     } else {
         Some(dir.to_path_buf())
@@ -638,6 +641,12 @@ mod tests {
         assert_eq!(
             launcher_root_from_exe(larp_exe),
             Some(PathBuf::from(r"C:\Games\XboxTitle\test-builds\visf-fappages-test\Larp"))
+        );
+
+        let tequila_native_exe = Path::new(r"C:\Games\Tequila\native\tequila.exe");
+        assert_eq!(
+            launcher_root_from_exe(tequila_native_exe),
+            Some(PathBuf::from(r"C:\Games\Tequila"))
         );
     }
 }

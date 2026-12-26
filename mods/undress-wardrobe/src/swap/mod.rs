@@ -29,7 +29,10 @@ static LOG: Mutex<()> = Mutex::new(());
 pub(crate) fn log(line: &str) {
     let Some(path) = std::env::current_exe().ok().and_then(|e| {
         let dir = e.parent()?;
-        let root = if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+        let root = if dir
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("native"))
+        {
             dir.parent().unwrap_or(dir)
         } else {
             dir

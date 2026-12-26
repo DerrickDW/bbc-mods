@@ -60,7 +60,10 @@ fn default_body_root() -> PathBuf {
         .ok()
         .and_then(|exe| {
             let dir = exe.parent()?;
-            if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+            if dir
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("native"))
+            {
                 dir.parent().map(PathBuf::from)
             } else {
                 Some(dir.to_path_buf())

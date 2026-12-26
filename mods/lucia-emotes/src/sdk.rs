@@ -129,7 +129,10 @@ pub fn root_dir() -> &'static PathBuf {
                 if let Some(mods_dir) = dll_path.parent() {
                     if mods_dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("mods")) {
                         if let Some(parent) = mods_dir.parent() {
-                            if parent.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+                            if parent
+                                .file_name()
+                                .is_some_and(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("native"))
+                            {
                                 if let Some(root) = parent.parent() {
                                     return root.to_path_buf();
                                 }

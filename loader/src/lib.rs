@@ -91,13 +91,19 @@ fn self_dir() -> Option<PathBuf> {
     path.parent().map(PathBuf::from)
 }
 
+fn larp_root_from_dir(d: &std::path::Path) -> PathBuf {
+    if d.file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("native"))
+    {
+        d.parent().map(PathBuf::from).unwrap_or_else(|| d.to_path_buf())
+    } else {
+        d.to_path_buf()
+    }
+}
+
 fn larp_root() -> Option<PathBuf> {
     let d = self_dir()?;
-    if d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
-        d.parent().map(PathBuf::from)
-    } else {
-        Some(d)
-    }
+    Some(larp_root_from_dir(&d))
 }
 
 fn log_line(msg: &str) {
@@ -421,7 +427,9 @@ fn enabled_at_start(name: &str, hook: bool) -> bool {
 
 #[cfg(test)]
 mod hook_tests {
-    use super::enabled_at_start;
+    use super::{enabled_at_start, larp_root_from_dir};
+    use std::path::{Path, PathBuf};
+
     #[test]
     fn startup_switch_only_controls_the_hook_pair() {
         for name in ["BBCVIHook.dll", "ZZ_bbcviFRAME.DLL"] {
@@ -433,23 +441,36 @@ mod hook_tests {
             assert!(enabled_at_start(name, true));
         }
     }
+
+    #[test]
+    fn larp_root_strips_bin_and_native() {
+        assert_eq!(larp_root_from_dir(Path::new(r"C:\LARP\bin")), PathBuf::from(r"C:\LARP"));
+        assert_eq!(
+            larp_root_from_dir(Path::new(r"C:\Tequila\native")),
+            PathBuf::from(r"C:\Tequila")
+        );
+        assert_eq!(larp_root_from_dir(Path::new(r"C:\Tequila")), PathBuf::from(r"C:\Tequila"));
+    }
 }
 
 fn load_and_init_mod_dlls(base: usize, tls_idx: u32) {
     let mut candidates: Vec<PathBuf> = Vec::new();
     let mut seen_names: Vec<String> = Vec::new();
-    if let Some(dir) = self_dir() {
-        let primary = dir.join("bbc_mods.dll");
-        if primary.is_file() {
-            candidates.push(primary);
-            seen_names.push("bbc_mods.dll".into());
+
+    // Load drop-in plugins from `LARP_MODS_DIR` and `<root>\mods\*.dll` first (so user
+    // overrides win), then bundled official plugins from `<self_dir>\mods\*.dll`.
+    let mut plugin_dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(env_dir) = std::env::var("LARP_MODS_DIR") {
+        let trimmed = env_dir.trim();
+        if !trimmed.is_empty() {
+            plugin_dirs.push(PathBuf::from(trimmed));
         }
     }
-    // Load drop-in plugins from `<larp_root>\mods\*.dll` first (so user overrides win),
-    // then bundled official plugins from `<larp_root>\bin\mods\*.dll`.
-    let mut plugin_dirs: Vec<PathBuf> = Vec::new();
     if let Some(root) = larp_root() {
-        plugin_dirs.push(root.join("mods"));
+        let root_mods = root.join("mods");
+        if !plugin_dirs.contains(&root_mods) {
+            plugin_dirs.push(root_mods);
+        }
     }
     if let Some(dir) = self_dir() {
         let bin_mods = dir.join("mods");
@@ -457,6 +478,25 @@ fn load_and_init_mod_dlls(base: usize, tls_idx: u32) {
             plugin_dirs.push(bin_mods);
         }
     }
+
+    // Always initialize `bbc_mods.dll` FIRST (whether placed beside `xinput1_4.dll` for
+    // LARP/VODKA or inside `mods\bbc_mods.dll` for Tequila Classic + Native) so SDK exports
+    // and `bbc_sdk_hook_enabled_v1` are ready before any sibling plugin initializes.
+    let mut primary_candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = self_dir() {
+        primary_candidates.push(dir.join("bbc_mods.dll"));
+    }
+    for mods_dir in &plugin_dirs {
+        primary_candidates.push(mods_dir.join("bbc_mods.dll"));
+    }
+    for primary in primary_candidates {
+        if primary.is_file() {
+            candidates.push(primary);
+            seen_names.push("bbc_mods.dll".into());
+            break;
+        }
+    }
+
     for mods_dir in plugin_dirs {
         if let Ok(rd) = std::fs::read_dir(&mods_dir) {
             let mut extra: Vec<PathBuf> = rd
@@ -527,8 +567,8 @@ fn load_and_init_mod_dlls(base: usize, tls_idx: u32) {
 // DllMain
 
 /// Exported marker so `bbc_mods.dll` knows `xinput1_4.dll` is actively driving initialization
-/// and does not install a duplicate `LoadLibraryExW` IAT hook when VODKA's `mods\` loader
-/// pre-loads DLLs from `<vodka_root>\mods\`.
+/// and does not install a duplicate `LoadLibraryExW` IAT hook when VODKA's or Tequila's `mods\`
+/// loader pre-loads DLLs from `mods\`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bbc_loader_active() -> u32 {
     1
@@ -543,8 +583,34 @@ fn is_gui_launcher_host() -> bool {
     let path = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
     path.file_name().is_some_and(|name| {
         let low = name.to_string_lossy().to_ascii_lowercase();
-        low == "vodka-launcher.exe" || low == "bbc-mod-manager.exe"
+        matches!(
+            low.as_str(),
+            "vodka-launcher.exe"
+                | "bbc-mod-manager.exe"
+                | "tequila-launcher.exe"
+                | "tequila-native.exe"
+                | "tequila-mods.exe"
+        )
     })
+}
+
+unsafe fn try_arm_direct_host_title() -> bool {
+    if ENTRY_INSTALLED.load(Ordering::Acquire) {
+        return true;
+    }
+    let host_base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    let Some(raw_tls) = (unsafe { inspect_title_image(host_base) }) else {
+        return false;
+    };
+    let tls_idx = if raw_tls == u32::MAX { 0 } else { raw_tls };
+    TITLE_BASE.store(host_base, Ordering::Release);
+    TITLE_TLS_INDEX.store(tls_idx, Ordering::Release);
+    if unsafe { arm_one_shot_entry_hook(host_base) } {
+        ENTRY_INSTALLED.store(true, Ordering::Release);
+        true
+    } else {
+        false
+    }
 }
 
 const DLL_PROCESS_ATTACH: u32 = 1;
@@ -554,10 +620,13 @@ pub unsafe extern "system" fn DllMain(hinst: HMODULE, reason: u32, _reserved: *m
     if reason == DLL_PROCESS_ATTACH {
         SELF_MODULE.store(hinst as usize, Ordering::Release);
         unsafe { DisableThreadLibraryCalls(hinst) };
-        // Patch ONLY the game runner's (`larp.exe` / `vodka.exe`) IAT slot for `LoadLibraryExW`
-        // (no LoadLibraryW inside DllMain; skip GUI wrappers like `vodka-launcher.exe`).
+        // Patch ONLY the game runner's (`larp.exe` / `vodka.exe` / `tequila.exe`) IAT slot for
+        // `LoadLibraryExW`, or arm `TITLE_ENTRY_RVA` directly when the host process IS the Xbox
+        // title image (`native\tequila.exe`). No LoadLibraryW inside DllMain; skip GUI wrappers.
         if !is_gui_launcher_host() {
-            let _ = unsafe { patch_host_iat_load_library_ex_w() };
+            if !unsafe { try_arm_direct_host_title() } {
+                let _ = unsafe { patch_host_iat_load_library_ex_w() };
+            }
         }
     }
     1

@@ -390,7 +390,7 @@ fn ui_archive(dir: &Path) -> Option<PathBuf> {
 fn launcher_ui(bin: &Path) -> Option<PathBuf> {
     let home = bin.parent().filter(|_| {
         bin.file_name()
-            .is_some_and(|s| s.eq_ignore_ascii_case("bin"))
+            .is_some_and(|s| s.eq_ignore_ascii_case("bin") || s.eq_ignore_ascii_case("native"))
     });
     home.into_iter().chain([bin]).find_map(|dir| {
         fs::read_to_string(dir.join("game-dir.txt"))

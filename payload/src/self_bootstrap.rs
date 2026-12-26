@@ -1,17 +1,23 @@
-//! Self-bootstrap fallback for native `mods\` loaders (such as VODKA's built-in `mods\` loader)
-//! when `bbc_mods.dll` is loaded directly without `xinput1_4.dll`.
+//! Self-bootstrap fallback for native `mods\` loaders (such as VODKA's and Tequila's built-in
+//! `mods\` loaders, including Tequila's Experimental Native PC Renderer) when `bbc_mods.dll` is
+//! loaded directly without `xinput1_4.dll`.
 //!
 //! - If `xinput1_4.dll` is already loaded and exports `bbc_loader_active`, `DllMain` does nothing
 //!   and lets `xinput1_4.dll` drive `bbc_mod_init(base, tls_index)` as usual.
-//! - Otherwise (e.g., user dropped `bbc_mods.dll` straight into `<vodka_root>\mods\`), `DllMain`
-//!   patches the host runner's IAT `LoadLibraryExW` slot (zero `LoadLibraryW` in `DllMain`),
-//!   captures `title_base` and `title_tls_index` before `tls::redirect`, arms a one-shot 14-byte
-//!   trampoline at the game's `mainCRTStartup`, and runs `bbc_mod_init(base, tls_index)` right before
-//!   the title executes its first instruction.
+//! - If the host process itself is the Xbox title image (`native\tequila.exe` under Tequila's
+//!   Native PC Renderer, which never calls `LoadLibraryExW` to map `game_scarlett_master.exe`),
+//!   `DllMain` arms ONLY the one-shot 14-byte trampoline at `base + 0x056A_1EC8` (`mainCRTStartup`)
+//!   with `tls_index = 0` so Tequila Native finishes installing all of its own hooks on pristine
+//!   bytes before `bbc_mod_init` runs.
+//! - Otherwise (e.g., user dropped `bbc_mods.dll` straight into `<vodka_root>\mods\` or classic
+//!   `<tequila_root>\mods\`), `DllMain` patches the host runner's IAT `LoadLibraryExW` slot (zero
+//!   `LoadLibraryW` in `DllMain`), captures `title_base` and `title_tls_index` before
+//!   `tls::redirect`, arms the one-shot 14-byte trampoline at the game's `mainCRTStartup`, and
+//!   runs `bbc_mod_init(base, tls_index)` right before the title executes its first instruction.
 
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use windows_sys::Win32::Foundation::HMODULE;
@@ -92,7 +98,14 @@ fn is_gui_launcher_host() -> bool {
     let path = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
     path.file_name().is_some_and(|name| {
         let low = name.to_string_lossy().to_ascii_lowercase();
-        low == "vodka-launcher.exe" || low == "bbc-mod-manager.exe"
+        matches!(
+            low.as_str(),
+            "vodka-launcher.exe"
+                | "bbc-mod-manager.exe"
+                | "tequila-launcher.exe"
+                | "tequila-native.exe"
+                | "tequila-mods.exe"
+        )
     })
 }
 
@@ -227,14 +240,46 @@ unsafe extern "system" fn hook_load_library_ex_w(
     h
 }
 
-fn launcher_root() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
+unsafe fn try_arm_direct_host_title() -> bool {
+    if ENTRY_INSTALLED.load(Ordering::Acquire) {
+        return true;
+    }
+    let host_base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    let Some(raw_tls) = (unsafe { inspect_title_image(host_base) }) else {
+        return false;
+    };
+    // When the Xbox title IS the process's main executable (`native\tequila.exe`), Windows
+    // always assigns static TLS slot 0 to the main image.
+    let tls_idx = if raw_tls == u32::MAX { 0 } else { raw_tls };
+    TITLE_BASE.store(host_base, Ordering::Release);
+    TITLE_TLS_INDEX.store(tls_idx, Ordering::Release);
+    if unsafe { arm_one_shot_entry_hook(host_base) } {
+        ENTRY_INSTALLED.store(true, Ordering::Release);
+        true
+    } else {
+        false
+    }
+}
+
+fn launcher_root_from_exe(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
-    if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+    if dir
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("native"))
+    {
         dir.parent().map(PathBuf::from).or_else(|| Some(dir.to_path_buf()))
     } else {
         Some(dir.to_path_buf())
     }
+}
+
+fn launcher_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    launcher_root_from_exe(&exe)
+}
+
+fn enabled_at_start(name: &str, hook: bool) -> bool {
+    hook || !(name.eq_ignore_ascii_case("BBCVIHook.dll") || name.eq_ignore_ascii_case("zz_BBCVIFrame.dll"))
 }
 
 fn init_sibling_plugins(base: usize, tls_idx: u32) {
@@ -249,21 +294,58 @@ fn init_sibling_plugins(base: usize, tls_idx: u32) {
     } else {
         "bbc_mods.dll".to_owned()
     };
-    let Some(root) = launcher_root() else { return };
-    let mods_dir = root.join("mods");
-    let Ok(rd) = std::fs::read_dir(&mods_dir) else { return };
-    let mut extra: Vec<PathBuf> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_file()
-                && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll"))
-                && p.file_name().is_some_and(|f| !f.to_string_lossy().eq_ignore_ascii_case(&self_name))
-        })
-        .collect();
-    extra.sort();
+
+    let mut plugin_dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(env_dir) = std::env::var("LARP_MODS_DIR") {
+        let trimmed = env_dir.trim();
+        if !trimmed.is_empty() {
+            plugin_dirs.push(PathBuf::from(trimmed));
+        }
+    }
+    if let Some(root) = launcher_root() {
+        let root_mods = root.join("mods");
+        if !plugin_dirs.contains(&root_mods) {
+            plugin_dirs.push(root_mods);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let exe_mods = dir.join("mods");
+        if !plugin_dirs.contains(&exe_mods) {
+            plugin_dirs.push(exe_mods);
+        }
+    }
+
+    let mut seen_names: Vec<String> = vec![self_name];
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for mods_dir in plugin_dirs {
+        let Ok(rd) = std::fs::read_dir(&mods_dir) else { continue };
+        let mut extra: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll")))
+            .collect();
+        extra.sort();
+        for p in extra {
+            let key = p
+                .file_name()
+                .map(|f| f.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            if !key.is_empty() && !seen_names.contains(&key) {
+                seen_names.push(key);
+                candidates.push(p);
+            }
+        }
+    }
+
+    let hook_enabled = crate::bbc_sdk_hook_enabled_v1();
     type InitFn = unsafe extern "C" fn(usize, u32);
-    for dll_path in extra {
+    for dll_path in candidates {
+        let name = dll_path.file_name().and_then(|f| f.to_str()).unwrap_or("");
+        if !enabled_at_start(name, hook_enabled) {
+            continue;
+        }
         let wide: Vec<u16> = dll_path.as_os_str().encode_wide().chain(Some(0)).collect();
         let mod_h = unsafe { LoadLibraryW(wide.as_ptr()) };
         if mod_h.is_null() {
@@ -312,8 +394,44 @@ pub unsafe extern "system" fn DllMain(hinst: HMODULE, reason: u32, _reserved: *m
         SELF_MODULE.store(hinst as usize, Ordering::Release);
         unsafe { DisableThreadLibraryCalls(hinst) };
         if !is_xinput_loader_active() && !is_gui_launcher_host() {
-            let _ = unsafe { patch_host_iat_load_library_ex_w() };
+            if !unsafe { try_arm_direct_host_title() } {
+                let _ = unsafe { patch_host_iat_load_library_ex_w() };
+            }
         }
     }
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{enabled_at_start, launcher_root_from_exe};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn launcher_root_strips_bin_and_native() {
+        assert_eq!(
+            launcher_root_from_exe(Path::new(r"C:\Games\LARP\bin\larp.exe")),
+            Some(PathBuf::from(r"C:\Games\LARP"))
+        );
+        assert_eq!(
+            launcher_root_from_exe(Path::new(r"C:\Games\Tequila\native\tequila.exe")),
+            Some(PathBuf::from(r"C:\Games\Tequila"))
+        );
+        assert_eq!(
+            launcher_root_from_exe(Path::new(r"C:\Games\Tequila\tequila.exe")),
+            Some(PathBuf::from(r"C:\Games\Tequila"))
+        );
+        assert_eq!(
+            launcher_root_from_exe(Path::new(r"C:\Games\VODKA\vodka.exe")),
+            Some(PathBuf::from(r"C:\Games\VODKA"))
+        );
+    }
+
+    #[test]
+    fn hook_pair_gating_matches_loader() {
+        assert!(!enabled_at_start("BBCVIHook.dll", false));
+        assert!(!enabled_at_start("zz_BBCVIFrame.dll", false));
+        assert!(enabled_at_start("BBCVIHook.dll", true));
+        assert!(enabled_at_start("hair_face_swap.dll", false));
+    }
 }

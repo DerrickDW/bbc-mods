@@ -1060,7 +1060,9 @@ fn find_bindings_ini_path() -> Option<PathBuf> {
             }
         }
         candidates.push(dir.join("bindings.ini"));
-        if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+        if dir
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("native"))
             && let Some(parent) = dir.parent()
         {
             candidates.push(parent.join("bindings.ini"));
@@ -1145,7 +1147,10 @@ pub fn ini_path() -> Option<PathBuf> {
     }
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
-    let root = if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+    let root = if dir
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("native"))
+    {
         dir.parent().unwrap_or(dir)
     } else {
         dir

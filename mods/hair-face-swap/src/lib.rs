@@ -312,4 +312,25 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn launcher_root_handles_larp_vodka_and_tequila_native() {
+        use std::path::{Path, PathBuf};
+        assert_eq!(
+            rva::launcher_root_from_exe(Path::new("/games/larp/bin/larp.exe")),
+            Some(PathBuf::from("/games/larp"))
+        );
+        assert_eq!(
+            rva::launcher_root_from_exe(Path::new("/games/tequila/native/tequila.exe")),
+            Some(PathBuf::from("/games/tequila"))
+        );
+        assert_eq!(
+            rva::launcher_root_from_exe(Path::new("/games/tequila/tequila.exe")),
+            Some(PathBuf::from("/games/tequila"))
+        );
+        assert_eq!(
+            rva::launcher_root_from_exe(Path::new("/games/vodka/vodka.exe")),
+            Some(PathBuf::from("/games/vodka"))
+        );
+    }
 }

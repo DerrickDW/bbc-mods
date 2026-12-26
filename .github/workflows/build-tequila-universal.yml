@@ -1,0 +1,199 @@
+name: Build Tequila Universal Pack
+
+on:
+  push:
+    branches: [hair-face-swap]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Package version suffix (e.g. 0.7.87-tequila)"
+        required: false
+        default: "0.7.87-tequila"
+
+jobs:
+  build-universal-pack:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Determine package version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = if ("${{ github.event_name }}" -eq "workflow_dispatch" -and "${{ inputs.version }}") {
+            "${{ inputs.version }}".TrimStart("v")
+          } else {
+            "0.7.87-tequila"
+          }
+          $mgrToml = Get-Content "manager/Cargo.toml" -Raw
+          $mgrVer = if ($mgrToml -match '(?m)^version\s*=\s*"([^"]+)"') { $Matches[1] } else { "0.2.0" }
+          echo "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          echo "manager_version=$mgrVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Test & build universal loader (xinput1_4.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib --manifest-path loader/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path loader/Cargo.toml
+
+      - name: Test & build core crate + universal payload (bbc_mods.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --lib --manifest-path mods/undress-wardrobe/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --lib --manifest-path mods/first-person/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --lib --manifest-path mods/intimacy/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --lib --manifest-path payload/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path payload/Cargo.toml
+
+      - name: Test & build Custom Radio plugin (custom_radio.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib --manifest-path mods/custom-radio/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path mods/custom-radio/Cargo.toml
+
+      - name: Test & build Hair & Face Swap plugin (hair_face_swap.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib --manifest-path mods/hair-face-swap/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path mods/hair-face-swap/Cargo.toml
+
+      - name: Test & build Chainsaw plugin (chainsaw.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib --manifest-path mods/chainsaw/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path mods/chainsaw/Cargo.toml
+
+      - name: Test & build Car Trunk Wardrobe plugin (car_wardrobe.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib --manifest-path mods/car-wardrobe/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path mods/car-wardrobe/Cargo.toml
+
+      - name: Test & build Lucia Emotes plugin (lucia_emotes.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib --manifest-path mods/lucia-emotes/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path mods/lucia-emotes/Cargo.toml
+
+      - name: Test & build Salon Plus plugin (salon_plus.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib --manifest-path mods/salon-plus/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path mods/salon-plus/Cargo.toml
+
+      - name: Test & build VI CBBE plugin & Preset Installer
+        shell: pwsh
+        run: |
+          cargo test --manifest-path mods/vi-body/Cargo.toml -p body-core -p preset-installer -p vi-body
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path mods/vi-body/Cargo.toml -p vi-body -p preset-installer
+
+      - name: Test & build BBC Mod Manager
+        shell: pwsh
+        run: |
+          cargo test --manifest-path manager/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path manager/Cargo.toml
+
+      - name: Fetch pinned BBCVIHook runtime
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/fxceless/BBCVIHook/releases/download/v0.5.9.4/BBCVIHook-0.5.9.4-win64.zip" -OutFile "bbcvi-hook.zip"
+
+      - name: Package universal pack & rebuild Mod Manager with updated catalog.json
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "manager/target/release/bbc-mod-manager.exe" "dist/BBC-Mod-Manager.exe"
+          python tools/make-release.py `
+            --universal `
+            --hook-kit "bbcvi-hook.zip" `
+            --loader "loader/target/release/xinput1_4.dll" `
+            --payload "payload/target/release/bbc_mods.dll" `
+            --plugin "mods/custom-radio/target/release/custom_radio.dll" `
+            --plugin "mods/hair-face-swap/target/release/hair_face_swap.dll" `
+            --plugin "mods/chainsaw/target/release/chainsaw.dll" `
+            --plugin "mods/vi-body/target/release/vi_body.dll" `
+            --plugin "mods/car-wardrobe/target/release/car_wardrobe.dll" `
+            --plugin "mods/lucia-emotes/target/release/lucia_emotes.dll" `
+            --plugin "mods/salon-plus/target/release/salon_plus.dll" `
+            --radio-tools "mods/custom-radio/tools" `
+            --intimacy-packs "mods/intimacy/packs" `
+            --body-presets "mods/vi-body/starter-presets" `
+            --emote-poses "mods/lucia-emotes/poses" `
+            --preset-installer "mods/vi-body/target/release/VI-Body-Preset-Installer.exe" `
+            --patch-notes "PATCH-NOTES.md" `
+            --manager "dist/BBC-Mod-Manager.exe" `
+            --manager-version "${{ steps.ver.outputs.manager_version }}" `
+            --version "${{ steps.ver.outputs.version }}" `
+            --out dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cargo build --release --manifest-path manager/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -Force "manager/target/release/bbc-mod-manager.exe" "dist/BBC-Mod-Manager.exe"
+
+          python tools/make-release.py `
+            --universal `
+            --hook-kit "bbcvi-hook.zip" `
+            --loader "loader/target/release/xinput1_4.dll" `
+            --payload "payload/target/release/bbc_mods.dll" `
+            --plugin "mods/custom-radio/target/release/custom_radio.dll" `
+            --plugin "mods/hair-face-swap/target/release/hair_face_swap.dll" `
+            --plugin "mods/chainsaw/target/release/chainsaw.dll" `
+            --plugin "mods/vi-body/target/release/vi_body.dll" `
+            --plugin "mods/car-wardrobe/target/release/car_wardrobe.dll" `
+            --plugin "mods/lucia-emotes/target/release/lucia_emotes.dll" `
+            --plugin "mods/salon-plus/target/release/salon_plus.dll" `
+            --radio-tools "mods/custom-radio/tools" `
+            --intimacy-packs "mods/intimacy/packs" `
+            --body-presets "mods/vi-body/starter-presets" `
+            --emote-poses "mods/lucia-emotes/poses" `
+            --preset-installer "mods/vi-body/target/release/VI-Body-Preset-Installer.exe" `
+            --patch-notes "PATCH-NOTES.md" `
+            --manager "dist/BBC-Mod-Manager.exe" `
+            --manager-version "${{ steps.ver.outputs.manager_version }}" `
+            --version "${{ steps.ver.outputs.version }}" `
+            --out dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Also stage loose Tequila-ready DLLs for manual drag-and-drop convenience.
+          New-Item -ItemType Directory -Force -Path dist/tequila-manual/mods | Out-Null
+          Copy-Item "loader/target/release/xinput1_4.dll" "dist/tequila-manual/xinput1_4.dll"
+          Copy-Item "payload/target/release/bbc_mods.dll" "dist/tequila-manual/mods/bbc_mods.dll"
+          Copy-Item "mods/custom-radio/target/release/custom_radio.dll" "dist/tequila-manual/mods/custom_radio.dll"
+          Copy-Item "mods/hair-face-swap/target/release/hair_face_swap.dll" "dist/tequila-manual/mods/hair_face_swap.dll"
+          Copy-Item "mods/chainsaw/target/release/chainsaw.dll" "dist/tequila-manual/mods/chainsaw.dll"
+          Copy-Item "mods/vi-body/target/release/vi_body.dll" "dist/tequila-manual/mods/vi_body.dll"
+          Copy-Item "mods/car-wardrobe/target/release/car_wardrobe.dll" "dist/tequila-manual/mods/car_wardrobe.dll"
+          Copy-Item "mods/lucia-emotes/target/release/lucia_emotes.dll" "dist/tequila-manual/mods/lucia_emotes.dll"
+          Copy-Item "mods/salon-plus/target/release/salon_plus.dll" "dist/tequila-manual/mods/salon_plus.dll"
+
+      - name: Verify packaged universal zip against Mod Manager
+        shell: pwsh
+        run: |
+          $env:BBC_RELEASE_DIR = (Resolve-Path dist).Path
+          cargo test --manifest-path manager/Cargo.toml install_packaged_visf_update -- --ignored
+
+      - name: Upload full Tequila Universal Pack artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bbc-mods-tequila-universal-pack
+          path: dist/

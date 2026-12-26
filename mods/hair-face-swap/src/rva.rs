@@ -32,7 +32,7 @@ pub fn launcher_root_from_exe(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
     if dir
         .file_name()
-        .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+        .is_some_and(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("native"))
     {
         dir.parent()
             .map(PathBuf::from)

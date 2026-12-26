@@ -925,13 +925,23 @@ function renderInstall() {
   const detected = Array.isArray(S.detected_launchers) ? S.detected_launchers : [];
   const larpDet = detected.find((d) => d.family === "LARP");
   const vodkaDet = detected.find((d) => d.family === "VODKA");
+  const tequilaDet = detected.find((d) => d.family === "Tequila");
   const activeFam = S.launcher && S.launcher.family ? S.launcher.family : "";
   const bLarp = $("btn-use-larp");
   const bVodka = $("btn-use-vodka");
+  const bTequila = $("btn-use-tequila");
   bLarp.classList.toggle("active", activeFam === "LARP");
   bVodka.classList.toggle("active", activeFam === "VODKA");
+  if (bTequila) bTequila.classList.toggle("active", activeFam === "Tequila");
   bLarp.textContent = larpDet ? (chineseUI ? `LARP（${larpDet.folder_name}）` : `LARP (${larpDet.folder_name})`) : (chineseUI ? "LARP（浏览…）" : "LARP (Browse...)");
   bVodka.textContent = vodkaDet ? (chineseUI ? `VODKA（${vodkaDet.folder_name}）` : `VODKA (${vodkaDet.folder_name})`) : (chineseUI ? "VODKA（浏览…）" : "VODKA (Browse...)");
+  if (bTequila) {
+    bTequila.textContent = tequilaDet
+      ? (chineseUI ? `Tequila（${tequilaDet.folder_name}）` : `Tequila (${tequilaDet.folder_name})`)
+      : (chineseUI ? "Tequila（浏览…）" : "Tequila (Browse...)");
+    bTequila.disabled = busy || S.running;
+    bTequila.onclick = () => (tequilaDet ? selectLauncher(tequilaDet.path) : pickFolder());
+  }
   bLarp.disabled = busy || S.running;
   bVodka.disabled = busy || S.running;
   bLarp.onclick = () => (larpDet ? selectLauncher(larpDet.path) : pickFolder());
@@ -1019,7 +1029,9 @@ function renderInstall() {
       : S.launcher && S.launcher.universal
         ? (isVodka
             ? (chineseUI ? "不会改动 vodka.exe，因此后续 VODKA 更新后模组依然可用。" : "Leaves vodka.exe untouched so future VODKA updates keep your mods working.")
-            : (chineseUI ? "不会改动 bin\\larp.exe，因此后续 LARP 更新后模组依然可用。" : "Leaves bin\\larp.exe untouched so future LARP updates keep your mods working."))
+            : activeFam === "Tequila"
+              ? (chineseUI ? "不会改动 tequila.exe，同时支持 Tequila 原生渲染器（native\\tequila.exe）与经典模式。" : "Leaves tequila.exe untouched and works with both Tequila Native (native\\tequila.exe) and Classic mode.")
+              : (chineseUI ? "不会改动 bin\\larp.exe，因此后续 LARP 更新后模组依然可用。" : "Leaves bin\\larp.exe untouched so future LARP updates keep your mods working."))
         : (chineseUI ? "原始文件会先备份到 bbc-backup，因此你随时可以还原。" : "Original files are backed up in bbc-backup first so you can restore anytime.");
   $("install-hint").textContent = `${found}${baseDesc}`.trim();
   // Step 3/4
@@ -1027,8 +1039,8 @@ function renderInstall() {
   $("btn-restore").disabled = !S.backup || busy || S.running;
 
   const steps = [
-    { el: $("step1"), btn: ubtn.hidden ? $("btn-pick") : ubtn, help: ubtn.hidden ? (chineseUI ? "告诉管理器你运行游戏所用的 LARP 或 VODKA 文件夹。" : "Show the manager the LARP or VODKA folder you play from.") : (chineseUI ? "直接从 larpcity/larp 更新 LARP，同时保留模组、launch.ps1/series-x.cmd/options.ini 设置、自定义电台、存档和着色器缓存。" : "Updates LARP directly from larpcity/larp while keeping mods, launch.ps1/series-x.cmd/options.ini settings, custom radios, saves and shader cache intact.") },
-    { el: $("step2"), btn: $("btn-install"), help: blockedHelp() || (chineseUI ? "将模组支持安装到你的 LARP 或 VODKA 文件夹。通用模式可在 LARP 和 VODKA 更新后继续工作，且不会改动 larp.exe 或 vodka.exe。" : "Installs mod support into your LARP or VODKA folder. Universal mode works across LARP and VODKA updates without touching larp.exe or vodka.exe.") },
+    { el: $("step1"), btn: ubtn.hidden ? $("btn-pick") : ubtn, help: ubtn.hidden ? (chineseUI ? "告诉管理器你运行游戏所用的 LARP、VODKA 或 Tequila 文件夹。" : "Show the manager the LARP, VODKA, or Tequila folder you play from.") : (chineseUI ? "直接从 larpcity/larp 更新 LARP，同时保留模组、launch.ps1/series-x.cmd/options.ini 设置、自定义电台、存档和着色器缓存。" : "Updates LARP directly from larpcity/larp while keeping mods, launch.ps1/series-x.cmd/options.ini settings, custom radios, saves and shader cache intact.") },
+    { el: $("step2"), btn: $("btn-install"), help: blockedHelp() || (chineseUI ? "将模组支持安装到你的 LARP、VODKA 或 Tequila 文件夹。通用模式可在启动器更新后继续工作，且不会改动主程序。" : "Installs mod support into your LARP, VODKA, or Tequila folder. Universal mode works across launcher updates without touching the launcher executable.") },
     { el: $("step3"), btn: $("btn-gomods"), help: (chineseUI ? "选择要启用哪些模组。" : "Pick which mods are on.") },
     { el: $("step4"), btn: $("btn-restore"), help: (chineseUI ? "移除模组 DLL，或还原备份的原始启动器文件。" : "Removes mod DLLs or restores backed-up original launcher files.") },
   ];
@@ -1137,6 +1149,7 @@ function renderSettings() {
     addButton(box, (chineseUI ? "模组发布页" : "Mod releases"), () => call("open_releases"), (chineseUI ? "在浏览器中打开 BBC Mods 的发布页面。" : "Opens the BBC Mods release page in your browser."));
     addButton(box, (chineseUI ? "LARP 发布页" : "LARP releases"), () => call("open_larp_releases"), (chineseUI ? "在浏览器中打开 github.com/larpcity/larp/releases。" : "Opens github.com/larpcity/larp/releases in your browser."));
     addButton(box, (chineseUI ? "VODKA 发布页" : "VODKA releases"), () => call("open_vodka_releases"), (chineseUI ? "在浏览器中打开 github.com/skuza-oss/vodka/releases。" : "Opens github.com/skuza-oss/vodka/releases in your browser."));
+    addButton(box, (chineseUI ? "Tequila 发布页" : "Tequila releases"), () => call("open_tequila_releases"), (chineseUI ? "在浏览器中打开 github.com/recompdev/tequila/releases。" : "Opens github.com/recompdev/tequila/releases in your browser."));
     d.append(box);
   } else {
     d.append(el("div", "desc",
@@ -1732,6 +1745,7 @@ $("btn-update-larp").onclick = updateLarp;
 $("btn-getlarp").onclick = () => call("open_larp_releases");
 $("btn-getlarp2").onclick = () => call("open_larp_releases");
 $("btn-getvodka").onclick = () => call("open_vodka_releases");
+if ($("btn-gettequila")) $("btn-gettequila").onclick = () => call("open_tequila_releases");
 $("btn-install").onclick = install;
 $("btn-zip").onclick = installZip;
 $("btn-restore").onclick = restore;
@@ -1776,11 +1790,13 @@ document.addEventListener("contextmenu", (e) => e.preventDefault());
 (async () => {
   await refresh();
   if (S && !S.root) setTab("install");
-  invoke("refresh_catalog").then(async (s) => {
-    S = s;
-    render();
-    await autoUpdateModsIfReady();
-  }).catch(() => {});
+  if (S && S.auto_update_mods) {
+    invoke("refresh_catalog").then(async (s) => {
+      S = s;
+      render();
+      await autoUpdateModsIfReady();
+    }).catch(() => {});
+  }
   setInterval(async () => {
     if (busy || !$("modal").hidden) return;
     try {

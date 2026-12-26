@@ -126,7 +126,9 @@ pub fn larp_root_dir() -> PathBuf {
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf))
         .map(|d| {
-            if d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+            if d.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("native"))
+            {
                 d.parent().map(Path::to_path_buf).unwrap_or(d)
             } else {
                 d

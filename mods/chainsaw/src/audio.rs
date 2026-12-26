@@ -210,7 +210,10 @@ impl SampleClip {
 fn sfx_override_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?.to_path_buf();
-    let root = if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+    let root = if dir
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("native"))
+    {
         dir.parent().map(PathBuf::from).unwrap_or(dir)
     } else {
         dir

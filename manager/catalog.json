@@ -1,6 +1,6 @@
 {
   "version": "0.7.87",
-  "base": "LARP & VODKA (Universal)",
+  "base": "LARP, VODKA & Tequila (Universal)",
   "package": null,
   "previous": [],
   "mods": [
@@ -12,6 +12,37 @@
       "always_on": true,
       "description": "A Mod Settings entry in the pause menu (ESC), directly below Settings. Most settings apply while you play. BBCVIHook changes take effect on the next launch. Whatever you pick here or in game is saved to mods.ini.",
       "switches": []
+    },
+    {
+      "id": "hair-face-swap",
+      "name": "Hair & Face Swap (Save Garage Catalog)",
+      "version": "0.1.0",
+      "tag": "WARDROBE",
+      "always_on": false,
+      "description": "Standalone universal plugin (mods/hair_face_swap.dll) bringing Save Garage's full 1,342-NPC face/hair roster plus Lucia & Jason story/barber hairstyles, hair colors, and Jason beards straight into Pause Menu > Mod Settings > Hair & Face Swap and a native Safehouse Wardrobe > Hair & Face tab — live in-game with zero save-file edits (persisted in hair-face-swap.ini).",
+      "switches": [
+        {
+          "key": "hair_face_swap.enabled",
+          "label": "Enable Hair & Face Swap",
+          "help": "Master toggle for live NPC face & hairstyle swaps for Lucia and Jason.",
+          "needs": null,
+          "default_on": true
+        },
+        {
+          "key": "hair_face_swap.wardrobe_tab",
+          "label": "Safehouse Wardrobe Tab (Hair & Face)",
+          "help": "Adds a native Hair & Face tab inside the Safehouse Wardrobe for both Lucia and Jason.",
+          "needs": "hair_face_swap.enabled",
+          "default_on": true
+        },
+        {
+          "key": "hair_face_swap.auto_skin_tone",
+          "label": "Auto Skin Tone Match",
+          "help": "Automatically matches body skin tone to the selected NPC face.",
+          "needs": "hair_face_swap.enabled",
+          "default_on": true
+        }
+      ]
     },
     {
       "id": "bbcvi-hook",

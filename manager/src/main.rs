@@ -28,6 +28,8 @@ const LARP_OWNER: &str = "larpcity";
 const LARP_REPO: &str = "larp";
 const VODKA_OWNER: &str = "skuza-oss";
 const VODKA_REPO: &str = "vodka";
+const TEQUILA_OWNER: &str = "recompdev";
+const TEQUILA_REPO: &str = "tequila";
 const CATALOG_ASSET: &str = "catalog.json";
 const BACKUP_DIR: &str = "bbc-backup";
 const BACKUP_LIST: &str = "backup.json";
@@ -176,10 +178,6 @@ struct LarpUpdateInfo {
 // ---------------------------------------------------------------------------------------------
 // Saved settings
 
-fn default_true() -> bool {
-    true
-}
-
 #[derive(Serialize, Deserialize, Clone)]
 struct Config {
     root: Option<PathBuf>,
@@ -189,8 +187,10 @@ struct Config {
     #[serde(default)]
     vodka_root: Option<PathBuf>,
     #[serde(default)]
+    tequila_root: Option<PathBuf>,
+    #[serde(default)]
     game_dir: Option<PathBuf>,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     auto_update_mods: bool,
 }
 
@@ -201,8 +201,9 @@ impl Default for Config {
             start: None,
             larp_root: None,
             vodka_root: None,
+            tequila_root: None,
             game_dir: None,
-            auto_update_mods: true,
+            auto_update_mods: false,
         }
     }
 }
@@ -214,6 +215,9 @@ fn config_path() -> PathBuf {
 
 fn load_config() -> Config {
     let mut c: Config = fs::read_to_string(config_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    // Auto-update is disabled in this Tequila Native build so upstream releases don't overwrite
+    // custom Tequila Native fixes or hair_face_swap.dll.
+    c.auto_update_mods = false;
     if let Some(r) = c.root.clone() {
         remember_family_root(&mut c, &r);
     }
@@ -272,13 +276,20 @@ impl Layout {
         self.dir.join(LOADER_DLL)
     }
     fn payload_dll(&self) -> PathBuf {
-        self.dir.join(PAYLOAD_DLL)
+        if is_tequila_layout(self) {
+            self.home.join("mods").join(PAYLOAD_DLL)
+        } else {
+            self.dir.join(PAYLOAD_DLL)
+        }
     }
 }
 
 const CNF_EXE: &str = concat!("vic", "tory.exe");
 const VODKA_EXE: &str = "vodka.exe";
 const VODKA_LAUNCHER_EXE: &str = "vodka-launcher.exe";
+const TEQUILA_EXE: &str = "tequila.exe";
+const TEQUILA_LAUNCHER_EXE: &str = "tequila-launcher.exe";
+const TEQUILA_NATIVE_DLL: &str = "tequila_native.dll";
 
 fn launcher_exe_in(dir: &Path) -> Option<PathBuf> {
     let exes: Vec<PathBuf> = fs::read_dir(dir)
@@ -290,6 +301,7 @@ fn launcher_exe_in(dir: &Path) -> Option<PathBuf> {
     let named = |n: &str| exes.iter().find(|p| p.file_name().is_some_and(|f| f.eq_ignore_ascii_case(n))).cloned();
     named("larp.exe")
         .or_else(|| named(VODKA_EXE))
+        .or_else(|| named(TEQUILA_EXE))
         .or_else(|| named(CNF_EXE))
         .or_else(|| {
             exes.iter()
@@ -297,6 +309,9 @@ fn launcher_exe_in(dir: &Path) -> Option<PathBuf> {
                     p.file_name().is_none_or(|f| {
                         let low = f.to_string_lossy().to_ascii_lowercase();
                         low != VODKA_LAUNCHER_EXE
+                            && low != TEQUILA_LAUNCHER_EXE
+                            && low != "tequila-native.exe"
+                            && low != "tequila-mods.exe"
                             && low != "bbc-mod-manager.exe"
                             && !low.starts_with("uninst")
                     })
@@ -315,6 +330,29 @@ fn find_layout(home: &Path) -> Option<Layout> {
     if vodka.is_file() {
         return Some(Layout { home: home.to_path_buf(), dir: home.to_path_buf(), exe: vodka });
     }
+    let tequila = home.join(TEQUILA_EXE);
+    if tequila.is_file() {
+        return Some(Layout { home: home.to_path_buf(), dir: home.to_path_buf(), exe: tequila });
+    }
+    let tequila_native = home.join("native").join(TEQUILA_EXE);
+    if tequila_native.is_file()
+        && (home.join("native").join(TEQUILA_NATIVE_DLL).is_file()
+            || home.join(TEQUILA_LAUNCHER_EXE).is_file())
+    {
+        return Some(Layout {
+            home: home.to_path_buf(),
+            dir: home.to_path_buf(),
+            exe: tequila_native,
+        });
+    }
+    let tequila_launcher = home.join(TEQUILA_LAUNCHER_EXE);
+    if tequila_launcher.is_file() {
+        return Some(Layout {
+            home: home.to_path_buf(),
+            dir: home.to_path_buf(),
+            exe: tequila_launcher,
+        });
+    }
     if home.join("shader-replace").is_dir() {
         let exe = launcher_exe_in(home)?;
         return Some(Layout { home: home.to_path_buf(), dir: home.to_path_buf(), exe });
@@ -324,6 +362,17 @@ fn find_layout(home: &Path) -> Option<Layout> {
 
 fn is_vodka_layout(layout: &Layout) -> bool {
     layout.exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(VODKA_EXE))
+}
+
+fn is_tequila_layout(layout: &Layout) -> bool {
+    layout.exe.file_name().is_some_and(|n| {
+        n.eq_ignore_ascii_case(TEQUILA_EXE) || n.eq_ignore_ascii_case(TEQUILA_LAUNCHER_EXE)
+    })
+}
+
+fn has_tequila_native(layout: &Layout) -> bool {
+    layout.home.join("native").join(TEQUILA_EXE).is_file()
+        || layout.home.join(TEQUILA_NATIVE_DLL).is_file()
 }
 
 fn vodka_version(layout: &Layout) -> Option<(u32, u32, u32)> {
@@ -355,11 +404,16 @@ fn normalise_root(picked: &Path) -> Result<PathBuf, String> {
         && find_layout(up).is_some_and(|l| l.dir == p)
     {
         p = up.to_path_buf();
+    } else if p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("native"))
+        && let Some(up) = p.parent()
+        && find_layout(up).is_some_and(|l| is_tequila_layout(&l))
+    {
+        p = up.to_path_buf();
     }
     if find_layout(&p).is_some() {
         Ok(p)
     } else {
-        Err("That does not look like a LARP or VODKA folder. Pick the folder you play from (with \"bin\\larp.exe\" or \"vodka.exe\").".into())
+        Err("That does not look like a LARP, VODKA, or Tequila folder. Pick the folder you play from (with \"bin\\larp.exe\", \"vodka.exe\", \"tequila.exe\", or \"native\\tequila.exe\").".into())
     }
 }
 
@@ -388,6 +442,19 @@ fn start_scripts(root: &Path) -> Vec<String> {
         v.push(VODKA_LAUNCHER_EXE.to_owned());
     } else if v.is_empty() && root.join(VODKA_EXE).is_file() {
         v.push(VODKA_EXE.to_owned());
+    }
+    if root.join(TEQUILA_LAUNCHER_EXE).is_file()
+        && !v.iter().any(|n| n.eq_ignore_ascii_case(TEQUILA_LAUNCHER_EXE))
+    {
+        v.push(TEQUILA_LAUNCHER_EXE.to_owned());
+    }
+    if root.join("native").join(TEQUILA_EXE).is_file()
+        && !v.iter().any(|n| n.eq_ignore_ascii_case(r"native\tequila.exe"))
+    {
+        v.push(r"native\tequila.exe".to_owned());
+    }
+    if root.join(TEQUILA_EXE).is_file() && !v.iter().any(|n| n.eq_ignore_ascii_case(TEQUILA_EXE)) {
+        v.push(TEQUILA_EXE.to_owned());
     }
     v.sort_by_key(|n| n.to_ascii_lowercase());
     v
@@ -487,6 +554,33 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
             universal: false,
             message: format!(
                 "{label} found: legacy launcher builds do not support VODKA — refresh online or install a universal DLL mod zip (.zip button below)."
+            ),
+        };
+    }
+
+    if is_tequila_layout(layout) {
+        let native = has_tequila_native(layout);
+        let label = if native { "Tequila (Native PC Renderer)" } else { "Tequila" };
+        if has_universal {
+            return LauncherCheck {
+                family: "Tequila".into(),
+                version: native.then(|| "Native".into()),
+                amd: false,
+                ok: true,
+                universal: true,
+                message: format!(
+                    "{label} found: universal mod support installs mods\\bbc_mods.dll and plugins (plus xinput1_4.dll for classic mode) without touching tequila.exe, so both Native PC Renderer and classic Tequila load all BBC mods."
+                ),
+            };
+        }
+        return LauncherCheck {
+            family: "Tequila".into(),
+            version: native.then(|| "Native".into()),
+            amd: false,
+            ok: false,
+            universal: false,
+            message: format!(
+                "{label} found: install a universal DLL mod zip (.zip button below)."
             ),
         };
     }
@@ -1504,7 +1598,7 @@ fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>,
 }
 
 fn larp_update_for(layout: &Layout, rel: &LarpRelease) -> Option<LarpUpdateInfo> {
-    if is_vodka_layout(layout) {
+    if is_vodka_layout(layout) || is_tequila_layout(layout) {
         return None;
     }
     let line = build_line(layout);
@@ -1717,6 +1811,13 @@ fn push_detected_launcher(
             None => "VODKA".into(),
         };
         ("VODKA".to_owned(), lbl)
+    } else if is_tequila_layout(&layout) {
+        let lbl = if has_tequila_native(&layout) {
+            "Tequila Native".into()
+        } else {
+            "Tequila".into()
+        };
+        ("Tequila".to_owned(), lbl)
     } else {
         let line = build_line(&layout);
         let lbl = match larp_version(&line).or_else(|| version_in(&line)) {
@@ -1761,6 +1862,7 @@ fn scan_dir_for_launchers(
     }
     if family_count(out, "LARP") >= MAX_DETECTED_PER_FAMILY
         && family_count(out, "VODKA") >= MAX_DETECTED_PER_FAMILY
+        && family_count(out, "Tequila") >= MAX_DETECTED_PER_FAMILY
     {
         return;
     }
@@ -1786,6 +1888,7 @@ fn scan_dir_for_launchers(
     for d in dirs {
         if family_count(out, "LARP") >= MAX_DETECTED_PER_FAMILY
             && family_count(out, "VODKA") >= MAX_DETECTED_PER_FAMILY
+            && family_count(out, "Tequila") >= MAX_DETECTED_PER_FAMILY
         {
             break;
         }
@@ -1802,9 +1905,14 @@ fn discover_launchers(config: &Config) -> Vec<DetectedLauncher> {
     let mut seen = std::collections::HashSet::new();
     let active_root = config.root.as_deref();
 
-    for saved in [config.root.as_deref(), config.larp_root.as_deref(), config.vodka_root.as_deref()]
-        .into_iter()
-        .flatten()
+    for saved in [
+        config.root.as_deref(),
+        config.larp_root.as_deref(),
+        config.vodka_root.as_deref(),
+        config.tequila_root.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
     {
         push_detected_launcher(&mut out, &mut seen, saved, active_root, true);
     }
@@ -1844,6 +1952,8 @@ fn remember_family_root(c: &mut Config, root: &Path) {
     if let Some(l) = find_layout(root) {
         if is_vodka_layout(&l) {
             c.vodka_root = Some(l.home);
+        } else if is_tequila_layout(&l) {
+            c.tequila_root = Some(l.home);
         } else {
             c.larp_root = Some(l.home);
         }
@@ -1871,18 +1981,31 @@ fn status(app: &App) -> Status {
         up_to_date = false;
     }
     let exe_name = exe.as_ref().and_then(|e| e.file_name()).map(|n| n.to_string_lossy().into_owned());
-    let running = exe_name.as_deref().is_some_and(process_running);
-    let scripts = layout.as_ref().map(scripts_of).unwrap_or_default();
     let is_vodka = layout.as_ref().is_some_and(is_vodka_layout);
+    let is_tequila = layout.as_ref().is_some_and(is_tequila_layout);
+    let running = exe_name.as_deref().is_some_and(process_running)
+        || (is_tequila && process_running(TEQUILA_EXE));
+    let scripts = layout.as_ref().map(scripts_of).unwrap_or_default();
     let start = config
         .start
         .as_ref()
         .filter(|p| p.is_file())
-        .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
+        .and_then(|p| {
+            root.as_deref()
+                .and_then(|r| p.strip_prefix(r).ok())
+                .map(|rel| rel.to_string_lossy().into_owned())
+                .or_else(|| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        })
         .or_else(|| {
             if is_vodka {
                 scripts.iter().find(|n| n.eq_ignore_ascii_case(VODKA_LAUNCHER_EXE)).cloned()
+            } else if is_tequila {
+                scripts
+                    .iter()
+                    .find(|n| n.eq_ignore_ascii_case(TEQUILA_LAUNCHER_EXE))
+                    .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case(r"native\tequila.exe")))
+                    .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case(TEQUILA_EXE)))
+                    .cloned()
             } else {
                 None
             }
@@ -2231,13 +2354,20 @@ fn install_zip(
             Some("bin") => {
                 let is_single = rest.components().count() == 1;
                 let is_launcher = is_single && rest.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
+                let is_payload = is_single && rest.file_name().is_some_and(|n| n.eq_ignore_ascii_case(PAYLOAD_DLL));
                 if is_single && rest.file_name().is_some_and(|n| n.eq_ignore_ascii_case(LOADER_DLL)) {
                     has_loader_dll = true;
                 }
-                if is_single && rest.file_name().is_some_and(|n| n.eq_ignore_ascii_case(PAYLOAD_DLL)) {
+                if is_payload {
                     has_payload_dll = true;
                 }
-                let dest = if is_launcher { layout.exe.clone() } else { layout.dir.join(&rest) };
+                let dest = if is_launcher {
+                    layout.exe.clone()
+                } else if is_payload {
+                    layout.payload_dll()
+                } else {
+                    layout.dir.join(&rest)
+                };
                 let rel_home = dest
                     .strip_prefix(root)
                     .map(Path::to_path_buf)
@@ -2394,6 +2524,12 @@ fn install_zip(
         }
         applied.push(rel.clone());
     }
+    if is_universal {
+        let legacy_payload = layout.dir.join(PAYLOAD_DLL);
+        if legacy_payload != layout.payload_dll() && legacy_payload.is_file() {
+            let _ = fs::remove_file(&legacy_payload);
+        }
+    }
     progress("Done", total, total);
     Ok(())
 }
@@ -2409,7 +2545,9 @@ fn restore_backup(layout: &Layout) -> Result<(), String> {
     for dll in [
         layout.loader_dll(),
         layout.payload_dll(),
+        layout.dir.join(PAYLOAD_DLL),
         layout.dir.join("mods").join("custom_radio.dll"),
+        layout.dir.join("mods").join("hair_face_swap.dll"),
         layout.dir.join("mods").join("chainsaw.dll"),
         layout.dir.join("mods").join("vi_body.dll"),
         layout.dir.join("mods").join("car_wardrobe.dll"),
@@ -2465,6 +2603,7 @@ fn is_preserved_on_larp_update(rel: &Path) -> bool {
         first,
         "mods.ini"
             | "character-swap.ini"
+            | "hair-face-swap.ini"
             | "intimacy-keys.ini"
             | "game-dir.txt"
             | "vi-body-preset-installer.exe"
@@ -3066,7 +3205,7 @@ async fn pick_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Resul
     let picked = tauri::async_runtime::spawn_blocking(move || {
         rfd::FileDialog::new()
             .set_parent(&window)
-            .set_title("Pick your LARP or VODKA launcher folder")
+            .set_title("Pick your LARP, VODKA, or Tequila launcher folder")
             .pick_folder()
     })
     .await
@@ -3760,6 +3899,18 @@ async fn open_vodka_releases(window: tauri::WebviewWindow) -> Result<(), String>
 }
 
 #[tauri::command]
+async fn open_tequila_releases(window: tauri::WebviewWindow) -> Result<(), String> {
+    if !window.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
+    std::process::Command::new("explorer")
+        .arg(format!("https://github.com/{TEQUILA_OWNER}/{TEQUILA_REPO}/releases"))
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn open_bbcvi_hook(window: tauri::WebviewWindow) -> Result<(), String> {
     if !window.is_focused().unwrap_or(false) { return Ok(()); }
     std::process::Command::new("explorer")
@@ -3835,7 +3986,8 @@ fn main() {
             open_releases,
             open_bbcvi_hook,
             open_larp_releases,
-            open_vodka_releases
+            open_vodka_releases,
+            open_tequila_releases
         ])
         .run(tauri::generate_context!())
         .expect("the manager window could not start");
@@ -3849,6 +4001,7 @@ mod tests {
     fn built_in_catalog_parses() {
         let c = built_in_catalog();
         assert!(c.mods.iter().any(|m| m.id == "custom-radio"));
+        assert!(c.mods.iter().any(|m| m.id == "hair-face-swap"));
         assert!(c.mods.iter().any(|m| m.id == "classic-mode"));
         assert!(c.mods.iter().any(|m| m.id == "first-person"));
         assert!(c.mods.iter().any(|m| m.id == "chainsaw"));
@@ -3860,6 +4013,56 @@ mod tests {
         assert_eq!(hook.switches[0].key, "bbcvi_hook.enabled");
         assert!(hook.switches[0].default_on);
         assert!(hook.description.contains("Animation-based mods"));
+    }
+
+    #[test]
+    fn auto_update_mods_defaults_to_disabled() {
+        assert!(!Config::default().auto_update_mods);
+        let parsed: Config = serde_json::from_str("{}").unwrap();
+        assert!(!parsed.auto_update_mods);
+    }
+
+    #[test]
+    fn tequila_and_native_layouts_install_and_restore_cleanly() {
+        let dir = std::env::temp_dir().join(format!("bbc-mm-tequila-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let native_dir = dir.join("native");
+        fs::create_dir_all(&native_dir).unwrap();
+        fs::write(dir.join("tequila-launcher.exe"), b"GUI").unwrap();
+        fs::write(native_dir.join("tequila.exe"), b"TITLE_NATIVE").unwrap();
+        fs::write(native_dir.join("tequila_native.dll"), b"NATIVE_DLL").unwrap();
+        // Simulate a stale root-level bbc_mods.dll from an older install.
+        fs::write(dir.join("bbc_mods.dll"), b"STALE_ROOT_PAYLOAD").unwrap();
+
+        // Pointing at root, native/, or native/tequila.exe all normalize to Tequila root.
+        assert_eq!(normalise_root(&dir).unwrap(), dir);
+        assert_eq!(normalise_root(&native_dir).unwrap(), dir);
+        assert_eq!(normalise_root(&native_dir.join("tequila.exe")).unwrap(), dir);
+
+        let l = find_layout(&dir).unwrap();
+        assert!(is_tequila_layout(&l));
+        assert!(has_tequila_native(&l));
+        assert_eq!(l.payload_dll(), dir.join("mods").join("bbc_mods.dll"));
+
+        let scripts = scripts_of(&l);
+        assert!(scripts.iter().any(|s| s.eq_ignore_ascii_case("tequila-launcher.exe")));
+        assert!(scripts.iter().any(|s| s.eq_ignore_ascii_case(r"native\tequila.exe")));
+
+        let cat = built_in_catalog();
+        let none = |_: &str, _: u64, _: u64| {};
+        install_zip(&none, &l, &cat, &make_universal_zip(&dir, "univ.zip", b"PAYLOAD_TEQUILA")).unwrap();
+        assert_eq!(fs::read(dir.join("xinput1_4.dll")).unwrap(), b"LOADER");
+        assert_eq!(fs::read(dir.join("mods").join("bbc_mods.dll")).unwrap(), b"PAYLOAD_TEQUILA");
+        assert!(!dir.join("bbc_mods.dll").exists(), "stale root bbc_mods.dll should be removed");
+        assert_eq!(fs::read(dir.join("mods").join("custom_radio.dll")).unwrap(), b"CUSTOM_RADIO_PLUGIN");
+        assert_eq!(fs::read(native_dir.join("tequila.exe")).unwrap(), b"TITLE_NATIVE");
+
+        restore_backup(&l).unwrap();
+        assert!(!dir.join("xinput1_4.dll").exists());
+        assert!(!dir.join("mods").join("bbc_mods.dll").exists());
+        assert!(!dir.join("mods").join("custom_radio.dll").exists());
+        assert_eq!(fs::read(native_dir.join("tequila.exe")).unwrap(), b"TITLE_NATIVE");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

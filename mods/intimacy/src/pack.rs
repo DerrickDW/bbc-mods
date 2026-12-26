@@ -497,7 +497,9 @@ pub fn expected_packs_dir_hint() -> PathBuf {
     let base = self_module_dir()
         .or_else(|| std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)))
         .map(|d| {
-            if d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+            if d.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("native"))
+            {
                 d.parent().map(PathBuf::from).unwrap_or(d)
             } else {
                 d

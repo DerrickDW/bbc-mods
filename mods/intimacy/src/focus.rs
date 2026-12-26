@@ -47,7 +47,7 @@ fn runner_dir() -> std::io::Result<std::path::PathBuf> {
     root.pop();
     if root
         .file_name()
-        .is_some_and(|s| s.eq_ignore_ascii_case("bin"))
+        .is_some_and(|s| s.eq_ignore_ascii_case("bin") || s.eq_ignore_ascii_case("native"))
     {
         root.pop();
     }
