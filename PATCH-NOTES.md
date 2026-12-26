@@ -1,3 +1,17 @@
+## BBC Mods v0.7.87 + BBC Mod Manager v0.3.87
+
+### Proton and Wine compatibility
+
+BBC Mods can now load on setups that lack the D3D11 function used for Strangers portraits. Bundled VISF v0.1.42 checks for that function when taking a photo. If it’s missing, the contact stays in your phone without a new portrait. Thanks to [nullexxx](https://github.com/fxceless/bbc-mods/pull/161) for the fix and for testing on GE-Proton 11-19 with LarpCity 1.4 RC4.
+
+### Chinese translations
+
+Chinese now covers more in-game menus, Siren messages, Body Studio options and launcher errors. The manager also clarifies which VODKA keyboard preset works without a numpad. Thanks to [BulkCooper](https://github.com/fxceless/bbc-mods/pull/157) for the translations.
+
+Close the game. In BBC Mod Manager, open **Settings → Updates** and choose **Check for updates**, **Update Manager**, then **Update Mods**.
+
+---
+
 ## BBC Mods v0.7.86 + BBC Mod Manager v0.3.86
 
 ### VISF v0.1.41 — Lucia’s phone

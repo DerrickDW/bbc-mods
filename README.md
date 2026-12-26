@@ -23,7 +23,17 @@ I’ve experienced harassment and racist abuse from some members of the modding 
 
 **Updating BBC Mods**
 
-Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.86 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.86**.
+Close the game and open BBC Mod Manager with your existing VODKA or LARP folder selected. Under **Settings → Updates**, choose **Check for updates**. Choose **Update Manager** for v0.3.87 and **Update Mods** if the mod pack hasn’t updated automatically. Check that mod support shows **v0.7.87**.
+
+## What's new in v0.7.87
+
+### Proton and Wine compatibility
+
+BBC Mods can now load on setups that lack the D3D11 function used for Strangers portraits. Bundled VISF v0.1.42 checks for that function when taking a photo. If it’s missing, the contact stays in your phone without a new portrait. Thanks to [nullexxx](https://github.com/fxceless/bbc-mods/pull/161) for the fix and for testing on GE-Proton 11-19 with LarpCity 1.4 RC4.
+
+### Chinese translations
+
+Chinese now covers more in-game menus, Siren messages, Body Studio options and launcher errors. The manager also clarifies which VODKA keyboard preset works without a numpad. Thanks to [BulkCooper](https://github.com/fxceless/bbc-mods/pull/157) for the translations.
 
 ## What's new in v0.7.86
 
@@ -498,8 +508,8 @@ python tools/make-release.py `
   --intimacy-packs mods/intimacy/packs `
   --patch-notes PATCH-NOTES.md `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.86 `
-  --version 0.7.86 `
+  --manager-version 0.3.87 `
+  --version 0.7.87 `
   --out dist
 ```
 
