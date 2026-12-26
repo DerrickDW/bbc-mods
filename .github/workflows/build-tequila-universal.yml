@@ -55,6 +55,37 @@ jobs:
           cargo test --lib --manifest-path payload/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --release --manifest-path payload/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify bbc_mods.dll DllMain executes on LoadLibraryW
+        shell: pwsh
+        run: |
+          $dllPath = (Resolve-Path "payload/target/release/bbc_mods.dll").Path
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class DllCheck {
+              [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+              public static extern IntPtr LoadLibraryW(string path);
+              [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)]
+              public static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
+              [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+              public delegate uint DiagFn();
+              public static uint Check(string path) {
+                  IntPtr h = LoadLibraryW(path);
+                  if (h == IntPtr.Zero) throw new Exception("LoadLibraryW failed: " + Marshal.GetLastWin32Error());
+                  IntPtr fn = GetProcAddress(h, "bbc_self_bootstrap_diag");
+                  if (fn == IntPtr.Zero) throw new Exception("bbc_self_bootstrap_diag export missing");
+                  var del = (DiagFn)Marshal.GetDelegateForFunctionPointer(fn, typeof(DiagFn));
+                  return del();
+              }
+          }
+          "@
+          $diag = [DllCheck]::Check($dllPath)
+          Write-Host ("bbc_self_bootstrap_diag = 0x{0:X}" -f $diag)
+          if (($diag -band 1) -eq 0) {
+              throw "CRITICAL: bbc_mods.dll DllMain(DLL_PROCESS_ATTACH) did NOT run! diag=0x$($diag.ToString('X'))"
+          }
 
       - name: Test & build Custom Radio plugin (custom_radio.dll)
         shell: pwsh

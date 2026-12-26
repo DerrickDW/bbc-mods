@@ -65,6 +65,32 @@ static TITLE_BASE: AtomicUsize = AtomicUsize::new(0);
 static TITLE_TLS_INDEX: AtomicU32 = AtomicU32::new(u32::MAX);
 static ENTRY_INSTALLED: AtomicBool = AtomicBool::new(false);
 static BOOTSTRAPPED: AtomicBool = AtomicBool::new(false);
+static DIAG_FLAGS: AtomicU32 = AtomicU32::new(0);
+
+const DIAG_DLLMAIN_ATTACH: u32 = 1 << 0;
+const DIAG_XINPUT_ACTIVE: u32 = 1 << 1;
+const DIAG_GUI_HOST: u32 = 1 << 2;
+const DIAG_DIRECT_ARMED: u32 = 1 << 3;
+const DIAG_IAT_PATCHED: u32 = 1 << 4;
+const DIAG_TRAMPOLINE_HIT: u32 = 1 << 5;
+const DIAG_LEGACY_SKIP: u32 = 1 << 6;
+const DIAG_INIT_DONE: u32 = 1 << 7;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_self_bootstrap_diag() -> u32 {
+    DIAG_FLAGS.load(Ordering::Acquire)
+}
+
+fn bootstrap_log(msg: &str) {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    let Some(root) = launcher_root() else { return };
+    let logs = root.join("logs");
+    let _ = std::fs::create_dir_all(&logs);
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(logs.join("bbc-bootstrap.log")) {
+        let _ = writeln!(f, "[bbc-bootstrap] {msg}");
+    }
+}
 
 unsafe fn cstr_eq(mut ptr: *const u8, expected: &[u8]) -> bool {
     for &b in expected {
@@ -89,13 +115,19 @@ fn is_xinput_loader_active() -> bool {
     unsafe { GetProcAddress(h, b"bbc_loader_active\0".as_ptr()) }.is_some()
 }
 
-fn is_gui_launcher_host() -> bool {
+fn host_exe_path() -> Option<PathBuf> {
     let mut buf = [0u16; 1024];
     let n = unsafe { GetModuleFileNameW(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
     if n == 0 || n >= buf.len() {
-        return false;
+        return None;
     }
-    let path = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
+    Some(PathBuf::from(String::from_utf16_lossy(&buf[..n])))
+}
+
+fn is_gui_launcher_host() -> bool {
+    let Some(path) = host_exe_path() else {
+        return false;
+    };
     path.file_name().is_some_and(|name| {
         let low = name.to_string_lossy().to_ascii_lowercase();
         matches!(
@@ -234,6 +266,9 @@ unsafe extern "system" fn hook_load_library_ex_w(
             TITLE_TLS_INDEX.store(tls_idx, Ordering::Release);
             if unsafe { arm_one_shot_entry_hook(base) } {
                 ENTRY_INSTALLED.store(true, Ordering::Release);
+                bootstrap_log(&format!(
+                    "LoadLibraryExW caught title image at {base:#x} (tls={tls_idx}); armed entry trampoline"
+                ));
             }
         }
     }
@@ -245,7 +280,32 @@ unsafe fn try_arm_direct_host_title() -> bool {
         return true;
     }
     let host_base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    let size_of_image = if host_base >= 0x10000
+        && unsafe { (host_base as *const u16).read_unaligned() } == 0x5A4D
+    {
+        let pe_off = unsafe { ((host_base + 0x3C) as *const u32).read_unaligned() } as usize;
+        if pe_off <= 0x1000
+            && unsafe { ((host_base + pe_off) as *const u32).read_unaligned() } == 0x0000_4550
+            && unsafe { ((host_base + pe_off + 24) as *const u16).read_unaligned() } == 0x020B
+        {
+            unsafe { ((host_base + pe_off + 24 + 56) as *const u32).read_unaligned() }
+        } else {
+            0
+        }
+    } else {
+        0
+    };
     let Some(raw_tls) = (unsafe { inspect_title_image(host_base) }) else {
+        if size_of_image >= MIN_TITLE_IMAGE_SIZE && (TITLE_ENTRY_RVA + 14) <= size_of_image as usize {
+            let cur = unsafe { std::slice::from_raw_parts((host_base + TITLE_ENTRY_RVA) as *const u8, 14) };
+            bootstrap_log(&format!(
+                "direct host {host_base:#x} (size={size_of_image:#x}) entry mismatch: {cur:02x?}"
+            ));
+        } else {
+            bootstrap_log(&format!(
+                "host {host_base:#x} (size={size_of_image:#x}) is not direct title image"
+            ));
+        }
         return false;
     };
     // When the Xbox title IS the process's main executable (`native\tequila.exe`), Windows
@@ -255,8 +315,16 @@ unsafe fn try_arm_direct_host_title() -> bool {
     TITLE_TLS_INDEX.store(tls_idx, Ordering::Release);
     if unsafe { arm_one_shot_entry_hook(host_base) } {
         ENTRY_INSTALLED.store(true, Ordering::Release);
+        DIAG_FLAGS.fetch_or(DIAG_DIRECT_ARMED, Ordering::AcqRel);
+        bootstrap_log(&format!(
+            "direct host title armed at {host_base:#x} (size={size_of_image:#x}, raw_tls={raw_tls}, tls={tls_idx})"
+        ));
         true
     } else {
+        bootstrap_log(&format!(
+            "direct host title {host_base:#x} matched but VirtualProtect failed: {}",
+            std::io::Error::last_os_error()
+        ));
         false
     }
 }
@@ -274,7 +342,7 @@ fn launcher_root_from_exe(exe: &Path) -> Option<PathBuf> {
 }
 
 fn launcher_root() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = host_exe_path().or_else(|| std::env::current_exe().ok())?;
     launcher_root_from_exe(&exe)
 }
 
@@ -344,14 +412,21 @@ fn init_sibling_plugins(base: usize, tls_idx: u32) {
     for dll_path in candidates {
         let name = dll_path.file_name().and_then(|f| f.to_str()).unwrap_or("");
         if !enabled_at_start(name, hook_enabled) {
+            bootstrap_log(&format!("skipping {name} (BBCVIHook disabled)"));
             continue;
         }
         let wide: Vec<u16> = dll_path.as_os_str().encode_wide().chain(Some(0)).collect();
         let mod_h = unsafe { LoadLibraryW(wide.as_ptr()) };
         if mod_h.is_null() {
+            bootstrap_log(&format!(
+                "failed LoadLibraryW({}): {}",
+                dll_path.display(),
+                std::io::Error::last_os_error()
+            ));
             continue;
         }
         if let Some(sym) = unsafe { GetProcAddress(mod_h, b"bbc_mod_init\0".as_ptr()) } {
+            bootstrap_log(&format!("calling bbc_mod_init on {} (base={base:#x}, tls={tls_idx})", dll_path.display()));
             let init: InitFn = unsafe { std::mem::transmute(sym) };
             unsafe { init(base, tls_idx) };
         }
@@ -359,6 +434,7 @@ fn init_sibling_plugins(base: usize, tls_idx: u32) {
 }
 
 unsafe extern "system" fn title_entry_trampoline(param: *mut c_void) -> u32 {
+    DIAG_FLAGS.fetch_or(DIAG_TRAMPOLINE_HIT, Ordering::AcqRel);
     let base = TITLE_BASE.load(Ordering::Acquire);
     let tls_idx = TITLE_TLS_INDEX.load(Ordering::Acquire);
     let entry_addr = base + TITLE_ENTRY_RVA;
@@ -375,9 +451,14 @@ unsafe extern "system" fn title_entry_trampoline(param: *mut c_void) -> u32 {
     }
 
     if !BOOTSTRAPPED.swap(true, Ordering::AcqRel) {
-        if !unsafe { is_legacy_compiled_in_bbc_active(base) } {
+        if unsafe { is_legacy_compiled_in_bbc_active(base) } {
+            DIAG_FLAGS.fetch_or(DIAG_LEGACY_SKIP, Ordering::AcqRel);
+            bootstrap_log("trampoline: skipped due to legacy compiled-in BBC mods");
+        } else {
+            bootstrap_log(&format!("trampoline: invoking bbc_mod_init(base={base:#x}, tls={tls_idx})"));
             crate::bbc_mod_init(base, tls_idx);
             init_sibling_plugins(base, tls_idx);
+            DIAG_FLAGS.fetch_or(DIAG_INIT_DONE, Ordering::AcqRel);
         }
     }
 
@@ -391,11 +472,30 @@ const DLL_PROCESS_ATTACH: u32 = 1;
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllMain(hinst: HMODULE, reason: u32, _reserved: *mut c_void) -> i32 {
     if reason == DLL_PROCESS_ATTACH {
+        DIAG_FLAGS.fetch_or(DIAG_DLLMAIN_ATTACH, Ordering::AcqRel);
         SELF_MODULE.store(hinst as usize, Ordering::Release);
         unsafe { DisableThreadLibraryCalls(hinst) };
-        if !is_xinput_loader_active() && !is_gui_launcher_host() {
-            if !unsafe { try_arm_direct_host_title() } {
-                let _ = unsafe { patch_host_iat_load_library_ex_w() };
+        let xinput = is_xinput_loader_active();
+        let gui = is_gui_launcher_host();
+        if xinput {
+            DIAG_FLAGS.fetch_or(DIAG_XINPUT_ACTIVE, Ordering::AcqRel);
+        }
+        if gui {
+            DIAG_FLAGS.fetch_or(DIAG_GUI_HOST, Ordering::AcqRel);
+        }
+        let exe_s = host_exe_path().map(|p| p.display().to_string()).unwrap_or_else(|| "<unknown>".into());
+        bootstrap_log(&format!(
+            "DllMain attach v{}: exe={exe_s} xinput_active={xinput} gui_host={gui}",
+            env!("CARGO_PKG_VERSION")
+        ));
+        if !gui {
+            // Try direct-host title arming FIRST (safe even if xinput1_4.dll is loaded, because
+            // inspect_title_image checks exact unpatched TITLE_ENTRY_BYTES so it never double-hooks).
+            if !unsafe { try_arm_direct_host_title() } && !xinput {
+                if unsafe { patch_host_iat_load_library_ex_w() } {
+                    DIAG_FLAGS.fetch_or(DIAG_IAT_PATCHED, Ordering::AcqRel);
+                    bootstrap_log("patched host IAT LoadLibraryExW");
+                }
             }
         }
     }

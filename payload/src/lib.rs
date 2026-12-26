@@ -6,7 +6,8 @@
 //! recompiling or replacing `larp.exe`.
 
 pub(crate) mod larp_loader;
-mod self_bootstrap;
+pub mod self_bootstrap;
+pub use self_bootstrap::{DllMain, bbc_self_bootstrap_diag};
 
 // A switch change during gameplay only affects the next launch.
 static HOOK_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
