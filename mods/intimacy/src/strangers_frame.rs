@@ -15,8 +15,7 @@ use windows::{
             Dxgi::{Common::DXGI_FORMAT_B8G8R8A8_UNORM, IDXGIDevice},
         },
         System::WinRT::{
-            Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
-            Graphics::Capture::IGraphicsCaptureItemInterop,
+            Direct3D11::IDirect3DDxgiInterfaceAccess, Graphics::Capture::IGraphicsCaptureItemInterop,
             RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize,
         },
     },
@@ -151,7 +150,7 @@ pub fn capture(target: GameWindow) -> Option<Vec<[u8; 3]>> {
     };
     let (device, context) = (device?, context?);
     let dxgi: IDXGIDevice = device.cast().ok()?;
-    let winrt: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi).ok()?.cast().ok()? };
+    let winrt = winrt_device(&dxgi)?;
     let pool =
         Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt, DirectXPixelFormat::B8G8R8A8UIntNormalized, 1, size)
             .ok()?;
@@ -188,6 +187,32 @@ pub fn capture(target: GameWindow) -> Option<Vec<[u8; 3]>> {
         return None;
     }
     result
+}
+
+/// `d3d11.dll`'s `CreateDirect3D11DeviceFromDXGIDevice`, looked up when a photo is taken
+/// rather than imported. As an import it kept all of `bbc_mods.dll` from loading where
+/// `d3d11.dll` does not have it: DXVK's and Wine's own `d3d11.dll` under Proton and Wine on
+/// Linux export no WinRT interop. Looked up, only the photo is skipped there.
+fn winrt_device(dxgi: &IDXGIDevice) -> Option<IDirect3DDevice> {
+    use windows::core::IInspectable;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    type Create =
+        unsafe extern "system" fn(*mut std::ffi::c_void, *mut *mut std::ffi::c_void) -> windows::core::HRESULT;
+    // Already loaded: `D3D11CreateDevice` above is imported from it.
+    let module = unsafe { GetModuleHandleW(windows_sys::w!("d3d11.dll")) };
+    if module.is_null() {
+        return None;
+    }
+    let proc = unsafe { GetProcAddress(module, b"CreateDirect3D11DeviceFromDXGIDevice\0".as_ptr()) }?;
+    // SAFETY: the documented signature, HRESULT (IDXGIDevice*, IInspectable**).
+    let create: Create = unsafe { std::mem::transmute(proc) };
+    let mut out = std::ptr::null_mut();
+    unsafe { create(dxgi.as_raw(), &mut out) }.ok().ok()?;
+    if out.is_null() {
+        return None;
+    }
+    // SAFETY: an owned IInspectable reference handed back by the call above.
+    unsafe { IInspectable::from_raw(out) }.cast().ok()
 }
 
 fn read_crop(
